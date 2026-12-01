@@ -157,12 +157,17 @@ import com.example.model.flipH
 import com.example.model.flipV
 import com.example.ui.CanvasAlignAction
 import com.example.ui.ExportFeedbackState
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioPurple
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -304,14 +309,16 @@ fun LayersSideDrawer(
     var drawerDragX by remember { mutableFloatStateOf(0f) }
     val drawerDismissPx = with(LocalDensity.current) { 48.dp.toPx() }
 
+    val drawerShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        shape = drawerShape,
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth(0.58f)
+            .glassSurface(shape = drawerShape, strong = true)
             .pointerInput(Unit) { detectTapGestures { } }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -647,6 +654,17 @@ private fun DrawerLayerRow(
             .fillMaxWidth()
             .zIndex(if (isReordering || showActionPopup) 5f else 0f)
     ) {
+        val styleColors = StudioStyleTheme.colors
+        val rowBg = when {
+            isMergeCheckMode && isMergeChecked -> Color(0xFF00A896).copy(alpha = 0.20f)
+            isSelected -> styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
+            else -> styleColors.neuSurface
+        }
+        val rowSelectedBorder = when {
+            isMergeCheckMode && isMergeChecked -> Color(0xFF00A896)
+            isSelected -> styleColors.minimalistPrimary
+            else -> null
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -655,22 +673,11 @@ private fun DrawerLayerRow(
                     scaleX = if (isReordering) 1.02f else 1f
                     scaleY = if (isReordering) 1.02f else 1f
                 }
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    when {
-                        isMergeCheckMode && isMergeChecked -> Color(0xFF00A896).copy(alpha = 0.16f)
-                        isSelected -> StudioAzure.copy(alpha = 0.16f)
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                    }
-                )
-                .border(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = when {
-                        isMergeCheckMode && isMergeChecked -> Color(0xFF00A896)
-                        isSelected -> StudioAzure
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                    },
-                    shape = RoundedCornerShape(10.dp)
+                .neumorphicRaised(
+                    cornerRadius = 12.dp,
+                    surfaceOverride = rowBg,
+                    selectedBorderColor = rowSelectedBorder,
+                    borderWidth = if (isSelected) 1.5.dp else 1.dp
                 )
                 .then(
                     if (!isMergeCheckMode) {
@@ -830,12 +837,16 @@ private fun DrawerLayerRow(
                 properties = PopupProperties(focusable = true)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF151922),
-                    shadowElevation = 10.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
-                        .width(172.dp)
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                        .width(176.dp)
+                        .glassSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            strong = true,
+                            tintOverride = Color(0xFF141C3A).copy(alpha = 0.92f)
+                        )
                         .testTag("drawer_layer_options_popup_${layer.id}")
                 ) {
                     Column(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -943,6 +954,7 @@ fun CropToolPanel(
                 )
                 OutlinedButton(
                     onClick = onResetCrop,
+                    shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("crop_reset_button")
                 ) {
@@ -952,7 +964,8 @@ fun CropToolPanel(
                 }
                 Button(
                     onClick = onDone,
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("crop_done_button")
                 ) {
@@ -1418,10 +1431,11 @@ fun TransformToolPanel(
     onEndTransaction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val panelBg = Color(0xFF1A1A1D)
-    val trackBg = Color(0xFF121215)
-    val textPrimary = Color(0xFFF2F2F5)
-    val textSecondary = Color(0xFFB5B8C0)
+    val styleColors = StudioStyleTheme.colors
+    val panelBg = Color.Transparent
+    val trackBg = styleColors.neuRecessed
+    val textPrimary = MaterialTheme.colorScheme.onSurface
+    val textSecondary = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
         modifier = modifier
@@ -1715,12 +1729,16 @@ private fun TransformActionIconTile(
     onClick: () -> Unit,
     iconContent: @Composable (tint: Color) -> Unit
 ) {
-    val activeColor = if (selected) StudioAmber else Color(0xFFD6D8DE)
+    val styleColors = StudioStyleTheme.colors
+    val activeColor = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
     val contentTint = if (enabled) activeColor else activeColor.copy(alpha = 0.35f)
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) StudioAmber.copy(alpha = 0.14f) else Color.Transparent)
+            .neumorphicRaised(
+                cornerRadius = 12.dp,
+                surfaceOverride = if (selected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                selectedBorderColor = if (selected) styleColors.minimalistPrimary.copy(alpha = 0.7f) else null
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .minimumInteractiveComponentSize()
             .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -1890,11 +1908,12 @@ private fun TransformDottedRuler(
         }
     }
 
+    val inkColor = MaterialTheme.colorScheme.onSurface
     Box(
         modifier = modifier
             .height(rulerHeight)
+            .neumorphicRecessed(cornerRadius = 10.dp, surfaceOverride = trackColor)
             .clipToBounds()
-            .background(trackColor)
             .pointerInput(minValue, maxValue, unitPerDot, wrapAround, stepPx) {
                 detectHorizontalDragGestures(
                     onDragStart = {
@@ -1950,7 +1969,7 @@ private fun TransformDottedRuler(
                 val isMajorTick = majorEveryDots > 0 && idx % majorEveryDots == 0
                 val dotRadius = if (isMajorTick) majorRadius else minorRadius
                 val dotAlpha = if (isMajorTick) 0.45f * fadeAlpha else 0.24f * fadeAlpha
-                val dotColor = Color.White.copy(alpha = dotAlpha)
+                val dotColor = inkColor.copy(alpha = dotAlpha)
 
                 drawCircle(color = dotColor, radius = dotRadius, center = Offset(x, topDotY))
                 if (showBottomDotRow) {
@@ -1961,7 +1980,7 @@ private fun TransformDottedRuler(
                     val labelVal = if (wrapAround) wrapTransformAngle(rawTickVal) else rawTickVal
                     val labelStr = formatTickLabel(labelVal)
                     val isNearCenter = kotlin.math.abs(x - centerX) < stepPx * 3.5f
-                    textPaint.color = Color.White.copy(
+                    textPaint.color = inkColor.copy(
                         alpha = if (isNearCenter) 0.92f else 0.52f * fadeAlpha
                     ).toArgb()
                     drawIntoCanvas { canvas ->
@@ -1970,7 +1989,7 @@ private fun TransformDottedRuler(
                 }
             }
 
-            // Center white indicator triangles
+            // Center indicator triangles
             val triHalfW = 4.2.dp.toPx()
             val triH = 4.2.dp.toPx()
             val topTipY = if (showBottomDotRow) 4.dp.toPx() else (topDotY - 4.dp.toPx()).coerceAtLeast(3.dp.toPx())
@@ -1980,7 +1999,7 @@ private fun TransformDottedRuler(
                 lineTo(centerX, topTipY)
                 close()
             }
-            drawPath(topTriangle, color = Color.White)
+            drawPath(topTriangle, color = inkColor)
 
             if (showBottomPointer) {
                 val botTipY = size.height - 4.dp.toPx()
@@ -1990,7 +2009,7 @@ private fun TransformDottedRuler(
                     lineTo(centerX, botTipY)
                     close()
                 }
-                drawPath(bottomTriangle, color = Color.White)
+                drawPath(bottomTriangle, color = inkColor)
             }
         }
     }
@@ -2147,14 +2166,16 @@ fun MyProjectsSideDrawer(
     var drawerDragX by remember { mutableFloatStateOf(0f) }
     val drawerDismissPx = with(LocalDensity.current) { 48.dp.toPx() }
 
+    val drawerShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
-        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        shape = drawerShape,
         modifier = modifier
             .fillMaxHeight()
             .fillMaxWidth(0.64f)
+            .glassSurface(shape = drawerShape, strong = true)
             .pointerInput(Unit) { detectTapGestures { } }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -2242,18 +2263,15 @@ fun MyProjectsSideDrawer(
                             }
                         }
 
+                        val styleColors = StudioStyleTheme.colors
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isActive) StudioEmerald.copy(alpha = 0.14f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                                )
-                                .border(
-                                    width = if (isActive) 1.5.dp else 1.dp,
-                                    color = if (isActive) StudioEmerald else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                                    shape = RoundedCornerShape(12.dp)
+                                .neumorphicRaised(
+                                    cornerRadius = 14.dp,
+                                    surfaceOverride = if (isActive) StudioEmerald.copy(alpha = 0.16f) else styleColors.neuSurface,
+                                    selectedBorderColor = if (isActive) StudioEmerald else null,
+                                    borderWidth = if (isActive) 1.5.dp else 1.dp
                                 )
                                 .clickable { onSelectProject(project.id) }
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
@@ -2466,7 +2484,8 @@ fun SaveExportDialog(
             Button(
                 onClick = { onExport(selectedFormat, selectedPreset, targetW, targetH) },
                 enabled = exportFeedback !is ExportFeedbackState.Exporting,
-                colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
                 modifier = Modifier.testTag("export_confirm_save_button")
             ) {
                 Text("Save ${selectedFormat.label}", fontWeight = FontWeight.Bold)
@@ -2730,20 +2749,12 @@ private fun PositionAlignCircleButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    val iconTint = if (enabled) Color(0xFF0A84FF) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 1.dp,
-        shadowElevation = 1.dp,
+    val styleColors = StudioStyleTheme.colors
+    val iconTint = if (enabled) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    Box(
         modifier = Modifier
             .size(54.dp)
-            .clip(CircleShape)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                shape = CircleShape
-            )
+            .neumorphicRaised(cornerRadius = 27.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { this.contentDescription = contentDescription }
             .testTag(testTag)

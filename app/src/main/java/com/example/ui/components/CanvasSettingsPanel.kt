@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,14 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.CanvasDimensions
-import com.example.ui.theme.StudioAzure
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
 
 @Composable
 fun CanvasSettingsPanel(
@@ -72,10 +77,10 @@ fun CanvasSettingsPanel(
         canvas.ratioWidth == 9 && canvas.ratioHeight == 16
     val customSelected = showCustomInputs || canvas.isCustom
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSurface(shape = RoundedCornerShape(20.dp), strong = true)
     ) {
         Column(
             modifier = Modifier
@@ -238,8 +243,8 @@ fun CanvasSettingsPanel(
                             errorMsg = "Enter valid Width & Height (64–8192)"
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
-                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("apply_custom_canvas_button")
@@ -262,17 +267,14 @@ private fun CanvasPresetCard(
     tag: String,
     onClick: () -> Unit
 ) {
+    val styleColors = StudioStyleTheme.colors
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (selected) StudioAzure.copy(alpha = 0.16f)
-                else MaterialTheme.colorScheme.surfaceVariant
-            )
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) StudioAzure else MaterialTheme.colorScheme.outline,
-                shape = RoundedCornerShape(14.dp)
+            .neumorphicRaised(
+                cornerRadius = 14.dp,
+                surfaceOverride = if (selected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                selectedBorderColor = if (selected) styleColors.minimalistPrimary else null,
+                borderWidth = if (selected) 1.5.dp else 1.dp
             )
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 4.dp)
@@ -283,7 +285,7 @@ private fun CanvasPresetCard(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) StudioAzure else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(24.dp)
         )
         Text(
@@ -296,7 +298,7 @@ private fun CanvasPresetCard(
             Icon(
                 imageVector = Icons.Rounded.CheckCircle,
                 contentDescription = "Selected",
-                tint = StudioAzure,
+                tint = styleColors.minimalistPrimary,
                 modifier = Modifier.size(14.dp)
             )
         } else {

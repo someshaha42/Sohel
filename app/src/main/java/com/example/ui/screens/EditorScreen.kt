@@ -162,10 +162,15 @@ import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
+import com.example.ui.theme.StudioAtmosphericBackground
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.rememberUiMotionSpecs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -319,23 +324,38 @@ fun EditorScreen(
     val activeFont = fonts.firstOrNull { it.id == (selectedTextLayer?.fontId ?: selectedFontId) }
     val motionSpecs = rememberUiMotionSpecs()
 
+    val styleColors = StudioStyleTheme.colors
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val deviceEnv = rememberDeviceEnvironment(maxWidth.value, maxHeight.value)
-        Scaffold(
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (isCreatorViewActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(settings.creatorViewColorArgb.toInt()))
+                )
+            } else {
+                StudioAtmosphericBackground {}
+            }
+
+            Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = if (isCreatorViewActive) {
-            Color(settings.creatorViewColorArgb.toInt())
-        } else {
-            MaterialTheme.colorScheme.background
-        },
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Surface(
-                color = StudioAzure,
+                color = Color.Transparent,
                 contentColor = Color.White,
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                    .glassSurface(
+                        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+                        strong = true,
+                        tintOverride = MinimalistRoyalBlue.copy(alpha = if (styleColors.isDark) 0.72f else 0.90f),
+                        borderWidth = 1.dp
+                    )
                     .then(if (!isCreatorViewActive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
             ) {
                 Column(
@@ -535,7 +555,7 @@ fun EditorScreen(
                 .navigationBarsPadding()
                 .background(
                     if (isCreatorViewActive) Color(settings.creatorViewColorArgb.toInt())
-                    else MaterialTheme.colorScheme.background
+                    else Color.Transparent
                 )
                 .onGloballyPositioned { coords ->
                     rootOriginInRoot = coords.positionInRoot()
@@ -657,25 +677,29 @@ fun EditorScreen(
                     )
 
                     if (canvasZoom != 1f || canvasPan.first != 0f || canvasPan.second != 0f) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.65f),
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 12.dp, end = 72.dp)
                                 .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                                .glassSurface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    strong = true,
+                                    tintOverride = Color(0xFF101833).copy(alpha = 0.78f)
+                                )
                                 .clickable { viewModel.resetCanvasViewport() }
                         ) {
                             Text(
                                 text = "${(canvasZoom * 100).roundToInt()}% ✕",
                                 style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                     }
                     if (activeToolDrawer == ToolDrawerTab.FONT) {
-                        val floatingShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                        val floatingShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
                         val closeThresholdPx = with(density) { 14.dp.toPx() }
                         val floatingFontHeight = (availH * 0.42f)
                             .coerceIn(230.dp, 330.dp)
@@ -684,19 +708,15 @@ fun EditorScreen(
 
                         Surface(
                             shape = floatingShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                            tonalElevation = 6.dp,
-                            shadowElevation = 10.dp,
+                            color = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .height(floatingFontHeight)
                                 .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
-                                    shape = floatingShape
-                                )
+                                .glassSurface(shape = floatingShape, strong = true)
                                 .pointerInput(Unit) { detectTapGestures { } }
                                 .testTag("tool_drawer_container")
                         ) {
@@ -759,22 +779,18 @@ fun EditorScreen(
                         activeToolDrawer != ToolDrawerTab.THREE_D &&
                         activeToolDrawer != ToolDrawerTab.LINE_SPACING
                     ) {
-                            val dockedShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                            val dockedShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                             val closeThresholdPx = with(density) { 14.dp.toPx() }
                             var drawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
                             Surface(
                                 shape = dockedShape,
-                                color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 3.dp,
+                                color = Color.Transparent,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(dockedPanelHeight)
                                     .offset { IntOffset(0, drawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                                    .border(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                        shape = dockedShape
-                                    )
+                                    .glassSurface(shape = dockedShape, strong = true)
                                     .pointerInput(Unit) { detectTapGestures { } }
                                     .testTag("tool_drawer_container")
                             ) {
@@ -937,11 +953,14 @@ fun EditorScreen(
                             .fillMaxWidth()
                             .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
                     ) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-
+                        val dockShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                         Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 4.dp
+                            color = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            shape = dockShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassSurface(shape = dockShape, strong = true)
                         ) {
                             val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer ||
                                 (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
@@ -1232,12 +1251,13 @@ fun EditorScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                         modifier = Modifier
                             .padding(horizontal = 24.dp)
                             .widthIn(min = 250.dp, max = 340.dp)
+                            .glassSurface(shape = RoundedCornerShape(22.dp), strong = true)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -1265,6 +1285,7 @@ fun EditorScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = { pendingHideTab = null },
+                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("hide_tab_cancel_button")
@@ -1276,12 +1297,13 @@ fun EditorScreen(
                                         viewModel.hideTab(hidePromptTarget.first)
                                         pendingHideTab = null
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("hide_tab_confirm_button")
                                 ) {
-                                    Text("Hide")
+                                    Text("Hide", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1344,7 +1366,7 @@ fun EditorScreen(
         ModalBottomSheet(
             onDismissRequest = { activeThreeDotSection = ThreeDotSheetSection.NONE },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.background
+            containerColor = styleColors.glassFillStrong
         ) {
             Column(
                 modifier = Modifier
@@ -1443,6 +1465,7 @@ fun EditorScreen(
             )
         }
     }
+    }
 }
 
 
@@ -1456,26 +1479,34 @@ private fun FloatingCanvasCornerButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (highlighted) StudioAmber.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.72f),
-        contentColor = if (highlighted) Color.Black else Color.White,
-        shadowElevation = 4.dp,
+    val styleColors = StudioStyleTheme.colors
+    val btnShape = RoundedCornerShape(14.dp)
+    val contentColor = if (highlighted) Color.Black else Color.White
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .glassSurface(
+                shape = btnShape,
+                strong = true,
+                tintOverride = if (highlighted) {
+                    StudioAmber.copy(alpha = 0.92f)
+                } else {
+                    Color(0xFF121B3A).copy(alpha = if (styleColors.isDark) 0.78f else 0.84f)
+                }
+            )
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
             .testTag(tag)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(18.dp))
+            Icon(imageVector = icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(18.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -1806,12 +1837,23 @@ private fun BottomToolItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val tint = if (selected) StudioAzure else MaterialTheme.colorScheme.onSurface
-    Column(
-        modifier = modifier
+    val style = StudioStyleTheme.colors
+    val tint = if (selected) style.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+    val itemModifier = if (selected) {
+        modifier
             .widthIn(min = 68.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) StudioAzure.copy(alpha = 0.14f) else Color.Transparent)
+            .neumorphicRaised(
+                cornerRadius = 12.dp,
+                surfaceOverride = style.minimalistPrimary.copy(alpha = if (style.isDark) 0.22f else 0.14f),
+                selectedBorderColor = style.minimalistPrimary.copy(alpha = 0.72f)
+            )
+    } else {
+        modifier
+            .widthIn(min = 68.dp)
+            .clip(RoundedCornerShape(12.dp))
+    }
+    Column(
+        modifier = itemModifier
             .focusable()
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()

@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -29,20 +28,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PermMedia
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -74,8 +69,12 @@ import com.example.compat.rememberDeviceEnvironment
 import com.example.data.SavedMediaItem
 import com.example.ui.theme.CheckerDark1
 import com.example.ui.theme.CheckerDark2
+import com.example.ui.theme.StudioAtmosphericBackground
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -106,118 +105,134 @@ fun SavedMediaScreen(
         return
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.background,
-                tonalElevation = 0.dp
-            ) {
-                Row(
+    StudioAtmosphericBackground {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = Color.Transparent,
+            topBar = {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .glassSurface(
+                            shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp),
+                            elevated = false
+                        )
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(
-                            onClick = onNavigateBack,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("saved_media_back_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back"
+                            IconButton(
+                                onClick = onNavigateBack,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .neumorphicRaised(cornerRadius = 22.dp)
+                                    .testTag("saved_media_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back"
+                                )
+                            }
+                            Text(
+                                text = "Saved Media",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                        Text(
-                            text = "Saved Media",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Text(
-                            text = "${items.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .neumorphicRecessed(cornerRadius = 12.dp)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "${items.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding()
-                .testTag("saved_media_screen"),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            val deviceEnv = rememberDeviceEnvironment(maxWidth.value, maxHeight.value)
-            if (items.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
+        ) { innerPadding ->
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+                    .testTag("saved_media_screen"),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                val deviceEnv = rememberDeviceEnvironment(maxWidth.value, maxHeight.value)
+                if (items.isEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(StudioTeal.copy(alpha = 0.14f)),
+                            .fillMaxSize()
+                            .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PermMedia,
-                            contentDescription = null,
-                            tint = StudioTeal,
-                            modifier = Modifier.size(32.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 420.dp)
+                                .glassSurface(shape = RoundedCornerShape(24.dp), elevated = true)
+                                .padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .neumorphicRaised(cornerRadius = 34.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PermMedia,
+                                    contentDescription = null,
+                                    tint = StudioTeal,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "No saved media yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Save or export an image from the editor to view it here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.size(12.dp))
-                    Text(
-                        text = "No saved media yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(
-                        text = "Save or export an image from the editor to view it here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = deviceEnv.recommendedMaxContentWidth)
-                        .testTag("saved_media_list"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                        SavedMediaListCard(
-                            index = index,
-                            item = item,
-                            onClick = { inspectedItemId = item.id }
-                        )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = deviceEnv.recommendedMaxContentWidth)
+                            .testTag("saved_media_list"),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                            SavedMediaListCard(
+                                index = index,
+                                item = item,
+                                onClick = { inspectedItemId = item.id }
+                            )
+                        }
                     }
                 }
             }
@@ -236,41 +251,40 @@ private fun SavedMediaListCard(
         value = decodeSavedMediaBitmap(context, item, maxDim = 280)
     }
 
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
-                shape = RoundedCornerShape(16.dp)
-            )
+            .neumorphicRaised(cornerRadius = 20.dp)
+            .clickable(onClick = onClick)
             .testTag("saved_media_item_$index")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
+                    .neumorphicRecessed(cornerRadius = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CheckerboardBackground()
-                thumbBmp?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = item.displayName,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                ) {
+                    CheckerboardBackground()
+                    thumbBmp?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = item.displayName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
@@ -291,11 +305,17 @@ private fun SavedMediaListCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (item.sizeBytes > 0L) {
-                    Text(
-                        text = formatByteSize(item.sizeBytes),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioAzure
-                    )
+                    Box(
+                        modifier = Modifier
+                            .glassSurface(shape = RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = formatByteSize(item.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioAzure
+                        )
+                    }
                 }
             }
         }
@@ -323,7 +343,7 @@ private fun SavedMediaInspector(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E1117))
+            .background(Color(0xFF0A0E1E))
             .testTag("saved_media_inspector")
     ) {
         BoxWithConstraints(
@@ -438,15 +458,16 @@ private fun SavedMediaInspector(
         }
 
         if (showMetadata) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF151922).copy(alpha = 0.92f),
-                tonalElevation = 6.dp,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 60.dp, end = 12.dp)
                     .widthIn(min = 210.dp, max = 280.dp)
+                    .glassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        tintOverride = Color(0xFF151C36).copy(alpha = 0.84f)
+                    )
                     .testTag("saved_media_metadata_panel")
             ) {
                 Column(

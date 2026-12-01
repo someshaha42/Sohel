@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,11 +82,16 @@ import com.example.fonts.FontMetadata
 import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontSource
 import com.example.fonts.ImportHistoryEntry
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioPurple
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.roundToInt
 
 private enum class FontFilterCategory(val label: String) {
@@ -131,10 +137,12 @@ fun FontLibrarySheet(
         }
     }
 
+    val styleColors = StudioStyleTheme.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = styleColors.glassFillStrong,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -158,9 +166,11 @@ fun FontLibrarySheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                FilledTonalButton(
+                Button(
                     onClick = onImportFontsClick,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("font_library_top_import_button")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Import Fonts", modifier = Modifier.size(18.dp))
@@ -185,9 +195,10 @@ fun FontLibrarySheet(
             }
 
             if (importProgress.isImporting || importProgress.summaryMessage != null) {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassSurface(shape = RoundedCornerShape(14.dp), elevated = true)
                 ) {
                     Column(
                         modifier = Modifier
@@ -301,20 +312,19 @@ private fun FontPreviewCard(
         }
     }
     val previewColor = MaterialTheme.colorScheme.onSurface
+    val styleColors = StudioStyleTheme.colors
 
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(14.dp)
+            .neumorphicRaised(
+                cornerRadius = 16.dp,
+                surfaceOverride = if (isSelected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                selectedBorderColor = if (isSelected) styleColors.minimalistPrimary else null,
+                borderWidth = if (isSelected) 1.5.dp else 1.dp
             )
             .clickable(onClick = onSelect)
-            .testTag("font_card_${font.fileName}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            .testTag("font_card_${font.fileName}")
     ) {
         Column(
             modifier = Modifier
@@ -454,8 +464,11 @@ private fun FontDetailZoomDialog(
     }
     val density = LocalDensity.current
 
+    val styleColors = StudioStyleTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = styleColors.glassFillStrong,
+        shape = RoundedCornerShape(24.dp),
         title = { Text(font.displayName, fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -517,9 +530,8 @@ private fun FontDetailZoomDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(140.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .neumorphicRecessed(cornerRadius = 12.dp)
                         .clipToBounds()
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .pointerInput(font.id) {
                             detectDragGestures { change, dragAmount ->
                                 change.consume()
@@ -565,7 +577,13 @@ private fun FontDetailZoomDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onSelectAndClose) { Text("Use Font") }
+            Button(
+                onClick = onSelectAndClose,
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text("Use Font", fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }

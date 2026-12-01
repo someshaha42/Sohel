@@ -88,10 +88,14 @@ import com.example.model.EditorLayer
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
 import com.example.model.TextLayer
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioPurple
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -159,9 +163,9 @@ fun PhotoImportToolPanel(
 
             Button(
                 onClick = onImportFromGallery,
-                colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 modifier = Modifier.testTag("photo_panel_import_button")
             ) {
                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -177,6 +181,7 @@ fun PhotoImportToolPanel(
             ) {
                 OutlinedButton(
                     onClick = onOpenCrop,
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -185,6 +190,7 @@ fun PhotoImportToolPanel(
                 }
                 OutlinedButton(
                     onClick = onOpenAdjust,
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -237,21 +243,24 @@ fun FontBrowserToolPanel(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            FilledTonalButton(
+            Button(
                 onClick = onImportFontsClick,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("editor_font_import_button")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Import Font", modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Import", maxLines = 1)
+                Text("Import", maxLines = 1, fontWeight = FontWeight.SemiBold)
             }
         }
 
         if (importProgress.isImporting || importProgress.summaryMessage != null) {
-            Card(
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassSurface(shape = RoundedCornerShape(12.dp), elevated = true)
             ) {
                 Column(
                     modifier = Modifier
@@ -297,12 +306,13 @@ fun FontBrowserToolPanel(
         }
 
         // Preview-only vertical font list: renders specimen preview cleanly so multiple fonts fit simultaneously
+        val styleColors = StudioStyleTheme.colors
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(top = 2.dp, bottom = 6.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
         ) {
             items(
                 items = fontsRecentToOld,
@@ -319,17 +329,15 @@ fun FontBrowserToolPanel(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) StudioAzure.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(12.dp)
+                        .neumorphicRaised(
+                            cornerRadius = 14.dp,
+                            surfaceOverride = if (isSelected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                            selectedBorderColor = if (isSelected) styleColors.minimalistPrimary else null,
+                            borderWidth = if (isSelected) 1.5.dp else 1.dp
                         )
-                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectFont(font.id) }
                         .testTag("editor_font_item_${font.fileName}")
                 ) {
@@ -366,7 +374,7 @@ fun FontBrowserToolPanel(
                             Icon(
                                 Icons.Rounded.CheckCircle,
                                 contentDescription = "Selected",
-                                tint = StudioAzure,
+                                tint = styleColors.minimalistPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -446,6 +454,7 @@ fun ColorToolPanel(
         }
 
         // Row 1: Default + Color Wheel Icon + Floating Pencil Eyedropper + Curated Color Palette
+        val styleColors = StudioStyleTheme.colors
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -453,23 +462,31 @@ fun ColorToolPanel(
         ) {
             // 1. Default Reset Swatch (always stays first!)
             item {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isDefaultState) StudioAzure.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                Box(
                     modifier = Modifier
-                        .border(
-                            width = if (isDefaultState) 2.dp else 1.dp,
-                            color = if (isDefaultState) StudioAzure else MaterialTheme.colorScheme.outline,
-                            shape = RoundedCornerShape(999.dp)
+                        .neumorphicRaised(
+                            cornerRadius = 999.dp,
+                            surfaceOverride = if (isDefaultState) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                            selectedBorderColor = if (isDefaultState) styleColors.minimalistPrimary else null,
+                            borderWidth = if (isDefaultState) 1.5.dp else 1.dp
                         )
-                        .clip(RoundedCornerShape(999.dp))
                         .clickable { onCommitColor(null) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("color_default_button")
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Default Color", modifier = Modifier.size(14.dp))
-                        Text("Default", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "Default Color",
+                            tint = if (isDefaultState) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            "Default",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDefaultState) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -487,7 +504,7 @@ fun ColorToolPanel(
                         )
                         .border(
                             width = if (showColorWheel) 2.5.dp else 1.5.dp,
-                            color = if (showColorWheel) StudioAzure else Color.White,
+                            color = if (showColorWheel) styleColors.minimalistPrimary else Color.White,
                             shape = CircleShape
                         )
                         .clickable { showColorWheel = !showColorWheel }
@@ -508,9 +525,11 @@ fun ColorToolPanel(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(1.5.dp, StudioAzure, CircleShape)
+                        .neumorphicRaised(
+                            cornerRadius = 999.dp,
+                            selectedBorderColor = styleColors.minimalistPrimary,
+                            borderWidth = 1.5.dp
+                        )
                         .clickable(onClick = onLaunchFloatingEyedropper)
                         .testTag("color_floating_eyedropper_button"),
                     contentAlignment = Alignment.Center
@@ -518,7 +537,7 @@ fun ColorToolPanel(
                     Icon(
                         imageVector = Icons.Rounded.Colorize,
                         contentDescription = "Pick Color from Screen",
-                        tint = StudioAzure,
+                        tint = styleColors.minimalistPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -784,8 +803,11 @@ fun ColorPalettePickerDialog(
     )
     val previewArgbLong = previewInt.toLong() and 0xFFFFFFFFL
 
+    val styleColors = StudioStyleTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = styleColors.glassFillStrong,
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.testTag("color_palette_dialog"),
         title = {
             Row(
@@ -848,9 +870,11 @@ fun ColorPalettePickerDialog(
         confirmButton = {
             Button(
                 onClick = { onColorSelected(previewArgbLong) },
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.testTag("color_palette_apply_button")
             ) {
-                Text("Apply")
+                Text("Apply", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

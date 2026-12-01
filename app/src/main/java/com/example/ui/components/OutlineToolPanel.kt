@@ -62,6 +62,8 @@ import com.example.model.TextLayer
 import com.example.ui.EyedropperTarget
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.neumorphicRaised
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -528,17 +530,19 @@ private fun OutlineModeCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardShape = RoundedCornerShape(14.dp)
-    val cardBg = Color(0xFF1E2229)
-    val borderColor = if (selected) Color(0xFF9AA3B2) else Color(0xFF2D323B)
-    val borderW = if (selected) 1.75.dp else 1.dp
+    val style = StudioStyleTheme.colors
+    val cardBg = if (style.isDark) Color(0xFF1A2240) else Color(0xFF222A44)
+    val selectedBorder = if (selected) style.minimalistPrimary else null
 
     Box(
         modifier = modifier
             .height(74.dp)
-            .clip(cardShape)
-            .background(cardBg)
-            .border(borderW, borderColor, cardShape)
+            .neumorphicRaised(
+                cornerRadius = 16.dp,
+                surfaceOverride = cardBg,
+                selectedBorderColor = selectedBorder,
+                borderWidth = if (selected) 1.75.dp else 1.dp
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .semantics { contentDescription = mode.label }

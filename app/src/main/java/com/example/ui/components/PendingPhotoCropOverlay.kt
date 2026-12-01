@@ -68,8 +68,11 @@ import androidx.compose.ui.unit.dp
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.ui.PendingImportPhoto
+import com.example.ui.theme.MinimalistRoyalBlue
+import com.example.ui.theme.StudioAtmosphericBackground
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.glassSurface
 
 @Composable
 fun PendingPhotoCropOverlay(
@@ -104,57 +107,62 @@ fun PendingPhotoCropOverlay(
     }
 
     Surface(
-        color = Color(0xFF0F1218),
+        color = Color.Transparent,
         contentColor = Color.White,
         modifier = Modifier
             .fillMaxSize()
             .testTag("pending_photo_crop_overlay")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            // Top bar: Delete (left) and Done (right)
-            Row(
+        StudioAtmosphericBackground {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-                OutlinedButton(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("import_crop_delete_button")
+                // Top bar: Delete (left) and Done (right)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .glassSurface(shape = RoundedCornerShape(999.dp), elevated = true)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Delete", fontWeight = FontWeight.Bold)
-                }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("import_crop_delete_button")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Delete", fontWeight = FontWeight.Bold)
+                    }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Crop Photo",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "Crop Photo",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
 
-                Button(
-                    onClick = { onDone(computeFinalCropRect(), ImageCropShape.RECTANGLE) },
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("import_crop_done_button")
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = "Done", modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Done", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = { onDone(computeFinalCropRect(), ImageCropShape.RECTANGLE) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("import_crop_done_button")
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = "Done", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Done", fontWeight = FontWeight.Bold)
+                    }
                 }
-            }
 
             // Interactive Direct-Manipulation Crop Box (4 Corners = Free Crop Resize, 4 Sides = Single-Edge Crop, Center = Move Frame)
             BoxWithConstraints(
@@ -356,6 +364,7 @@ fun PendingPhotoCropOverlay(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -1,21 +1,25 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 private val PixelForgeDarkColorScheme = darkColorScheme(
-    primary = StudioAzure,
+    primary = MinimalistRoyalBlue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF19325A),
-    onPrimaryContainer = Color(0xFFD6E7FF),
+    primaryContainer = Color(0xFF1A336B),
+    onPrimaryContainer = Color(0xFFDCE9FF),
     secondary = StudioTeal,
     onSecondary = Color(0xFF00201B),
-    secondaryContainer = Color(0xFF0D3D36),
-    onSecondaryContainer = Color(0xFFA6F7EA),
+    secondaryContainer = Color(0xFF0E3E44),
+    onSecondaryContainer = Color(0xFFA8F7EA),
     tertiary = StudioAmber,
     onTertiary = Color(0xFF281800),
     background = DarkBackground,
@@ -25,16 +29,17 @@ private val PixelForgeDarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkOnSurfaceVariant,
     surfaceContainerHigh = DarkSurfaceElevated,
+    surfaceContainerLowest = Color(0xFF121833),
     outline = DarkOutline,
     error = StudioCoral,
     onError = Color.White
 )
 
 private val PixelForgeLightColorScheme = lightColorScheme(
-    primary = StudioAzureDark,
+    primary = MinimalistRoyalBlue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCEAFF),
-    onPrimaryContainer = Color(0xFF0B254B),
+    primaryContainer = Color(0xFFDCE8FF),
+    onPrimaryContainer = Color(0xFF0B2552),
     secondary = Color(0xFF008975),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFCBF7EE),
@@ -48,9 +53,18 @@ private val PixelForgeLightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightOnSurfaceVariant,
     surfaceContainerHigh = LightSurfaceElevated,
+    surfaceContainerLowest = Color.White,
     outline = LightOutline,
     error = Color(0xFFDC2626),
     onError = Color.White
+)
+
+private val PixelForgeShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
@@ -59,9 +73,13 @@ fun PixelForgeTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) PixelForgeDarkColorScheme else PixelForgeLightColorScheme
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = PixelForgeTypography,
-        content = content
-    )
+    val styleColors = if (darkTheme) DarkStudioStyleColors else LightStudioStyleColors
+    CompositionLocalProvider(LocalStudioStyleColors provides styleColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = PixelForgeTypography,
+            shapes = PixelForgeShapes,
+            content = content
+        )
+    }
 }

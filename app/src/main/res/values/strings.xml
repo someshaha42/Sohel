@@ -1,11 +1,3 @@
 <resources>
     <string name="app_name">PixelForge</string>
-    <string name="new_project">New Project</string>
-    <string name="recent_projects_history">History</string>
-    <string name="empty_history_title">No projects yet</string>
-    <string name="settings_title">Settings</string>
-    <string name="setting_copy_media_title">Keep Local Copy of Media</string>
-    <string name="setting_copy_media_subtitle">Save a duplicate copy inside the app so your project stays safe even if you delete the original file from your gallery.</string>
-    <string name="setting_unlimited_layers_title">Unlimited Layers</string>
-    <string name="setting_unlimited_layers_subtitle">Add unlimited photo and text layers.</string>
 </resources>

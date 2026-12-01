@@ -84,9 +84,13 @@ import com.example.model.LayerEffectStyle
 import com.example.model.TextLayer
 import com.example.model.TextStylePreset
 import com.example.ui.EyedropperTarget
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -535,8 +539,9 @@ fun FilterToolPanel(
                 ) {
                     Button(
                         onClick = onPickFillMedia,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("filter_fill_pick_media")
@@ -851,10 +856,10 @@ fun FilterToolPanel(
                                 }
                                 onEndTransaction()
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface
+                                containerColor = MinimalistRoyalBlue,
+                                contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -962,14 +967,18 @@ private fun AccentPresetCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardBg = Color(0xFF23262C)
-    val borderColor = if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f)
+    val style = StudioStyleTheme.colors
+    val cardBg = if (style.isDark) Color(0xFF1A2240) else Color(0xFF222A44)
+    val selectedBorder = if (selected) style.minimalistPrimary else null
     Box(
         modifier = modifier
             .height(68.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .neumorphicRaised(
+                cornerRadius = 14.dp,
+                surfaceOverride = cardBg,
+                selectedBorderColor = selectedBorder,
+                borderWidth = if (selected) 1.75.dp else 1.dp
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag("accent_card_${mode.name.lowercase()}"),
@@ -1207,12 +1216,15 @@ private fun FilterEyedropperButton(
     tag: String,
     onClick: () -> Unit
 ) {
+    val style = StudioStyleTheme.colors
     Box(
         modifier = Modifier
-            .size(28.dp)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.5.dp, StudioAzure, androidx.compose.foundation.shape.CircleShape)
+            .size(30.dp)
+            .neumorphicRaised(
+                cornerRadius = 15.dp,
+                selectedBorderColor = style.minimalistPrimary.copy(alpha = 0.7f),
+                borderWidth = 1.5.dp
+            )
             .clickable(onClick = onClick)
             .testTag(tag),
         contentAlignment = Alignment.Center
@@ -1220,7 +1232,7 @@ private fun FilterEyedropperButton(
         Icon(
             imageVector = Icons.Rounded.Colorize,
             contentDescription = "Pick Color from Screen",
-            tint = StudioAzure,
+            tint = style.minimalistPrimary,
             modifier = Modifier.size(16.dp)
         )
     }
@@ -1302,7 +1314,7 @@ private fun PresetToolContent(
                     Icon(
                         imageVector = if (collectionTab == PresetCollectionTab.FAVORITES) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         contentDescription = "Favorites",
-                        tint = if (collectionTab == PresetCollectionTab.FAVORITES) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (collectionTab == PresetCollectionTab.FAVORITES) StudioStyleTheme.colors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1315,7 +1327,7 @@ private fun PresetToolContent(
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = "Recent",
-                        tint = if (collectionTab == PresetCollectionTab.RECENT) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (collectionTab == PresetCollectionTab.RECENT) StudioStyleTheme.colors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1329,7 +1341,7 @@ private fun PresetToolContent(
                         text = "All",
                         fontSize = 14.sp,
                         fontWeight = if (collectionTab == PresetCollectionTab.ALL) FontWeight.Bold else FontWeight.Medium,
-                        color = if (collectionTab == PresetCollectionTab.ALL) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (collectionTab == PresetCollectionTab.ALL) StudioStyleTheme.colors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1338,18 +1350,12 @@ private fun PresetToolContent(
                 val isSaved = selectedPreset.id in favoritePresetIds
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            if (isSaved) StudioAmber.copy(alpha = 0.18f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isSaved) StudioAmber else Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(16.dp)
+                        .glassSurface(
+                            shape = RoundedCornerShape(999.dp),
+                            tintOverride = if (isSaved) StudioAmber.copy(alpha = 0.20f) else null
                         )
                         .clickable { onToggleFavoritePreset(selectedPreset.id) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
                         .testTag("preset_save_active_button"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1357,14 +1363,14 @@ private fun PresetToolContent(
                     Icon(
                         imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         contentDescription = if (isSaved) "Saved Preset" else "Save Preset",
-                        tint = if (isSaved) StudioAmber else Color.White,
+                        tint = if (isSaved) StudioAmber else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (isSaved) "Saved" else "Save",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isSaved) StudioAmber else Color.White
+                        color = if (isSaved) StudioAmber else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -1448,7 +1454,7 @@ private fun PresetSubTabItem(
                 .width(24.dp)
                 .height(2.5.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) Color.White else Color.Transparent)
+                .background(if (selected) StudioStyleTheme.colors.minimalistPrimary else Color.Transparent)
         )
     }
 }
@@ -1462,19 +1468,19 @@ private fun PresetStyleGridCard(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
-    val cardBg = Color(0xFF23252A)
-    val borderColor = if (selected) Color.White else Color.White.copy(alpha = 0.06f)
+    val style = StudioStyleTheme.colors
+    val cardBg = if (style.isDark) Color(0xFF1A2240) else Color(0xFF222A44)
+    val selectedBorder = if (selected) style.minimalistPrimary else null
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(12.dp)
+            .neumorphicRaised(
+                cornerRadius = 14.dp,
+                surfaceOverride = cardBg,
+                selectedBorderColor = selectedBorder,
+                borderWidth = if (selected) 1.75.dp else 1.dp
             )
             .clickable(onClick = onClick)
             .semantics { contentDescription = preset.label }

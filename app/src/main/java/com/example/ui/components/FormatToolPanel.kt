@@ -43,6 +43,9 @@ import com.example.model.EditorLayer
 import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextLayer
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
 
 @Composable
 fun FormatToolPanel(
@@ -72,17 +75,15 @@ fun FormatToolPanel(
 
     val textLayer = selectedLayer as? TextLayer
     val layerLocked = selectedLayer.locked
-    val pillBg = Color(0xFF17191E)
-    val pillBorder = Color(0xFF333842)
-    val activeSegmentBg = Color(0xFF323742)
-    val activeTextTint = Color.White
-    val inactiveTextTint = Color(0xFFE2E6EE)
+    val styleColors = StudioStyleTheme.colors
+    val activeSegmentBg = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.28f else 0.16f)
+    val activeTextTint = if (styleColors.isDark) Color.White else styleColors.minimalistPrimary
+    val inactiveTextTint = MaterialTheme.colorScheme.onSurface
     val disabledAlpha = 0.35f
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF111317))
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("format_tool_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -93,9 +94,7 @@ fun FormatToolPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(pillBg)
-                .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
+                .neumorphicRecessed(cornerRadius = 14.dp)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -185,9 +184,7 @@ fun FormatToolPanel(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(pillBg)
-                    .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
+                    .neumorphicRecessed(cornerRadius = 14.dp)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -203,8 +200,17 @@ fun FormatToolPanel(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isCaseSelected) activeSegmentBg else Color.Transparent)
+                            .then(
+                                if (isCaseSelected) {
+                                    Modifier.neumorphicRaised(
+                                        cornerRadius = 10.dp,
+                                        surfaceOverride = activeSegmentBg,
+                                        selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.65f)
+                                    )
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(10.dp))
+                                }
+                            )
                             .clickable(enabled = textEnabled) { onApplyTextCase(mode) }
                             .semantics { contentDescription = desc }
                             .testTag("format_case_${mode.name.lowercase()}"),
@@ -230,9 +236,7 @@ fun FormatToolPanel(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(pillBg)
-                    .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
+                    .neumorphicRecessed(cornerRadius = 14.dp)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -248,8 +252,17 @@ fun FormatToolPanel(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isAlignSelected) activeSegmentBg else Color.Transparent)
+                            .then(
+                                if (isAlignSelected) {
+                                    Modifier.neumorphicRaised(
+                                        cornerRadius = 10.dp,
+                                        surfaceOverride = activeSegmentBg,
+                                        selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.65f)
+                                    )
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(10.dp))
+                                }
+                            )
                             .clickable(enabled = textEnabled) {
                                 onUpdateTextLayer { it.copy(align = alignOpt) }
                             }
@@ -328,11 +341,22 @@ private fun FormatStyleToggleItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier = modifier
+    val styleColors = StudioStyleTheme.colors
+    val itemModifier = if (selected) {
+        modifier
+            .fillMaxHeight()
+            .neumorphicRaised(
+                cornerRadius = 10.dp,
+                surfaceOverride = activeBg,
+                selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.65f)
+            )
+    } else {
+        modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) activeBg else Color.Transparent)
+    }
+    Box(
+        modifier = itemModifier
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = contentDesc }
             .testTag(tag),
@@ -359,17 +383,25 @@ private fun FormatBottomActionItem(
     onClick: () -> Unit,
     iconContent: @Composable (Color) -> Unit
 ) {
+    val styleColors = StudioStyleTheme.colors
     val tint = if (!enabled) {
-        Color(0xFFB8BEC9).copy(alpha = 0.35f)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     } else if (selected) {
-        Color.White
+        styleColors.minimalistPrimary
     } else {
-        Color(0xFFD0D5DF)
+        MaterialTheme.colorScheme.onSurface
+    }
+    val tileMod = if (selected) {
+        Modifier.neumorphicRaised(
+            cornerRadius = 12.dp,
+            surfaceOverride = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f),
+            selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.70f)
+        )
+    } else {
+        Modifier.neumorphicRaised(cornerRadius = 12.dp)
     }
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Color(0xFF2B303A) else Color.Transparent)
+        modifier = tileMod
             .clickable(enabled = enabled, onClick = onClick)
             .minimumInteractiveComponentSize()
             .padding(horizontal = 12.dp, vertical = 6.dp)

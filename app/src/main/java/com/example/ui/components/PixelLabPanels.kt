@@ -87,10 +87,14 @@ import com.example.model.BackgroundConfig
 import com.example.model.BackgroundMode
 import com.example.ui.theme.CheckerDark1
 import com.example.ui.theme.CheckerDark2
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -234,18 +238,15 @@ fun PixelLabElementsPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items.forEachIndexed { idx, emoji ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        Box(
                             modifier = Modifier
                                 .size(50.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .neumorphicRaised(cornerRadius = 14.dp)
                                 .clickable { onAddSticker(emoji) }
-                                .testTag("elements_sticker_$idx")
+                                .testTag("elements_sticker_$idx"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 24.sp)
-                            }
+                            Text(text = emoji, fontSize = 24.sp)
                         }
                     }
                 }
@@ -255,8 +256,7 @@ fun PixelLabElementsPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .glassSurface(shape = RoundedCornerShape(16.dp), elevated = true)
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -276,8 +276,9 @@ fun PixelLabElementsPanel(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onPickPhotosDirect,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("elements_import_button")
@@ -381,8 +382,9 @@ fun PixelLabElementsPanel(
                             )
                             onAddShapeBitmap(selectedShape.label, bmp)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("elements_add_shape_button")
@@ -499,6 +501,7 @@ fun PixelLabElementsPanel(
                 ) {
                     OutlinedButton(
                         onClick = onCancelDrawing,
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -511,7 +514,8 @@ fun PixelLabElementsPanel(
                     Button(
                         onClick = onDoneDrawing,
                         enabled = canUndoStroke,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -854,8 +858,7 @@ fun PixelLabBackgroundPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .glassSurface(shape = RoundedCornerShape(14.dp), elevated = true)
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1034,15 +1037,15 @@ fun PixelLabBackgroundPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .glassSurface(shape = RoundedCornerShape(14.dp), elevated = true)
                         .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
                         onClick = onPickBackgroundImage,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -1055,6 +1058,7 @@ fun PixelLabBackgroundPanel(
                     if (background.imageUriString != null) {
                         OutlinedButton(
                             onClick = onClearBackgroundImage,
+                            shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("bg_clear_image_button")

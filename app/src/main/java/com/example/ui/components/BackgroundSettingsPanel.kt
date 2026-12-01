@@ -34,7 +34,10 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BackgroundConfig
 import com.example.ui.theme.CheckerDark1
 import com.example.ui.theme.CheckerDark2
-import com.example.ui.theme.StudioAzure
+import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.glassSurface
+import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.roundToInt
 
 @Composable
@@ -42,10 +45,11 @@ fun BackgroundSettingsPanel(
     background: BackgroundConfig,
     onUpdateBackground: ((BackgroundConfig) -> BackgroundConfig) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    val styleColors = StudioStyleTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSurface(shape = RoundedCornerShape(20.dp), strong = true)
     ) {
         Column(
             modifier = Modifier
@@ -71,38 +75,31 @@ fun BackgroundSettingsPanel(
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(
-                        width = 1.5.dp,
-                        color = StudioAzure,
-                        shape = RoundedCornerShape(10.dp)
+                    .neumorphicRaised(
+                        cornerRadius = 12.dp,
+                        surfaceOverride = styleColors.minimalistPrimary.copy(alpha = 0.14f),
+                        selectedBorderColor = styleColors.minimalistPrimary,
+                        borderWidth = 1.5.dp
                     )
-                    .testTag("bg_tab_transparent")
+                    .padding(vertical = 10.dp, horizontal = 12.dp)
+                    .testTag("bg_tab_transparent"),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp, horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Transparent",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = StudioAzure
-                    )
-                }
+                Text(
+                    text = "Transparent",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = styleColors.minimalistPrimary
+                )
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .neumorphicRecessed(cornerRadius = 14.dp)
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

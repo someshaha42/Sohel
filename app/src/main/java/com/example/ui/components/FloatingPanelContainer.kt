@@ -59,6 +59,7 @@ import com.example.model.ProjectDocument
 import com.example.model.TextLayer
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
+import com.example.ui.theme.StudioStyleTheme
 import kotlin.math.roundToInt
 
 /**
@@ -80,11 +81,11 @@ fun FloatingDraggableResizablePanel(
     defaultAlignment: Alignment = Alignment.BottomCenter,
     topClearanceDp: Dp = 8.dp,
     bottomClearanceDp: Dp = 6.dp,
-    surfaceColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
-    cornerAccentColor: Color = StudioAzure,
+    surfaceColor: Color = StudioStyleTheme.colors.glassFillStrong,
+    borderColor: Color = StudioStyleTheme.colors.glassBorderHighlight,
+    cornerAccentColor: Color = StudioStyleTheme.colors.minimalistPrimary,
     showTopDragHandleStrip: Boolean = true,
-    dragStripColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+    dragStripColor: Color = StudioStyleTheme.colors.glassBorderHighlight,
     onDismissSwipeDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     customTopStrip: (@Composable BoxScope.(dragModifier: Modifier) -> Unit)? = null,
@@ -149,7 +150,7 @@ fun FloatingDraggableResizablePanel(
         val panelWdp = with(density) { effectiveWpx.toDp() }
         val panelHdp = with(density) { effectiveHpx.toDp() }
 
-        val shape = RoundedCornerShape(16.dp)
+        val shape = RoundedCornerShape(18.dp)
         var dragHandleCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
         val dragModifier = Modifier
             .onGloballyPositioned { dragHandleCoords = it }
@@ -201,8 +202,8 @@ fun FloatingDraggableResizablePanel(
 
         Surface(
             color = surfaceColor,
-            tonalElevation = 8.dp,
-            shadowElevation = 12.dp,
+            tonalElevation = 0.dp,
+            shadowElevation = 10.dp,
             shape = shape,
             modifier = Modifier
                 .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
@@ -387,6 +388,7 @@ fun FloatingPreviewWindow(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val styleColors = StudioStyleTheme.colors
     FloatingDraggableResizablePanel(
         panelTag = "floating_preview_window",
         dragHandleTag = "preview_window_drag_handle",
@@ -397,16 +399,16 @@ fun FloatingPreviewWindow(
         minHeightDp = 112.dp,
         defaultAlignment = Alignment.TopCenter,
         topClearanceDp = 8.dp,
-        surfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        borderColor = StudioAzure.copy(alpha = 0.65f),
-        cornerAccentColor = StudioAzure,
+        surfaceColor = styleColors.glassFillStrong,
+        borderColor = styleColors.minimalistPrimary.copy(alpha = 0.72f),
+        cornerAccentColor = styleColors.minimalistPrimary,
         showTopDragHandleStrip = false,
         modifier = modifier,
         customTopStrip = { _ ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                    .background(styleColors.glassFillElevated)
                     .padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -416,7 +418,7 @@ fun FloatingPreviewWindow(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    color = StudioAzure
+                    color = styleColors.minimalistPrimary
                 )
             }
         }

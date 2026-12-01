@@ -94,7 +94,19 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        val cachedRobolectricDir = file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
+        val homeM2 = file("${System.getProperty("user.home")}/.m2/repository")
+        if (cachedRobolectricDir.exists() && !homeM2.exists()) {
+          testTask.systemProperty("robolectric.offline", "true")
+          testTask.systemProperty("robolectric.dependency.dir", cachedRobolectricDir.absolutePath)
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -203,3 +215,15 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+val validateProtectedUi by tasks.registering(Exec::class) {
+  group = "verification"
+  description = "Validates protected Kotlin + Jetpack Compose UI baseline, SHA-256 checksums, and zero-Java/XML-UI rules."
+  workingDir = rootDir
+  commandLine("bash", "${rootDir}/scripts/validate-ui.sh")
+}
+
+tasks.named("preBuild") {
+  dependsOn(validateProtectedUi)
+}
+

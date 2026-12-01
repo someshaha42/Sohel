@@ -60,8 +60,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.glassSurface
 import kotlin.math.roundToInt
 
 /**
@@ -193,15 +195,12 @@ fun FloatingEyedropperOverlay(
         }
 
         // Compact Floating Control Bar at Top
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            shadowElevation = 10.dp,
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 12.dp)
-                .border(1.5.dp, StudioAzure, RoundedCornerShape(999.dp))
+                .glassSurface(shape = RoundedCornerShape(999.dp), strong = true, borderWidth = 1.25.dp)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -228,7 +227,7 @@ fun FloatingEyedropperOverlay(
                 IconButton(
                     onClick = { onPickColor(sampledColor) },
                     colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = StudioEmerald,
+                        containerColor = MinimalistRoyalBlue,
                         contentColor = Color.White
                     ),
                     modifier = Modifier

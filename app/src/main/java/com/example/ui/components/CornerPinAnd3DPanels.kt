@@ -46,7 +46,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
 import kotlin.math.abs
 
 @Composable
@@ -140,11 +142,12 @@ fun CornerPinToolPanel(
 
             Button(
                 onClick = onConfirm,
+                shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = StudioEmerald,
+                    containerColor = MinimalistRoyalBlue,
                     contentColor = Color.White
                 ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("corner_pin_confirm_button")
@@ -167,7 +170,7 @@ fun CornerPinToolPanel(
 fun DrawerDragCloseHandle(
     onDragDeltaY: (Float) -> Unit,
     onDragFinish: () -> Unit,
-    pillColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+    pillColor: Color = StudioStyleTheme.colors.glassBorderHighlight,
     modifier: Modifier = Modifier
 ) {
     val liveOnDragDeltaY by rememberUpdatedState(onDragDeltaY)
