@@ -152,7 +152,8 @@ object LayerEffectsHelper {
         fillMediaBmp: Bitmap?,
         effectStyle: LayerEffectStyle,
         applyOuterStrokeAndShadow: Boolean,
-        effectScale: Float = 1f
+        effectScale: Float = 1f,
+        maxOutputDim: Int = 2400
     ): EffectBitmapResult {
         val hasFill = fillStyle.hasFill()
         val hasStroke = applyOuterStrokeAndShadow && effectStyle.strokeWidth > 0.05f
@@ -168,7 +169,8 @@ object LayerEffectsHelper {
 
         val w = sourceBmp.width.coerceAtLeast(1)
         val h = sourceBmp.height.coerceAtLeast(1)
-        val strokePx = if (hasStroke) (effectStyle.strokeWidth * effectScale).coerceIn(1f, 80f) else 0f
+        val safeMaxDim = maxOutputDim.coerceIn(maxOf(w, h).coerceAtLeast(1), 4096)
+        val strokePx = if (hasStroke) (effectStyle.strokeWidth * effectScale).coerceIn(1f, 120f) else 0f
         val spreadRatio = effectStyle.glowSpread.coerceIn(0f, 100f) / 100f
         val sizeBasePx = effectStyle.glowSize.coerceIn(0f, 100f) * 0.72f * effectScale
         val spreadPx = if (hasGlow) {
@@ -219,11 +221,12 @@ object LayerEffectsHelper {
                 (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
             else -> 0f
         }
-        val pad = ceil(maxOf(strokePx * 1.35f, glowPad, accentPad)).coerceIn(0f, 320f)
-        val padInt = pad.roundToInt()
+        val maxAllowedPad = ((safeMaxDim - maxOf(w, h)) / 2).coerceAtLeast(0)
+        val pad = ceil(maxOf(strokePx * 1.35f, glowPad, accentPad)).coerceIn(0f, 480f)
+        val padInt = pad.roundToInt().coerceAtMost(maxAllowedPad)
 
-        val outW = (w + padInt * 2).coerceIn(1, 2400)
-        val outH = (h + padInt * 2).coerceIn(1, 2400)
+        val outW = (w + padInt * 2).coerceIn(1, safeMaxDim)
+        val outH = (h + padInt * 2).coerceIn(1, safeMaxDim)
         val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         val nomLeft = padInt.toFloat()
@@ -278,9 +281,9 @@ object LayerEffectsHelper {
                 maskFilter = BlurMaskFilter(glowBlurPx, BlurMaskFilter.Blur.NORMAL)
             }
             if (spreadPx > 0.75f) {
-                val expandInt = ceil(spreadPx).roundToInt().coerceIn(1, 140)
-                val dilatedW = (w + expandInt * 2).coerceIn(1, 2400)
-                val dilatedH = (h + expandInt * 2).coerceIn(1, 2400)
+                val expandInt = ceil(spreadPx).roundToInt().coerceIn(1, maxAllowedPad.coerceAtLeast(1).coerceAtMost(240))
+                val dilatedW = (w + expandInt * 2).coerceIn(1, safeMaxDim)
+                val dilatedH = (h + expandInt * 2).coerceIn(1, safeMaxDim)
                 val dilatedMask = Bitmap.createBitmap(dilatedW, dilatedH, Bitmap.Config.ALPHA_8)
                 val dc = Canvas(dilatedMask)
                 val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)

@@ -19,6 +19,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import com.example.compat.NativePixelEngine
+import com.example.export.KotlinExportEngine
 import com.example.fonts.FontRenderEngine
 import com.example.model.CanvasDimensions
 import com.example.model.EditorLayer
@@ -70,6 +72,8 @@ data class ExportedMediaResult(
 )
 
 class MediaStorageManager(private val context: Context) {
+
+    private val exportEngine = KotlinExportEngine(context)
 
     suspend fun importImage(
         sourceUri: Uri,
@@ -213,9 +217,9 @@ class MediaStorageManager(private val context: Context) {
     }
 
     /**
-     * Renders all visible objects using a tight auto-crop around the combined bounding box of all
-     * non-transparent pixels while preserving exact relative positions and gaps between objects.
-     * Excludes empty outer margins and renders the cropped composition up to [targetLongEdge] (e.g. 5120px).
+     * Renders all visible objects using the canvas-independent [KotlinExportEngine] and
+     * [com.example.export.CombinedBoundsCalculator] union of object bounding boxes,
+     * preserving exact relative positions and gaps while using 2D tiled rendering up to [targetLongEdge].
      */
     suspend fun renderAutoCroppedProjectToBitmap(
         document: ProjectDocument,
@@ -223,102 +227,14 @@ class MediaStorageManager(private val context: Context) {
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
         inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
-    ): Bitmap = withContext(Dispatchers.IO) {
-        val vpRatio = viewportAspectRatio.coerceIn(0.2f, 5f)
-        val refW = if (vpRatio >= 1f) (360f * vpRatio).roundToInt().coerceAtLeast(64) else 360
-        val refH = if (vpRatio >= 1f) 360 else (360f / vpRatio).roundToInt().coerceAtLeast(64)
-        val locW = (refW * 3).coerceIn(360, 1440)
-        val locH = (refH * 3).coerceIn(360, 1440)
-
-        val locatorBmp = renderProjectToBitmap(
-            document = document,
-            fontRenderEngine = fontRenderEngine,
-            targetWidth = locW,
-            targetHeight = locH,
-            inMemoryBitmaps = inMemoryBitmaps
-        )
-        val pixels = IntArray(locW * locH)
-        locatorBmp.getPixels(pixels, 0, locW, 0, 0, locW, locH)
-        locatorBmp.recycle()
-
-        var minX = locW
-        var minY = locH
-        var maxX = -1
-        var maxY = -1
-        for (y in 0 until locH) {
-            val rowOffset = y * locW
-            for (x in 0 until locW) {
-                val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
-                if (alpha > 3) {
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
-                }
-            }
-        }
-
-        if (maxX < minX || maxY < minY) {
-            val (emptyW, emptyH) = scaleToLongEdge(vpRatio, min(targetLongEdge.coerceIn(64, 5120), 1024))
-            val emptyOut = Bitmap.createBitmap(emptyW, emptyH, Bitmap.Config.ARGB_8888)
-            Canvas(emptyOut).drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            return@withContext emptyOut
-        }
-
-        val pMinX = (minX - 2).coerceAtLeast(0)
-        val pMinY = (minY - 2).coerceAtLeast(0)
-        val pMaxX = (maxX + 2).coerceAtMost(locW - 1)
-        val pMaxY = (maxY + 2).coerceAtMost(locH - 1)
-
-        val cropL = pMinX.toFloat() / locW.toFloat()
-        val cropT = pMinY.toFloat() / locH.toFloat()
-        val cropR = (pMaxX + 1).toFloat() / locW.toFloat()
-        val cropB = (pMaxY + 1).toFloat() / locH.toFloat()
-        val cropNormW = (cropR - cropL).coerceAtLeast(1f / locW.toFloat())
-        val cropNormH = (cropB - cropT).coerceAtLeast(1f / locH.toFloat())
-
-        val croppedPxW = (pMaxX - pMinX + 1).coerceAtLeast(1).toFloat()
-        val croppedPxH = (pMaxY - pMinY + 1).coerceAtLeast(1).toFloat()
-        val cropAspect = (croppedPxW / croppedPxH).coerceIn(0.05f, 20f)
-        val (outW, outH) = scaleToLongEdge(cropAspect, targetLongEdge.coerceIn(64, 5120))
-
-        val virtualW = (outW.toFloat() / cropNormW).roundToInt().coerceIn(outW, 65536)
-        val virtualH = (outH.toFloat() / cropNormH).roundToInt().coerceIn(outH, 65536)
-
-        val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
-        canvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        canvas.translate(-cropL * virtualW.toFloat(), -cropT * virtualH.toFloat())
-
-        val fillMediaCache = mutableMapOf<String, Bitmap?>()
-        try {
-            for (layer in document.layers) {
-                if (!layer.visible) continue
-                renderLayerToCanvas(
-                    canvas = canvas,
-                    layer = layer,
-                    document = document,
-                    fontRenderEngine = fontRenderEngine,
-                    targetWidth = virtualW,
-                    targetHeight = virtualH,
-                    isNestedInGroup = false,
-                    parentOpacity = 1f,
-                    parentScale = 1f,
-                    fillMediaCache = fillMediaCache,
-                    inMemoryBitmaps = inMemoryBitmaps
-                )
-            }
-        } finally {
-            fillMediaCache.forEach { (uri, bmp) ->
-                if (bmp != null && !bmp.isRecycled && inMemoryBitmaps[uri] !== bmp) {
-                    bmp.recycle()
-                }
-            }
-            fillMediaCache.clear()
-        }
-
-        output
-    }
+    ): Bitmap = exportEngine.renderAutoCroppedToBitmap(
+        document = document,
+        fontRenderEngine = fontRenderEngine,
+        viewportAspectRatio = viewportAspectRatio,
+        targetLongEdge = targetLongEdge,
+        inMemoryBitmaps = inMemoryBitmaps,
+        opaqueWhiteBackground = false
+    )
 
     private suspend fun getOrLoadFillBitmap(
         uri: String?,
@@ -861,37 +777,34 @@ class MediaStorageManager(private val context: Context) {
             if (!exportsDir.exists()) exportsDir.mkdirs()
             val fileName = "PixelForge_${System.currentTimeMillis()}.${format.ext}"
             val outFile = File(exportsDir, fileName)
+            val safeLongEdge = targetLongEdge.coerceIn(64, 8192)
 
-            val rendered = renderAutoCroppedProjectToBitmap(
-                document = document,
-                fontRenderEngine = fontRenderEngine,
-                viewportAspectRatio = viewportAspectRatio,
-                targetLongEdge = targetLongEdge.coerceIn(64, 5120),
-                inMemoryBitmaps = inMemoryBitmaps
-            )
-            val actualW = rendered.width.coerceAtLeast(1)
-            val actualH = rendered.height.coerceAtLeast(1)
-            val finalBitmap = if (format == ExportImageFormat.JPG) {
-                val opaque = Bitmap.createBitmap(actualW, actualH, Bitmap.Config.ARGB_8888)
-                val c = Canvas(opaque)
-                c.drawColor(android.graphics.Color.WHITE)
-                c.drawBitmap(rendered, 0f, 0f, null)
-                rendered.recycle()
-                opaque
+            val (actualW, actualH) = if (format == ExportImageFormat.PNG) {
+                exportEngine.exportLosslessPngToFile(
+                    document = document,
+                    fontRenderEngine = fontRenderEngine,
+                    outFile = outFile,
+                    viewportAspectRatio = viewportAspectRatio,
+                    targetLongEdge = safeLongEdge,
+                    inMemoryBitmaps = inMemoryBitmaps
+                )
             } else {
-                rendered
-            }
-
-            FileOutputStream(outFile).use { stream ->
-                val compressFmt = if (format == ExportImageFormat.JPG) {
-                    Bitmap.CompressFormat.JPEG
-                } else {
-                    Bitmap.CompressFormat.PNG
+                val renderedJpg = exportEngine.renderAutoCroppedToBitmap(
+                    document = document,
+                    fontRenderEngine = fontRenderEngine,
+                    viewportAspectRatio = viewportAspectRatio,
+                    targetLongEdge = safeLongEdge,
+                    inMemoryBitmaps = inMemoryBitmaps,
+                    opaqueWhiteBackground = true
+                )
+                val w = renderedJpg.width.coerceAtLeast(1)
+                val h = renderedJpg.height.coerceAtLeast(1)
+                FileOutputStream(outFile).use { stream ->
+                    renderedJpg.compress(Bitmap.CompressFormat.JPEG, 98, stream)
                 }
-                val quality = if (format == ExportImageFormat.JPG) 98 else 100
-                finalBitmap.compress(compressFmt, quality, stream)
+                renderedJpg.recycle()
+                w to h
             }
-            finalBitmap.recycle()
 
             val galleryUri = saveImageToMediaStore(outFile, fileName, format.mimeType)
             ExportedMediaResult(
@@ -1203,7 +1116,7 @@ class MediaStorageManager(private val context: Context) {
             }
         }
 
-        private fun scaleToLongEdge(ratio: Float, longEdge: Int): Pair<Int, Int> {
+        fun scaleToLongEdge(ratio: Float, longEdge: Int): Pair<Int, Int> {
             val safeRatio = ratio.coerceIn(0.05f, 20f)
             return if (safeRatio >= 1f) {
                 longEdge to (longEdge / safeRatio).roundToInt().coerceAtLeast(64)

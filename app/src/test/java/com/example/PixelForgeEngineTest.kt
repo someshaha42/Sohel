@@ -2024,4 +2024,172 @@ class PixelForgeEngineTest {
             assertTrue("3D Shadow must render pixels", shOpaque > 50)
         }
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun canvasIndependentCombinedBoundsIncludesOutOfWorkspaceObjectsAndPreservesGaps() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val greenFile = File(context.cacheDir, "canvas_ind_green.png")
+            val yellowFile = File(context.cacheDir, "canvas_ind_yellow.png")
+            android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.GREEN)
+                FileOutputStream(greenFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+            android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.YELLOW)
+                FileOutputStream(yellowFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+
+            // Place objects completely outside [-0.5..+0.5] workspace bounds to verify canvas-independent export
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = greenFile.absolutePath,
+                        originalWidth = 64,
+                        originalHeight = 64,
+                        offsetXNorm = -0.95f,
+                        offsetYNorm = 0f,
+                        scale = 0.25f
+                    ),
+                    TextLayer(
+                        text = "PNG",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 36f,
+                        colorArgb = 0xFFFFFFFFL,
+                        offsetXNorm = 0f,
+                        offsetYNorm = 0.35f,
+                        rotationDeg = 18f
+                    ),
+                    ImageLayer(
+                        uriString = yellowFile.absolutePath,
+                        originalWidth = 64,
+                        originalHeight = 64,
+                        offsetXNorm = 0.95f,
+                        offsetYNorm = 0f,
+                        scale = 0.25f
+                    )
+                )
+            )
+
+            val boundsResult = com.example.export.CombinedBoundsCalculator.calculate(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                viewportAspectRatio = 1f,
+                imageSizeProvider = { 64 to 64 }
+            )
+            assertTrue("Union width must exceed 360px workspace when objects extend beyond workspace edges", boundsResult.combinedBounds.width > 600f)
+
+            val rendered = mediaManager.renderAutoCroppedProjectToBitmap(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                viewportAspectRatio = 1f,
+                targetLongEdge = 1024
+            )
+            val leftSample = rendered.getPixel(16, (rendered.height * 0.35f).toInt())
+            val rightSample = rendered.getPixel(rendered.width - 16, (rendered.height * 0.35f).toInt())
+            assertTrue("Left out-of-canvas green object must be exported without clipping", Color.green(leftSample) > 200 && Color.alpha(leftSample) > 200)
+            assertTrue("Right out-of-canvas yellow object must be exported without clipping", Color.red(rightSample) > 200 && Color.green(rightSample) > 200 && Color.alpha(rightSample) > 200)
+
+            rendered.recycle()
+            greenFile.delete()
+            yellowFile.delete()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tiledStreamingLosslessPngMatchesExactAlphaAndMultiTileWideExport() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(context)
+
+            val leftImgFile = File(context.cacheDir, "tiled_left.png")
+            val rightImgFile = File(context.cacheDir, "tiled_right.png")
+            android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.argb(180, 220, 40, 80))
+                FileOutputStream(leftImgFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+            android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.argb(255, 20, 160, 240))
+                FileOutputStream(rightImgFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+
+            // Wide composition exported at 2600px long edge so width > MAX_TILE_WIDTH (2048) -> exercises 2D horizontal + vertical tiles
+            val doc = ProjectDocument(
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = leftImgFile.absolutePath,
+                        originalWidth = 120,
+                        originalHeight = 120,
+                        offsetXNorm = -0.8f,
+                        scale = 0.25f
+                    ),
+                    TextLayer(
+                        text = "TILED PNG EXPORT",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 32f,
+                        colorArgb = 0xFFFFFFFFL,
+                        offsetXNorm = 0f,
+                        offsetYNorm = 0f
+                    ),
+                    ImageLayer(
+                        uriString = rightImgFile.absolutePath,
+                        originalWidth = 120,
+                        originalHeight = 120,
+                        offsetXNorm = 0.8f,
+                        scale = 0.25f
+                    )
+                )
+            )
+
+            val exportedRes = mediaManager.exportAutoCroppedImageToAppAndGallery(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.PNG,
+                viewportAspectRatio = 1f,
+                targetLongEdge = 2600
+            )
+            assertTrue("Tiled lossless PNG export must succeed", exportedRes.isSuccess)
+            val exported = exportedRes.getOrThrow()
+            assertEquals(2600, maxOf(exported.width, exported.height))
+
+            val decoded = android.graphics.BitmapFactory.decodeFile(exported.file.absolutePath)
+            assertNotNull("Decoded streamed PNG must be valid", decoded)
+            assertEquals(exported.width, decoded!!.width)
+            assertEquals(exported.height, decoded.height)
+
+            // Verify semi-transparent left tile preserves exact straight alpha & RGB color (180, 220, 40, 80)
+            val leftPx = decoded.getPixel(20, decoded.height / 2)
+            assertTrue("Left semi-transparent alpha (~180) must be preserved (got ${Color.alpha(leftPx)})", kotlin.math.abs(Color.alpha(leftPx) - 180) <= 3)
+            assertTrue("Left red channel (~220) must be lossless (got ${Color.red(leftPx)})", kotlin.math.abs(Color.red(leftPx) - 220) <= 3)
+
+            // Verify right tile across 2048px tile seam renders solid cyan-blue
+            val rightPx = decoded.getPixel(decoded.width - 20, decoded.height / 2)
+            assertEquals(255, Color.alpha(rightPx))
+            assertTrue("Right tile blue channel must be lossless (got ${Color.blue(rightPx)})", kotlin.math.abs(Color.blue(rightPx) - 240) <= 3)
+
+            // Verify transparent gap preserves zero alpha
+            val topGapPx = decoded.getPixel(decoded.width / 2, 4)
+            assertEquals("Top transparent margin outside text box must remain alpha=0", 0, Color.alpha(topGapPx))
+
+            decoded.recycle()
+            exported.file.delete()
+            leftImgFile.delete()
+            rightImgFile.delete()
+        }
+    }
 }
