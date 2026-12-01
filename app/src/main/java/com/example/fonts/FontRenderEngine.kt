@@ -1,0 +1,1138 @@
+package com.example.fonts
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.MetricAffectingSpan
+import android.util.LruCache
+import com.example.model.EmojiSourceMode
+import com.example.model.LayerAccentMode
+import com.example.model.TextAlignOption
+import com.example.model.TextLayer
+import com.example.model.TextStylePreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.BreakIterator
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+data class GlyphCacheKey(
+    val fontId: String,
+    val text: String,
+    val targetBucketPx: Int,
+    val colorArgb: Long,
+    val strokeColorArgb: Long,
+    val strokeWidth: Float,
+    val isBold: Boolean,
+    val isItalic: Boolean,
+    val glowEnabled: Boolean
+)
+
+data class CachedGlyph(
+    val bitmap: Bitmap,
+    val renderedPx: Int,
+    val byteCount: Int
+)
+
+class EmojiSpanSegment(
+    val start: Int,
+    val end: Int,
+    val isEmoji: Boolean
+)
+
+private class CustomEmojiFontSpan(
+    private val emojiTypeface: Typeface,
+    private val preserveOriginalColor: Boolean,
+    private val transparentForStrokePass: Boolean,
+    private val layerAlpha: Int
+) : MetricAffectingSpan() {
+    override fun updateDrawState(tp: TextPaint) {
+        tp.typeface = emojiTypeface
+        if (transparentForStrokePass) {
+            tp.color = android.graphics.Color.TRANSPARENT
+            tp.clearShadowLayer()
+        } else if (preserveOriginalColor) {
+            tp.color = android.graphics.Color.WHITE
+            tp.alpha = layerAlpha
+        }
+    }
+
+    override fun updateMeasureState(tp: TextPaint) {
+        tp.typeface = emojiTypeface
+    }
+}
+
+data class MeasuredTextBounds(
+    val widthPx: Float,
+    val heightPx: Float
+)
+
+/**
+ * Vector-first font & Color Emoji rendering engine:
+ * - Bounded LRU Typeface cache (plus pinned active-document typefaces) so browsing thousands of fonts never leaks memory.
+ * - Async IO Typeface loading (`loadTypefaceAsync`) + O(1) non-blocking memory lookup (`getCachedTypefaceOrNull`)
+ *   so font browser scrolling never performs synchronous disk I/O or font parsing on the UI thread.
+ * - Resolution-independent vector rendering directly from TTF/OTF/SFNT outlines at any zoom level.
+ * - Preserves custom TTF/OTF Typeface identity even when Bold/Italic toggles are used (via isFakeBoldText & textSkewX),
+ *   and accurately isolates emoji runs for System vs Application emoji source mode.
+ */
+class FontRenderEngine(private val context: Context) {
+
+    private val typefaceLru = object : LruCache<String, Typeface>(96) {}
+    private val pinnedTypefaces = ConcurrentHashMap<String, Typeface>()
+    private val metadataIndex = ConcurrentHashMap<String, FontMetadata>()
+    private val loadLocks = ConcurrentHashMap<String, Mutex>()
+
+    private val maxCacheBytes = 32 * 1024 * 1024 // 32 MB bounded memory for optional glyph bitmaps
+    private val glyphCache = object : LruCache<GlyphCacheKey, CachedGlyph>(maxCacheBytes) {
+        override fun sizeOf(key: GlyphCacheKey, value: CachedGlyph): Int = value.byteCount
+    }
+
+    @Volatile private var cacheHits = 0L
+    @Volatile private var cacheMisses = 0L
+    @Volatile private var lastRasterMs = 0.0
+    @Volatile private var totalRasterMs = 0.0
+    @Volatile private var rasterCount = 0L
+    @Volatile private var lastRequestedPx = 0
+    @Volatile private var lastRenderedPx = 0
+
+    fun registerFonts(fonts: List<FontMetadata>) {
+        fonts.forEach { meta ->
+            metadataIndex[meta.id] = meta
+        }
+    }
+
+    fun getMetadata(fontId: String): FontMetadata? = metadataIndex[fontId]
+
+    fun getCachedTypefaceOrNull(fontId: String): Typeface? {
+        pinnedTypefaces[fontId]?.let { return it }
+        return typefaceLru.get(fontId)
+    }
+
+    fun pinFonts(fontIds: Set<String>) {
+        val currentKeys = pinnedTypefaces.keys.toList()
+        currentKeys.forEach { id ->
+            if (id !in fontIds) {
+                pinnedTypefaces.remove(id)
+            }
+        }
+        fontIds.forEach { id ->
+            if (!pinnedTypefaces.containsKey(id)) {
+                typefaceLru.get(id)?.let { pinnedTypefaces[id] = it }
+            }
+        }
+    }
+
+    suspend fun loadTypefaceAsync(fontId: String): Typeface {
+        getCachedTypefaceOrNull(fontId)?.let { return it }
+        val lock = loadLocks.computeIfAbsent(fontId) { Mutex() }
+        return lock.withLock {
+            getCachedTypefaceOrNull(fontId)?.let { return it }
+            val loaded = withContext(Dispatchers.IO) {
+                loadTypefaceInternal(metadataIndex[fontId])
+            }
+            typefaceLru.put(fontId, loaded)
+            loaded
+        }
+    }
+
+    fun getTypeface(fontId: String): Typeface {
+        getCachedTypefaceOrNull(fontId)?.let { return it }
+        val meta = metadataIndex[fontId]
+        val loaded = loadTypefaceInternal(meta)
+        typefaceLru.put(fontId, loaded)
+        return loaded
+    }
+
+    fun evictFont(fontId: String) {
+        pinnedTypefaces.remove(fontId)
+        typefaceLru.remove(fontId)
+        metadataIndex.remove(fontId)
+        loadLocks.remove(fontId)
+        glyphCache.snapshot().keys.filter { it.fontId == fontId }.forEach { glyphCache.remove(it) }
+    }
+
+    private fun loadTypefaceInternal(meta: FontMetadata?): Typeface {
+        if (meta == null) return Typeface.DEFAULT
+        return runCatching {
+            when (meta.source) {
+                FontSource.BUNDLED -> {
+                    Typeface.createFromAsset(context.assets, meta.storagePath)
+                }
+                FontSource.IMPORTED -> {
+                    val path = meta.renderablePath ?: meta.storagePath
+                    val file = File(path)
+                    if (file.exists()) Typeface.createFromFile(file) else Typeface.DEFAULT
+                }
+            }
+        }.getOrElse { Typeface.DEFAULT }
+    }
+
+    private data class TextInkMetrics(
+        val styledText: SpannableStringBuilder,
+        val textPaint: TextPaint,
+        val alignment: Layout.Alignment,
+        val layoutWidth: Int,
+        val safeLineSpacingMult: Float,
+        val staticLayout: StaticLayout,
+        val minInkLeft: Float,
+        val minInkTop: Float,
+        val maxInkRight: Float,
+        val maxInkBottom: Float,
+        val inkWidth: Float,
+        val inkHeight: Float,
+        val lineMaxAdvanceW: Float,
+        val padH: Float,
+        val padV: Float
+    )
+
+    private fun createTextPaint(
+        layer: TextLayer,
+        effectiveFontSizePx: Float,
+        isPureColorEmojiFont: Boolean
+    ): TextPaint {
+        val baseTypeface = getTypeface(layer.fontId)
+        val layerAlpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+        val safeSize = effectiveFontSizePx.coerceAtLeast(8f)
+        val safeLetterSpacing = layer.letterSpacing.coerceIn(-0.04f, 2.0f)
+        val safeWordSpacing = layer.wordSpacing.coerceAtLeast(-safeSize * 0.08f)
+        return TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            // Keep exact custom Typeface untouched so Android never reverts single-weight TTFs back to Roboto!
+            this.typeface = baseTypeface
+            this.isFakeBoldText = layer.isBold
+            this.textSkewX = if (layer.isItalic) -0.22f else 0f
+            this.isUnderlineText = layer.isUnderline
+            this.isStrikeThruText = layer.isStrikethrough
+            this.textSize = safeSize
+            this.letterSpacing = safeLetterSpacing
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                this.wordSpacing = safeWordSpacing
+            }
+            if (effectiveFontSizePx > 96f) {
+                // Disable pixel-grid hinting at large sizes so vector outlines stay geometrically pure
+                this.hinting = Paint.HINTING_OFF
+            }
+            if (!isPureColorEmojiFont) {
+                val colorInt = layer.colorArgb.toInt()
+                this.color = colorInt
+                this.alpha = ((android.graphics.Color.alpha(colorInt) / 255f) * layer.opacity * 255f)
+                    .roundToInt().coerceIn(0, 255)
+            } else {
+                this.color = android.graphics.Color.WHITE
+                this.alpha = layerAlpha
+            }
+        }
+    }
+
+    private fun measureMaxSingleCharAdvance(rawText: String, paint: TextPaint): Float {
+        if (rawText.isBlank()) return paint.textSize * 0.65f
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(rawText)
+        var start = bi.first()
+        var end = bi.next()
+        var maxW = paint.textSize * 0.55f
+        var count = 0
+        while (end != BreakIterator.DONE && count < 120) {
+            val cluster = rawText.substring(start, end)
+            if (cluster.isNotBlank()) {
+                val w = ceil(paint.measureText(cluster).toDouble()).toFloat()
+                if (w > maxW) maxW = w
+                count++
+            }
+            start = end
+            end = bi.next()
+        }
+        return (maxW + 2f).coerceAtLeast(16f)
+    }
+
+    private fun firstGraphemeCluster(s: String): String {
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(s)
+        val start = bi.first()
+        val end = bi.next()
+        return if (end != BreakIterator.DONE && end > start) s.substring(start, end) else s.take(1)
+    }
+
+    private fun lastGraphemeCluster(s: String): String {
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(s)
+        val end = bi.last()
+        val prev = bi.previous()
+        return if (prev != BreakIterator.DONE && end > prev) s.substring(prev, end) else s.takeLast(1)
+    }
+
+    fun measureMinCharWidthPx(layer: TextLayer, effectiveFontSizePx: Float): Float {
+        val meta = metadataIndex[layer.fontId]
+        val isPureColorEmojiFont = meta?.classification == FontClassification.COLOR_EMOJI
+        val paint = createTextPaint(layer, effectiveFontSizePx, isPureColorEmojiFont)
+        return measureMaxSingleCharAdvance(layer.text, paint)
+    }
+
+    fun measureUnwrappedWidthPx(
+        layer: TextLayer,
+        effectiveFontSizePx: Float,
+        maxWidthPx: Float,
+        emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+        appEmojiFontId: String? = null
+    ): Float {
+        val metrics = computeTextInkMetrics(
+            layer = layer,
+            effectiveFontSizePx = effectiveFontSizePx,
+            maxWidthPx = maxWidthPx,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            exactWrapWidthPx = null
+        )
+        return (metrics.lineMaxAdvanceW + 4f).coerceIn(24f, maxWidthPx.coerceAtLeast(24f))
+    }
+
+    private fun computeTextInkMetrics(
+        layer: TextLayer,
+        effectiveFontSizePx: Float,
+        maxWidthPx: Float,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?,
+        exactWrapWidthPx: Float?
+    ): TextInkMetrics {
+        val meta = metadataIndex[layer.fontId]
+        val isPureColorEmojiFont = meta?.classification == FontClassification.COLOR_EMOJI
+        val layerAlpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+        val textPaint = createTextPaint(layer, effectiveFontSizePx, isPureColorEmojiFont)
+        val rawText = layer.text.ifEmpty { " " }
+        val styledText = buildStyledSpannable(
+            text = rawText,
+            layerFontId = layer.fontId,
+            layerAlpha = layerAlpha,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            forStrokePass = false
+        )
+
+        val minCharW = measureMaxSingleCharAdvance(rawText, textPaint)
+        val safeMaxW = maxWidthPx.coerceAtLeast(minCharW).coerceAtLeast(24f)
+        val clampedExactW = exactWrapWidthPx?.coerceIn(minCharW.coerceAtLeast(24f), safeMaxW)
+        val layoutWidth = (clampedExactW ?: safeMaxW).roundToInt().coerceAtLeast(24)
+        val alignment = when (layer.align) {
+            TextAlignOption.LEFT -> Layout.Alignment.ALIGN_NORMAL
+            TextAlignOption.CENTER -> Layout.Alignment.ALIGN_CENTER
+            TextAlignOption.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+        }
+        val safeLineSpacingMult = layer.lineSpacingMultiplier.coerceAtLeast(0.95f)
+        val staticLayout = StaticLayout.Builder
+            .obtain(styledText, 0, styledText.length, textPaint, layoutWidth)
+            .setAlignment(alignment)
+            .setLineSpacing(0f, safeLineSpacingMult)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
+
+        val fm = textPaint.fontMetrics
+        val tmpRect = Rect()
+        val safeLetterSpacing = textPaint.letterSpacing
+        val safeWordSpacing = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            textPaint.wordSpacing
+        } else 0f
+
+        var minInkLeft = Float.POSITIVE_INFINITY
+        var minInkTop = Float.POSITIVE_INFINITY
+        var maxInkRight = Float.NEGATIVE_INFINITY
+        var maxInkBottom = Float.NEGATIVE_INFINITY
+        var foundInk = false
+        var lineMaxAdvanceW = 0f
+
+        for (i in 0 until staticLayout.lineCount) {
+            lineMaxAdvanceW = maxOf(lineMaxAdvanceW, staticLayout.getLineMax(i))
+            val start = staticLayout.getLineStart(i).coerceIn(0, rawText.length)
+            val end = staticLayout.getLineEnd(i).coerceIn(start, rawText.length)
+            val lineTrimmed = rawText.substring(start, end).trimEnd('\n', '\r', ' ', '\t')
+            if (lineTrimmed.isEmpty()) continue
+
+            val rawL = staticLayout.getLineLeft(i)
+            val rawR = staticLayout.getLineRight(i)
+            val contentW = staticLayout.getLineMax(i)
+            val visL: Float
+            val visR: Float
+            when (layer.align) {
+                TextAlignOption.LEFT -> {
+                    visL = rawL
+                    visR = rawL + contentW
+                }
+                TextAlignOption.RIGHT -> {
+                    visR = rawR
+                    visL = rawR - contentW
+                }
+                TextAlignOption.CENTER -> {
+                    val mid = (rawL + rawR) * 0.5f
+                    visL = mid - contentW * 0.5f
+                    visR = mid + contentW * 0.5f
+                }
+            }
+
+            val lineHasEmoji = segmentEmojiRuns(lineTrimmed).any { it.isEmoji }
+            var inkL = visL
+            var inkR = visR
+            if (!lineHasEmoji && !layer.isItalic) {
+                if (safeLetterSpacing == 0f && safeWordSpacing == 0f) {
+                    textPaint.getTextBounds(lineTrimmed, 0, lineTrimmed.length, tmpRect)
+                    val adv = textPaint.measureText(lineTrimmed)
+                    val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
+                    val rsb = (adv - tmpRect.right.toFloat()).coerceAtLeast(0f)
+                    if (visR - visL > lsb + rsb + 2f) {
+                        inkL = visL + lsb
+                        inkR = visR - rsb
+                    }
+                } else {
+                    val firstCluster = firstGraphemeCluster(lineTrimmed)
+                    val lastCluster = lastGraphemeCluster(lineTrimmed)
+                    textPaint.getTextBounds(firstCluster, 0, firstCluster.length, tmpRect)
+                    val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
+                    textPaint.getTextBounds(lastCluster, 0, lastCluster.length, tmpRect)
+                    val lastAdv = textPaint.measureText(lastCluster)
+                    val rsb = (lastAdv - tmpRect.right.toFloat()).coerceAtLeast(0f)
+                    if (visR - visL > lsb + rsb + 2f) {
+                        inkL = visL + lsb
+                        inkR = visR - rsb
+                    }
+                }
+            }
+
+            val baseline = staticLayout.getLineBaseline(i).toFloat()
+            textPaint.getTextBounds(lineTrimmed, 0, lineTrimmed.length, tmpRect)
+            var lineTop = if (tmpRect.height() > 0) baseline + tmpRect.top.toFloat() else baseline + fm.ascent * 0.85f
+            var lineBottom = if (tmpRect.height() > 0) baseline + tmpRect.bottom.toFloat() else baseline + fm.descent * 0.5f
+            if (lineHasEmoji) {
+                lineTop = minOf(lineTop, baseline + fm.ascent * 0.90f)
+                lineBottom = maxOf(lineBottom, baseline + fm.descent * 0.90f)
+            }
+            if (layer.isUnderline) {
+                lineBottom = maxOf(lineBottom, baseline + effectiveFontSizePx * 0.16f)
+            }
+
+            minInkLeft = minOf(minInkLeft, inkL)
+            maxInkRight = maxOf(maxInkRight, inkR)
+            minInkTop = minOf(minInkTop, lineTop)
+            maxInkBottom = maxOf(maxInkBottom, lineBottom)
+            foundInk = true
+        }
+
+        if (!foundInk) {
+            minInkLeft = 0f
+            maxInkRight = lineMaxAdvanceW.coerceAtLeast(effectiveFontSizePx * 0.5f)
+            minInkTop = 0f
+            maxInkBottom = staticLayout.height.toFloat().coerceAtLeast(effectiveFontSizePx)
+        }
+
+        val inkW = (maxInkRight - minInkLeft).coerceAtLeast(4f)
+        val inkH = (maxInkBottom - minInkTop).coerceAtLeast(4f)
+
+        val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
+        val strokeAllow = if (layer.strokeWidth > 0f) (layer.strokeWidth * scaleRatio).coerceAtMost(24f * scaleRatio) else 0f
+        val accent = layer.accent
+        val accentH = when (accent.mode) {
+            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
+            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
+            LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
+            LayerAccentMode.NONE -> 0f
+        }
+        val accentV = when (accent.mode) {
+            LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
+            LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 1.1f
+            LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
+            LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
+            LayerAccentMode.NONE -> 0f
+        }
+        val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
+        val basePadH = when {
+            layer.bgPillEnabled -> effectiveFontSizePx * 0.55f
+            layer.isItalic -> effectiveFontSizePx * 0.14f
+            else -> 0f
+        }
+        val basePadV = if (layer.bgPillEnabled) effectiveFontSizePx * 0.35f else 0f
+        val padH = basePadH + strokeAllow + accentH + presetPad
+        val padV = basePadV + strokeAllow + accentV + presetPad
+
+        return TextInkMetrics(
+            styledText = styledText,
+            textPaint = textPaint,
+            alignment = alignment,
+            layoutWidth = layoutWidth,
+            safeLineSpacingMult = safeLineSpacingMult,
+            staticLayout = staticLayout,
+            minInkLeft = minInkLeft,
+            minInkTop = minInkTop,
+            maxInkRight = maxInkRight,
+            maxInkBottom = maxInkBottom,
+            inkWidth = inkW,
+            inkHeight = inkH,
+            lineMaxAdvanceW = lineMaxAdvanceW.coerceAtLeast(inkW),
+            padH = padH,
+            padV = padV
+        )
+    }
+
+    fun measureTextLayerBounds(
+        layer: TextLayer,
+        effectiveFontSizePx: Float,
+        maxWidthPx: Float,
+        emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+        appEmojiFontId: String? = null,
+        exactWrapWidthPx: Float? = null
+    ): MeasuredTextBounds {
+        val metrics = computeTextInkMetrics(
+            layer = layer,
+            effectiveFontSizePx = effectiveFontSizePx,
+            maxWidthPx = maxWidthPx,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            exactWrapWidthPx = exactWrapWidthPx
+        )
+        return MeasuredTextBounds(
+            widthPx = (metrics.inkWidth + metrics.padH).coerceIn(16f, maxWidthPx.coerceAtLeast(24f)),
+            heightPx = (metrics.inkHeight + metrics.padV).coerceAtLeast(16f)
+        )
+    }
+
+    fun drawTextLayerOnCanvas(
+        canvas: Canvas,
+        layer: TextLayer,
+        effectiveFontSizePx: Float,
+        maxWidthPx: Float,
+        emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+        appEmojiFontId: String? = null,
+        exactWrapWidthPx: Float? = null
+    ) {
+        val startNs = System.nanoTime()
+        val meta = metadataIndex[layer.fontId]
+        val isPureColorEmojiFont = meta?.classification == FontClassification.COLOR_EMOJI
+        val layerAlpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+        val metrics = computeTextInkMetrics(
+            layer = layer,
+            effectiveFontSizePx = effectiveFontSizePx,
+            maxWidthPx = maxWidthPx,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            exactWrapWidthPx = exactWrapWidthPx
+        )
+
+        val textPaint = metrics.textPaint
+        val styledText = metrics.styledText
+        val layoutWidth = metrics.layoutWidth
+        val alignment = metrics.alignment
+        val safeLineMult = metrics.safeLineSpacingMult
+        val staticLayout = metrics.staticLayout
+
+        val inkCenterX = (metrics.minInkLeft + metrics.maxInkRight) * 0.5f
+        val inkCenterY = (metrics.minInkTop + metrics.maxInkBottom) * 0.5f
+
+        canvas.save()
+        canvas.translate(-inkCenterX, -inkCenterY)
+
+        if (layer.bgPillEnabled) {
+            val padX = effectiveFontSizePx * 0.275f
+            val padY = effectiveFontSizePx * 0.175f
+            val pillRect = android.graphics.RectF(
+                metrics.minInkLeft - padX,
+                metrics.minInkTop - padY,
+                metrics.maxInkRight + padX,
+                metrics.maxInkBottom + padY
+            )
+            val pillColorInt = layer.bgPillColorArgb.toInt()
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = pillColorInt
+                alpha = ((android.graphics.Color.alpha(pillColorInt) / 255f) * layer.opacity * 255f)
+                    .roundToInt().coerceIn(0, 255)
+            }
+            canvas.drawRoundRect(pillRect, effectiveFontSizePx * 0.35f, effectiveFontSizePx * 0.35f, pillPaint)
+        }
+
+        if (layer.glowEnabled && android.graphics.Color.alpha(layer.glowColorArgb.toInt()) > 0) {
+            val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
+            val spreadRatio = layer.glowSpread.coerceIn(0f, 100f) / 100f
+            val glowColorInt = layer.glowColorArgb.toInt()
+            val glowAlpha = ((android.graphics.Color.alpha(glowColorInt) / 255f) * layer.opacity * 255f)
+                .roundToInt().coerceIn(0, 255)
+            val glowSpreadW = spreadRatio * 22f * scaleRatio
+            val glowBlurRad = (layer.glowSize.coerceIn(0f, 100f) * 0.55f * scaleRatio + 2f * scaleRatio)
+                .coerceIn(1.5f, 110f)
+            val glowPaint = TextPaint(textPaint).apply {
+                if (!isPureColorEmojiFont) {
+                    color = glowColorInt
+                    alpha = glowAlpha
+                    if (glowSpreadW > 0.5f) {
+                        style = Paint.Style.FILL_AND_STROKE
+                        strokeWidth = glowSpreadW
+                        strokeJoin = Paint.Join.ROUND
+                        strokeCap = Paint.Cap.ROUND
+                    } else {
+                        style = Paint.Style.FILL
+                    }
+                } else {
+                    alpha = glowAlpha
+                }
+                maskFilter = BlurMaskFilter(glowBlurRad, BlurMaskFilter.Blur.NORMAL)
+            }
+            val glowLayout = StaticLayout.Builder
+                .obtain(styledText, 0, styledText.length, glowPaint, layoutWidth)
+                .setAlignment(alignment)
+                .setLineSpacing(0f, safeLineMult)
+                .setIncludePad(false)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build()
+            glowLayout.draw(canvas)
+        }
+
+        if (layer.strokeWidth > 0f && !isPureColorEmojiFont) {
+            val strokePaint = TextPaint(textPaint).apply {
+                style = Paint.Style.STROKE
+                color = layer.strokeColorArgb.toInt()
+                alpha = ((android.graphics.Color.alpha(layer.strokeColorArgb.toInt()) / 255f) * layer.opacity * 255f)
+                    .roundToInt().coerceIn(0, 255)
+                strokeWidth = layer.strokeWidth * (effectiveFontSizePx / 36f)
+                strokeJoin = Paint.Join.ROUND
+                clearShadowLayer()
+            }
+            val strokeText = buildStyledSpannable(
+                text = layer.text,
+                layerFontId = layer.fontId,
+                layerAlpha = layerAlpha,
+                emojiSourceMode = emojiSourceMode,
+                appEmojiFontId = appEmojiFontId,
+                forStrokePass = true
+            )
+            val strokeLayout = StaticLayout.Builder
+                .obtain(strokeText, 0, strokeText.length, strokePaint, layoutWidth)
+                .setAlignment(alignment)
+                .setLineSpacing(0f, safeLineMult)
+                .setIncludePad(false)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build()
+            strokeLayout.draw(canvas)
+        }
+
+        val accent = layer.accent
+        val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
+        val accentColorInt = accent.accentColorArgb.toInt()
+        val accentAlpha = ((android.graphics.Color.alpha(accentColorInt) / 255f) * layer.opacity * 255f)
+            .roundToInt().coerceIn(0, 255)
+        var drawNormalForeground = true
+
+        if (accent.isEnabled()) {
+            when (accent.mode) {
+                LayerAccentMode.OUTLINE -> if (!isPureColorEmojiFont && accent.outlineWidth > 0.05f) {
+                    val outPaint = TextPaint(textPaint).apply {
+                        style = Paint.Style.STROKE
+                        color = accentColorInt
+                        alpha = accentAlpha
+                        strokeWidth = (accent.outlineWidth.coerceIn(0f, 120f) * scaleRatio * 2f)
+                        strokeJoin = Paint.Join.ROUND
+                        strokeCap = Paint.Cap.ROUND
+                        clearShadowLayer()
+                    }
+                    val outText = buildStyledSpannable(
+                        text = layer.text,
+                        layerFontId = layer.fontId,
+                        layerAlpha = layerAlpha,
+                        emojiSourceMode = emojiSourceMode,
+                        appEmojiFontId = appEmojiFontId,
+                        forStrokePass = true
+                    )
+                    StaticLayout.Builder
+                        .obtain(outText, 0, outText.length, outPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                        .draw(canvas)
+                }
+                LayerAccentMode.REVERSE_OUTLINE -> if (!isPureColorEmojiFont) {
+                    drawNormalForeground = false
+                    val outPaint = TextPaint(textPaint).apply {
+                        style = Paint.Style.STROKE
+                        color = accentColorInt
+                        alpha = accentAlpha
+                        strokeWidth = (accent.outlineWidth.coerceIn(0.5f, 40f) * scaleRatio * 2f)
+                        strokeJoin = Paint.Join.ROUND
+                        strokeCap = Paint.Cap.ROUND
+                        clearShadowLayer()
+                    }
+                    val revStrokeText = buildStyledSpannable(
+                        text = layer.text,
+                        layerFontId = layer.fontId,
+                        layerAlpha = layerAlpha,
+                        emojiSourceMode = emojiSourceMode,
+                        appEmojiFontId = appEmojiFontId,
+                        forStrokePass = true
+                    )
+                    StaticLayout.Builder
+                        .obtain(revStrokeText, 0, revStrokeText.length, outPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                        .draw(canvas)
+
+                    val revFillPaint = TextPaint(textPaint).apply {
+                        style = Paint.Style.FILL
+                        color = contrastingFillColor(accentColorInt)
+                        alpha = layerAlpha
+                        clearShadowLayer()
+                    }
+                    StaticLayout.Builder
+                        .obtain(styledText, 0, styledText.length, revFillPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                        .draw(canvas)
+                }
+                LayerAccentMode.BACKGROUND -> {
+                    val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
+                    val basePad = accent.bgPadding.coerceIn(0f, 260f)
+                    val padPx = basePad * scaleRatio
+                    var left = metrics.minInkLeft - padPx
+                    var top = metrics.minInkTop - padPx * 0.55f
+                    var right = metrics.maxInkRight + padPx
+                    var bottom = metrics.maxInkBottom + padPx * 0.55f
+                    val minSpan = (4f * scaleRatio).coerceAtLeast(4f)
+                    if (right - left < minSpan) {
+                        val mid = (left + right) * 0.5f
+                        left = mid - minSpan * 0.5f
+                        right = mid + minSpan * 0.5f
+                    }
+                    if (bottom - top < minSpan) {
+                        val mid = (top + bottom) * 0.5f
+                        top = mid - minSpan * 0.5f
+                        bottom = mid + minSpan * 0.5f
+                    }
+                    val bgRect = RectF(left, top, right, bottom)
+                    val safeCorner = cornerPx.coerceIn(0f, minOf(bgRect.width(), bgRect.height()) * 0.5f)
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = accentColorInt
+                        alpha = accentAlpha
+                    }
+                    canvas.drawRoundRect(bgRect, safeCorner, safeCorner, bgPaint)
+                }
+                LayerAccentMode.REVERSE_BACKGROUND -> {
+                    drawNormalForeground = false
+                    val padX = (accent.bgPadding.coerceIn(1f, 260f) * scaleRatio).coerceAtLeast(2f)
+                    val padY = (padX * 0.48f).coerceAtLeast(2f)
+                    val cornerPx = (accent.bgCornerRadius * scaleRatio).coerceAtLeast(0f)
+
+                    val lineRects = mutableListOf<RectF>()
+                    for (i in 0 until staticLayout.lineCount) {
+                        val startIdx = staticLayout.getLineStart(i).coerceIn(0, layer.text.length)
+                        val endIdx = staticLayout.getLineEnd(i).coerceIn(startIdx, layer.text.length)
+                        if (layer.text.substring(startIdx, endIdx).isBlank()) continue
+                        val contentW = staticLayout.getLineMax(i).coerceAtLeast(4f)
+                        val rawL = staticLayout.getLineLeft(i)
+                        val rawR = staticLayout.getLineRight(i)
+                        val (cl, cr) = when (layer.align) {
+                            TextAlignOption.LEFT -> rawL to (rawL + contentW)
+                            TextAlignOption.RIGHT -> (rawR - contentW) to rawR
+                            TextAlignOption.CENTER -> {
+                                val mid = (rawL + rawR) * 0.5f
+                                (mid - contentW * 0.5f) to (mid + contentW * 0.5f)
+                            }
+                        }
+                        val lt = staticLayout.getLineTop(i).toFloat()
+                        val lb = staticLayout.getLineBottom(i).toFloat()
+                        lineRects.add(RectF(cl - padX, lt - padY, cr + padX, lb + padY))
+                    }
+
+                    for (idx in 0 until lineRects.size - 1) {
+                        val cur = lineRects[idx]
+                        val nxt = lineRects[idx + 1]
+                        if (kotlin.math.abs(cur.left - nxt.left) < padX * 0.25f) {
+                            val minL = kotlin.math.min(cur.left, nxt.left)
+                            cur.left = minL
+                            nxt.left = minL
+                        }
+                        if (kotlin.math.abs(cur.right - nxt.right) < padX * 0.25f) {
+                            val maxR = kotlin.math.max(cur.right, nxt.right)
+                            cur.right = maxR
+                            nxt.right = maxR
+                        }
+                        if (nxt.top <= cur.bottom + padY * 1.4f && cur.right > nxt.left && nxt.right > cur.left) {
+                            val midY = (cur.bottom + nxt.top) * 0.5f
+                            cur.bottom = kotlin.math.max(cur.bottom, midY + 1f)
+                            nxt.top = kotlin.math.min(nxt.top, midY - 1f)
+                        }
+                    }
+
+                    val unionPath = android.graphics.Path()
+                    for (rect in lineRects) {
+                        val rectPath = android.graphics.Path().apply {
+                            addRect(rect, android.graphics.Path.Direction.CW)
+                        }
+                        if (unionPath.isEmpty) {
+                            unionPath.set(rectPath)
+                        } else {
+                            unionPath.op(rectPath, android.graphics.Path.Op.UNION)
+                        }
+                    }
+                    if (lineRects.isEmpty()) {
+                        unionPath.addRect(
+                            RectF(
+                                metrics.minInkLeft - padX,
+                                metrics.minInkTop - padY,
+                                metrics.maxInkRight + padX,
+                                metrics.maxInkBottom + padY
+                            ),
+                            android.graphics.Path.Direction.CW
+                        )
+                    }
+
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = accentColorInt
+                        alpha = accentAlpha
+                        if (cornerPx > 0.5f) {
+                            pathEffect = android.graphics.CornerPathEffect(cornerPx)
+                        }
+                    }
+                    canvas.drawPath(unionPath, bgPaint)
+
+                    val fgPaint = TextPaint(textPaint).apply {
+                        style = Paint.Style.FILL
+                        color = contrastingFillColor(accentColorInt)
+                        alpha = layerAlpha
+                        clearShadowLayer()
+                    }
+                    StaticLayout.Builder
+                        .obtain(styledText, 0, styledText.length, fgPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                        .draw(canvas)
+                }
+                LayerAccentMode.SHADOW -> {
+                    val blurPx = (accent.shadowBlur * scaleRatio).coerceIn(1f, 90f)
+                    val distPx = (accent.shadowDistance * scaleRatio).coerceIn(0f, 90f)
+                    val shPaint = TextPaint(textPaint).apply {
+                        if (!isPureColorEmojiFont) {
+                            color = accentColorInt
+                        }
+                        alpha = accentAlpha
+                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+                    }
+                    val shLayout = StaticLayout.Builder
+                        .obtain(styledText, 0, styledText.length, shPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                    canvas.save()
+                    canvas.translate(distPx * 0.55f, distPx * 0.75f)
+                    shLayout.draw(canvas)
+                    canvas.restore()
+                }
+                LayerAccentMode.NONE -> Unit
+            }
+        }
+
+        if (drawNormalForeground) {
+            if (layer.preset != TextStylePreset.NONE && !isPureColorEmojiFont) {
+                PresetStyleRenderer.drawStyledText(
+                    canvas = canvas,
+                    rawText = layer.text,
+                    styledText = styledText,
+                    basePaint = textPaint,
+                    layoutWidth = layoutWidth,
+                    alignment = alignment,
+                    fontSizePx = effectiveFontSizePx,
+                    layerAlpha = layerAlpha,
+                    preset = layer.preset,
+                    lineSpacingMultiplier = safeLineMult
+                )
+            } else {
+                staticLayout.draw(canvas)
+            }
+        }
+        canvas.restore()
+
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        lastRasterMs = elapsedMs
+        totalRasterMs += elapsedMs
+        rasterCount++
+        lastRequestedPx = effectiveFontSizePx.roundToInt()
+        lastRenderedPx = effectiveFontSizePx.roundToInt()
+    }
+
+    private fun contrastingFillColor(accentColorInt: Int): Int {
+        val r = android.graphics.Color.red(accentColorInt)
+        val g = android.graphics.Color.green(accentColorInt)
+        val b = android.graphics.Color.blue(accentColorInt)
+        val luma = 0.299 * r + 0.587 * g + 0.114 * b
+        return if (luma >= 128.0) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    }
+
+    /**
+     * Draws a crisp resolution-independent vector specimen centered on the given Canvas.
+     * Used by the interactive font inspector zoom dialog so magnification never relies on a low-res bitmap.
+     */
+    fun drawSampleTextVector(
+        canvas: Canvas,
+        typeface: Typeface,
+        isPureColorEmojiFont: Boolean,
+        text: String,
+        fontSizePx: Float,
+        maxWidthPx: Float,
+        colorArgb: Int
+    ) {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            this.typeface = typeface
+            this.textSize = fontSizePx.coerceAtLeast(8f)
+            this.color = if (isPureColorEmojiFont) android.graphics.Color.WHITE else colorArgb
+            if (fontSizePx > 96f) {
+                this.hinting = Paint.HINTING_OFF
+            }
+        }
+        val layoutWidth = maxWidthPx.roundToInt().coerceAtLeast(64)
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, layoutWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(true)
+            .build()
+        canvas.save()
+        canvas.translate(-layoutWidth / 2f, -layout.height / 2f)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    fun buildStyledSpannable(
+        text: String,
+        layerFontId: String,
+        layerAlpha: Int = 255,
+        emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+        appEmojiFontId: String? = null,
+        forStrokePass: Boolean = false
+    ): SpannableStringBuilder {
+        val builder = SpannableStringBuilder(text)
+        if (text.isEmpty()) return builder
+
+        val segments = segmentEmojiRuns(text)
+        val useAppFont = emojiSourceMode == EmojiSourceMode.APPLICATION && !appEmojiFontId.isNullOrBlank()
+        val resolvedEmojiFontId = if (useAppFont) appEmojiFontId else null
+        val emojiTypeface = if (resolvedEmojiFontId != null) getTypeface(resolvedEmojiFontId) else Typeface.DEFAULT
+        val emojiMeta = resolvedEmojiFontId?.let { metadataIndex[it] }
+        val preserveColor = if (!useAppFont) {
+            true
+        } else {
+            emojiMeta?.classification == FontClassification.COLOR_EMOJI ||
+                (emojiMeta?.colorTableType != null && emojiMeta.colorTableType != ColorTableType.NONE)
+        }
+
+        for (seg in segments) {
+            if (!seg.isEmoji) continue
+            if (useAppFont && resolvedEmojiFontId == layerFontId) continue
+            builder.setSpan(
+                CustomEmojiFontSpan(
+                    emojiTypeface = emojiTypeface,
+                    preserveOriginalColor = preserveColor,
+                    transparentForStrokePass = forStrokePass,
+                    layerAlpha = layerAlpha
+                ),
+                seg.start,
+                seg.end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        return builder
+    }
+
+    fun getOrRenderGlyphBitmap(
+        fontId: String,
+        text: String,
+        targetFontPx: Int,
+        colorArgb: Long = 0xFFFFFFFF,
+        strokeColorArgb: Long = 0xFF000000,
+        strokeWidth: Float = 0f,
+        isBold: Boolean = false,
+        isItalic: Boolean = false,
+        glowEnabled: Boolean = false
+    ): Bitmap {
+        val clampedPx = targetFontPx.coerceIn(16, 1024)
+        val bucketPx = ((clampedPx + 15) / 16) * 16
+        val key = GlyphCacheKey(
+            fontId = fontId,
+            text = text,
+            targetBucketPx = bucketPx,
+            colorArgb = colorArgb,
+            strokeColorArgb = strokeColorArgb,
+            strokeWidth = strokeWidth,
+            isBold = isBold,
+            isItalic = isItalic,
+            glowEnabled = glowEnabled
+        )
+
+        lastRequestedPx = clampedPx
+        val existing = glyphCache.get(key)
+        if (existing != null && existing.renderedPx >= clampedPx) {
+            cacheHits++
+            lastRenderedPx = existing.renderedPx
+            return existing.bitmap
+        }
+
+        cacheMisses++
+        val startNs = System.nanoTime()
+        val meta = metadataIndex[fontId]
+        val isColorEmoji = meta?.classification == FontClassification.COLOR_EMOJI
+        val baseTypeface = getTypeface(fontId)
+
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
+            this.typeface = baseTypeface
+            this.isFakeBoldText = isBold
+            this.textSkewX = if (isItalic) -0.22f else 0f
+            this.textSize = bucketPx.toFloat()
+            this.color = if (isColorEmoji) android.graphics.Color.WHITE else colorArgb.toInt()
+        }
+
+        val fm = paint.fontMetrics
+        val lineHeight = ceil((fm.descent - fm.ascent).toDouble()).toInt().coerceAtLeast(bucketPx)
+        val lines = text.split("\n").ifEmpty { listOf(" ") }
+        val maxLineW = lines.maxOfOrNull { ceil(paint.measureText(it).toDouble()).toInt() }
+            ?.coerceAtLeast(bucketPx) ?: bucketPx
+        val pad = (bucketPx * 0.25f).roundToInt().coerceAtLeast(12)
+        val bmpW = (maxLineW + pad * 2).coerceIn(32, 2048)
+        val bmpH = (lineHeight * lines.size + pad * 2).coerceIn(32, 2048)
+
+        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        var y = pad - fm.ascent
+        for (line in lines) {
+            if (strokeWidth > 0f && !isColorEmoji) {
+                val sp = Paint(paint).apply {
+                    style = Paint.Style.STROKE
+                    color = strokeColorArgb.toInt()
+                    this.strokeWidth = strokeWidth * (bucketPx / 36f)
+                    strokeJoin = Paint.Join.ROUND
+                }
+                canvas.drawText(line, pad.toFloat(), y, sp)
+            }
+            canvas.drawText(line, pad.toFloat(), y, paint)
+            y += lineHeight
+        }
+
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        lastRasterMs = elapsedMs
+        totalRasterMs += elapsedMs
+        rasterCount++
+        lastRenderedPx = bucketPx
+
+        val entry = CachedGlyph(bitmap, bucketPx, bitmap.allocationByteCount)
+        glyphCache.put(key, entry)
+        return bitmap
+    }
+
+    fun getDiagnosticsSnapshot(includePerFontDetails: Boolean = true): FontDiagnosticsSnapshot {
+        val all = metadataIndex.values
+        var bundled = 0
+        var imported = 0
+        var emoji = 0
+        for (f in all) {
+            if (f.source == FontSource.BUNDLED) bundled++ else imported++
+            if (f.classification == FontClassification.COLOR_EMOJI ||
+                f.classification == FontClassification.MIXED_TEXT_COLOR_EMOJI
+            ) {
+                emoji++
+            }
+        }
+        val details = if (includePerFontDetails) {
+            all.take(150).map { f ->
+                val strikes = if (f.bitmapStrikePpem.isNotEmpty()) " • strikes=${f.bitmapStrikePpem.joinToString("/")}px" else ""
+                "${f.displayName}: ${f.classification.badgeName} (${f.colorTableType.label}, ${f.glyphCount} glyphs$strikes)"
+            }
+        } else {
+            emptyList()
+        }
+        return FontDiagnosticsSnapshot(
+            totalFonts = all.size,
+            bundledCount = bundled,
+            importedCount = imported,
+            colorEmojiCount = emoji,
+            cacheHitCount = cacheHits,
+            cacheMissCount = cacheMisses,
+            cacheMemoryBytes = glyphCache.size(),
+            cacheMaxBytes = maxCacheBytes,
+            cacheEntryCount = glyphCache.snapshot().size,
+            lastRasterizationMs = lastRasterMs,
+            avgRasterizationMs = if (rasterCount > 0) totalRasterMs / rasterCount else 0.0,
+            lastRequestedPx = lastRequestedPx,
+            lastRenderedPx = lastRenderedPx,
+            activeFontDiagnostics = details
+        )
+    }
+
+    companion object {
+        fun segmentEmojiRuns(text: String): List<EmojiSpanSegment> {
+            if (text.isEmpty()) return emptyList()
+            val segments = mutableListOf<EmojiSpanSegment>()
+            var idx = 0
+            var currentStart = 0
+            var currentEmoji: Boolean? = null
+
+            while (idx < text.length) {
+                val cp = text.codePointAt(idx)
+                val charCount = Character.charCount(cp)
+                val isModOrJoin = cp == 0x200D || cp == 0xFE0F || cp == 0xFE0E ||
+                    cp in 0x1F3FB..0x1F3FF || cp == 0x20E3
+                val isEmojiCp = isEmojiCodePoint(cp) || (isModOrJoin && currentEmoji == true)
+
+                if (currentEmoji == null) {
+                    currentEmoji = isEmojiCp
+                    currentStart = idx
+                } else if (currentEmoji != isEmojiCp) {
+                    segments.add(EmojiSpanSegment(currentStart, idx, currentEmoji))
+                    currentEmoji = isEmojiCp
+                    currentStart = idx
+                }
+                idx += charCount
+            }
+            if (currentEmoji != null && currentStart < text.length) {
+                segments.add(EmojiSpanSegment(currentStart, text.length, currentEmoji))
+            }
+            return segments
+        }
+
+        private fun isEmojiCodePoint(cp: Int): Boolean {
+            return cp in 0x1F000..0x1FAFF ||
+                cp in 0x2600..0x27BF ||
+                cp in 0x2300..0x23FF ||
+                cp in 0x2B00..0x2BFF ||
+                cp in 0x1F1E6..0x1F1FF ||
+                cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049 ||
+                cp == 0x2122 || cp == 0x2139 || cp in 0x2194..0x21AA ||
+                cp in 0x25AA..0x25FE || cp in 0x2934..0x2935 || cp in 0x3030..0x3299
+        }
+    }
+}

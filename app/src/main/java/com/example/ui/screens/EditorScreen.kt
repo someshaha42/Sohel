@@ -1,0 +1,1975 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Transform
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.compat.rememberDeviceEnvironment
+import com.example.model.GroupLayer
+import com.example.model.ImageLayer
+import com.example.model.TextAlignOption
+import com.example.model.TextLayer
+import com.example.ui.ExportFeedbackState
+import com.example.ui.EyedropperTarget
+import com.example.ui.StudioViewModel
+import com.example.ui.ToolDrawerTab
+import com.example.ui.components.AdjustToolPanel
+import com.example.ui.components.ColorToolPanel
+import com.example.ui.components.CropToolPanel
+import com.example.ui.components.DrawerDragCloseHandle
+import com.example.ui.components.EditorCanvasViewport
+import com.example.ui.components.EmojiSettingsPanel
+import com.example.ui.components.FilterToolPanel
+import com.example.ui.components.FloatingEyedropperOverlay
+import com.example.ui.components.FontBrowserToolPanel
+import com.example.ui.components.FormatToolPanel
+import com.example.ui.components.LayersSideDrawer
+import com.example.ui.components.MyProjectsSideDrawer
+import com.example.ui.components.OutlineToolPanel
+import com.example.ui.components.PendingPhotoCropOverlay
+import com.example.ui.components.PositionToolPanel
+import com.example.ui.components.RotateTransformPanel
+import com.example.ui.components.SaveExportDialog
+import com.example.ui.components.SpacingToolPanel
+import com.example.ui.theme.StudioAmber
+import com.example.ui.theme.StudioAzure
+import com.example.ui.theme.StudioCoral
+import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.rememberUiMotionSpecs
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+private enum class ThreeDotSheetSection(val title: String) {
+    NONE(""),
+    EMOJI("Emoji")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(
+    viewModel: StudioViewModel,
+    onNavigateBack: () -> Unit,
+    onPickPhotosDirect: () -> Unit,
+    onPickFillMediaDirect: () -> Unit = {},
+    onPickBackgroundImageDirect: () -> Unit = {},
+    onOpenFontLibrary: () -> Unit,
+    onImportFontsClick: () -> Unit = onOpenFontLibrary,
+    onImportArchiveClick: () -> Unit = onOpenFontLibrary
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val document by viewModel.document.collectAsStateWithLifecycle()
+    val imageBitmaps by viewModel.imageBitmaps.collectAsStateWithLifecycle()
+    val activeToolDrawer by viewModel.activeToolDrawer.collectAsStateWithLifecycle()
+    val showLayersDrawer by viewModel.showLayersDrawer.collectAsStateWithLifecycle()
+    val showProjectsDrawer by viewModel.showProjectsDrawer.collectAsStateWithLifecycle()
+    val projectHistory by viewModel.projectHistory.collectAsStateWithLifecycle()
+    val isMultiSelectMode by viewModel.isMultiSelectMode.collectAsStateWithLifecycle()
+    val draftText by viewModel.draftText.collectAsStateWithLifecycle()
+    val draftTextStyle by viewModel.draftTextStyle.collectAsStateWithLifecycle()
+    val isZoomMode by viewModel.isZoomMode.collectAsStateWithLifecycle()
+    val canvasZoom by viewModel.canvasZoom.collectAsStateWithLifecycle()
+    val canvasPan by viewModel.canvasPan.collectAsStateWithLifecycle()
+    val isEyedropperActive by viewModel.isEyedropperActive.collectAsStateWithLifecycle()
+    val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
+    val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val exportFeedback by viewModel.exportFeedback.collectAsStateWithLifecycle()
+    val fonts by viewModel.fonts.collectAsStateWithLifecycle()
+    val fontsRecentToOld by viewModel.fontsRecentToOld.collectAsStateWithLifecycle()
+    val selectedFontId by viewModel.selectedFontId.collectAsStateWithLifecycle()
+    val fontImportProgress by viewModel.fontImportProgress.collectAsStateWithLifecycle()
+    val isInlineTextEditing by viewModel.isInlineTextEditing.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val transformLocks by viewModel.transformLocks.collectAsStateWithLifecycle()
+    val snapGuides by viewModel.snapGuides.collectAsStateWithLifecycle()
+    val pendingCropQueue by viewModel.pendingCropQueue.collectAsStateWithLifecycle()
+    val isCornerPinMode by viewModel.isCornerPinMode.collectAsStateWithLifecycle()
+    val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
+    val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
+
+    var showThreeDotMenu by remember { mutableStateOf(false) }
+    var activeThreeDotSection by remember { mutableStateOf(ThreeDotSheetSection.NONE) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var pendingHideTab by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val density = LocalDensity.current
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(isInlineTextEditing) {
+        if (!isInlineTextEditing) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+
+    // Multi-stage Android Back behavior: never quit app directly when panels/options are open
+    BackHandler {
+        when {
+            pendingHideTab != null -> {
+                pendingHideTab = null
+            }
+            isEyedropperActive -> {
+                viewModel.setEyedropperActive(false)
+            }
+            isEditingFillMedia -> {
+                viewModel.setEditingFillMedia(false)
+            }
+            showExportDialog -> {
+                viewModel.clearExportFeedback()
+                showExportDialog = false
+            }
+            isInlineTextEditing -> {
+                viewModel.confirmTextBox()
+            }
+            activeThreeDotSection != ThreeDotSheetSection.NONE -> {
+                activeThreeDotSection = ThreeDotSheetSection.NONE
+            }
+            showThreeDotMenu -> showThreeDotMenu = false
+            showProjectsDrawer -> {
+                viewModel.setShowProjectsDrawer(false)
+            }
+            showLayersDrawer -> {
+                viewModel.setShowLayersDrawer(false)
+            }
+            isCornerPinMode -> {
+                viewModel.confirmCornerPin()
+            }
+            activeToolDrawer != ToolDrawerTab.NONE -> {
+                viewModel.closeToolDrawer()
+            }
+            isZoomMode -> {
+                viewModel.setZoomMode(false)
+            }
+            document.selectedLayerId != null -> {
+                viewModel.selectLayer(null)
+            }
+            else -> {
+                viewModel.saveProjectToHistory(silent = true)
+                onNavigateBack()
+            }
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearBanner()
+        }
+    }
+
+    LaunchedEffect(exportFeedback) {
+        val fb = exportFeedback
+        if (fb is ExportFeedbackState.Success && fb.shareImmediately) {
+            val shareUri = viewModel.mediaManager.getShareUri(fb.file)
+            val mime = if (fb.file.extension.equals("jpg", true)) "image/jpeg" else "image/png"
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Share"))
+            viewModel.clearExportFeedback()
+        }
+    }
+
+    val selectedLayer = StudioViewModel.findLayerRecursive(document.layers, document.selectedLayerId)
+    val selectedTextLayer = selectedLayer as? TextLayer
+    val selectedImageLayer = (selectedLayer as? ImageLayer)
+        ?: document.layers.filterIsInstance<ImageLayer>().lastOrNull()
+    val activeFont = fonts.firstOrNull { it.id == (selectedTextLayer?.fontId ?: selectedFontId) }
+    val motionSpecs = rememberUiMotionSpecs()
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val deviceEnv = rememberDeviceEnvironment(maxWidth.value, maxHeight.value)
+        Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = if (isCreatorViewActive) {
+            Color(settings.creatorViewColorArgb.toInt())
+        } else {
+            MaterialTheme.colorScheme.background
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Surface(
+                color = StudioAzure,
+                contentColor = Color.White,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                    .then(if (!isCreatorViewActive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
+                    // Row 1: (Optional In-App Back for Auto/TV/XR) | Undo | Redo | Save | 3-Dot Menu (⋮)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (deviceEnv.compactChrome) 4.dp else 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        if (deviceEnv.needsInAppBackButton) {
+                            TopActionItem(
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                label = "Back",
+                                tag = "top_back_button",
+                                onClick = {
+                                    viewModel.saveProjectToHistory(silent = true)
+                                    onNavigateBack()
+                                }
+                            )
+                        }
+
+                        TopActionItem(
+                            icon = Icons.AutoMirrored.Rounded.Undo,
+                            label = "Undo",
+                            enabled = canUndo,
+                            tag = "undo_button",
+                            onClick = { viewModel.undo() }
+                        )
+                        TopActionItem(
+                            icon = Icons.AutoMirrored.Rounded.Redo,
+                            label = "Redo",
+                            enabled = canRedo,
+                            tag = "redo_button",
+                            onClick = { viewModel.redo() }
+                        )
+                        TopActionItem(
+                            icon = Icons.Rounded.Save,
+                            label = "Save",
+                            tag = "save_project_button",
+                            onClick = {
+                                viewModel.clearExportFeedback()
+                                showExportDialog = true
+                            }
+                        )
+
+                        Box {
+                            TopActionItem(
+                                icon = Icons.Rounded.MoreVert,
+                                label = "Menu",
+                                tag = "three_dot_menu_button",
+                                onClick = { showThreeDotMenu = true }
+                            )
+                            DropdownMenu(
+                                expanded = showThreeDotMenu,
+                                onDismissRequest = { showThreeDotMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("1. Emoji") },
+                                    leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, contentDescription = null) },
+                                    onClick = {
+                                        showThreeDotMenu = false
+                                        activeThreeDotSection = ThreeDotSheetSection.EMOJI
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("2. My Projects") },
+                                    leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
+                                    modifier = Modifier.testTag("menu_my_projects"),
+                                    onClick = {
+                                        showThreeDotMenu = false
+                                        viewModel.setShowProjectsDrawer(true)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+
+                    // Row 2: Corner Pin | Crop
+                    val hasSelection = selectedLayer != null
+                    val topControls = listOf(
+                        TopBarControlSpec.Action(
+                            id = "top_corner_pin",
+                            icon = Icons.Rounded.Transform,
+                            label = "Corner Pin",
+                            enabled = hasSelection,
+                            highlighted = isCornerPinMode,
+                            highlightColor = StudioAmber,
+                            tag = "top_tool_corner_pin",
+                            onClick = { viewModel.toggleCornerPinMode() }
+                        ),
+                        TopBarControlSpec.Action(
+                            id = "top_crop",
+                            icon = Icons.Rounded.Crop,
+                            label = "Crop",
+                            enabled = hasSelection,
+                            highlighted = activeToolDrawer == ToolDrawerTab.CROP,
+                            highlightColor = StudioAmber,
+                            tag = "top_tool_crop",
+                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
+                        )
+                    ).filter { it.id !in settings.hiddenTabIds }
+
+                    if (topControls.isNotEmpty()) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("top_controls_row2")
+                        ) {
+                            val topCols = (maxWidth / 60.dp).toInt().coerceIn(3, 9)
+                            val allowTwoTopRows = maxWidth >= 500.dp
+                            val neededTopRows = ceil(topControls.size / topCols.toFloat()).toInt().coerceAtLeast(1)
+                            val topRowsPerPage = if (allowTwoTopRows) minOf(2, neededTopRows) else 1
+                            val topPageSize = (topCols * topRowsPerPage).coerceAtLeast(1)
+                            val topPages = topControls.chunked(topPageSize)
+
+                            if (topPages.size <= 1) {
+                                TopActionPageGrid(
+                                    pageItems = topControls,
+                                    cols = topCols,
+                                    rows = topRowsPerPage,
+                                    holdHideEnabled = false,
+                                    onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                                )
+                            } else {
+                                val topPagerState = rememberPagerState(pageCount = { topPages.size })
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    HorizontalPager(
+                                        state = topPagerState,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("top_row2_pager")
+                                    ) { pageIdx ->
+                                        TopActionPageGrid(
+                                            pageItems = topPages[pageIdx],
+                                            cols = topCols,
+                                            rows = topRowsPerPage,
+                                            holdHideEnabled = false,
+                                            onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.padding(bottom = 4.dp, top = 1.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        repeat(topPages.size) { dotIdx ->
+                                            val isCur = topPagerState.currentPage == dotIdx
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(if (isCur) 7.dp else 5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isCur) Color.White else Color.White.copy(alpha = 0.38f)
+                                                    )
+                                                    .clickable {
+                                                        scope.launch { topPagerState.animateScrollToPage(dotIdx) }
+                                                    }
+                                                    .testTag("top_pager_dot_$dotIdx")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+        var canvasRightInRoot by remember { mutableFloatStateOf(0f) }
+        var canvasTopInRoot by remember { mutableFloatStateOf(0f) }
+        var zoomBtnOffset by remember { mutableStateOf(Offset.Zero) }
+        var zoomBtnDragged by remember { mutableStateOf(false) }
+        var zoomBtnSize by remember { mutableStateOf(IntSize.Zero) }
+        var layersBtnOffset by remember { mutableStateOf(Offset.Zero) }
+        var layersBtnDragged by remember { mutableStateOf(false) }
+        var layersBtnSize by remember { mutableStateOf(IntSize.Zero) }
+        var canvasViewportSizePx by remember { mutableStateOf(360f to 360f) }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .navigationBarsPadding()
+                .background(
+                    if (isCreatorViewActive) Color(settings.creatorViewColorArgb.toInt())
+                    else MaterialTheme.colorScheme.background
+                )
+                .onGloballyPositioned { coords ->
+                    rootOriginInRoot = coords.positionInRoot()
+                }
+                .detectUnconsumedTap(key = "editor_theme_bg") {
+                    viewModel.onEmptyCanvasAreaTapped()
+                }
+                .testTag("editor_root_theme_background")
+        ) {
+            val availW = maxWidth
+            val availH = maxHeight
+            val availWpx = with(density) { availW.toPx() }
+            val availHpx = with(density) { availH.toPx() }
+            val bottomBarReserveDp = 72.dp
+            val maxSafeDrawerHeight = (availH - bottomBarReserveDp - 120.dp).coerceAtLeast(96.dp)
+            val dockedPanelHeight = when (activeToolDrawer) {
+                ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
+                ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
+                ToolDrawerTab.OUTLINE -> (availH * 0.36f).coerceIn(218.dp, 260.dp)
+                else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
+            }.coerceAtMost(maxSafeDrawerHeight)
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Full-area middle Canvas Viewport (between Top Bar and Bottom Dock)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            canvasRightInRoot = pos.x + coords.size.width
+                            canvasTopInRoot = pos.y
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    EditorCanvasViewport(
+                        document = document,
+                        imageBitmaps = imageBitmaps,
+                        fontRenderEngine = viewModel.fontRenderEngine,
+                        isZoomMode = isZoomMode,
+                        isCropMode = activeToolDrawer == ToolDrawerTab.CROP,
+                        isCornerPinMode = isCornerPinMode,
+                        isCornerPinAddPointMode = false,
+                        isEditingFillMedia = isEditingFillMedia,
+                        isCreatorViewActive = isCreatorViewActive,
+                        creatorViewMaskColorArgb = settings.creatorViewColorArgb,
+                        transformLocks = transformLocks,
+                        snapGuides = snapGuides,
+                        canvasZoom = canvasZoom,
+                        canvasPan = canvasPan,
+                        isEyedropperActive = isEyedropperActive,
+                        draftText = draftText,
+                        draftTextStyle = draftTextStyle,
+                        isDraftTextPreview = (isInlineTextEditing || activeToolDrawer == ToolDrawerTab.FONT || draftText.isNotBlank()) && document.selectedLayerId == null,
+                        onCanvasViewportTransform = { zoomDelta, dx, dy ->
+                            viewModel.updateCanvasViewportTransform(zoomDelta, dx, dy)
+                        },
+                        onSelectLayer = { viewModel.selectLayer(it) },
+                        onLayerTapped = { viewModel.onCanvasLayerTapped(it) },
+                        onLayerDoubleTapped = { viewModel.onCanvasLayerDoubleTapped(it) },
+                        onEmptyCanvasTap = { viewModel.onEmptyCanvasAreaTapped() },
+                        onDeleteLayer = { viewModel.deleteLayer(it) },
+                        onDuplicateLayer = { viewModel.duplicateLayer(it) },
+                        onFlipHorizontalLayer = { viewModel.flipLayerHorizontal(it) },
+                        onTransformLayer = { id, dx, dy, sc, rot, sx, sy ->
+                            viewModel.transformLayerTransient(id, dx, dy, sc, rot, sx, sy)
+                        },
+                        onAnchoredStretch = { id, sx, sy, sdx, sdy, bw, bh, cw, ch ->
+                            viewModel.transformLayerAnchoredStretch(id, sx, sy, sdx, sdy, bw, bh, cw, ch)
+                        },
+                        onTextWidthReflow = { id, signX, sdx, bw, cw, ch ->
+                            viewModel.updateSelectedTextWrapWidthTransient(id, signX, sdx, bw, cw, ch)
+                        },
+                        onTextLetterSpacingDrag = { id, deltaEm ->
+                            viewModel.updateTextLetterSpacingTransient(id, deltaEm)
+                        },
+                        onCornerPinDrag = { id, cornerIndex, dxRatio, dyRatio ->
+                            viewModel.updateSelectedLayerCornerPinTransient(id, cornerIndex, dxRatio, dyRatio)
+                        },
+                        onAddPuppetPin = { id, ax, ay ->
+                            viewModel.addPuppetPinToLayer(id, ax, ay)
+                        },
+                        onPuppetPinDrag = { id, pinId, dxR, dyR ->
+                            viewModel.updatePuppetPinDragTransient(id, pinId, dxR, dyR)
+                        },
+                        onTransformFillMedia = { dx, dy, sc, rot ->
+                            viewModel.transformSelectedLayerFillMediaTransient(dx, dy, sc, rot)
+                        },
+                        onBeginTransformTransaction = { viewModel.beginTransformTransaction() },
+                        onEndTransformTransaction = { viewModel.endTransformTransaction() },
+                        onUpdateCropTransient = { viewModel.updateSelectedLayerCropTransient(it) },
+                        onCommitCrop = { viewModel.updateSelectedLayerCrop(it) },
+                        onEyedropperTap = { nx, ny ->
+                            scope.launch {
+                                val vpW = canvasViewportSizePx.first.coerceAtLeast(1f)
+                                val vpH = canvasViewportSizePx.second.coerceAtLeast(1f)
+                                val vpRatio = (vpW / vpH).coerceIn(0.1f, 10f)
+                                val bmp = viewModel.mediaManager.renderProjectToBitmap(
+                                    document = document,
+                                    fontRenderEngine = viewModel.fontRenderEngine,
+                                    targetWidth = 360,
+                                    targetHeight = (360f / vpRatio).roundToInt().coerceIn(120, 1200)
+                                )
+                                val px = (nx * (bmp.width - 1)).roundToInt().coerceIn(0, bmp.width - 1)
+                                val py = (ny * (bmp.height - 1)).roundToInt().coerceIn(0, bmp.height - 1)
+                                val sampled = bmp.getPixel(px, py)
+                                bmp.recycle()
+                                if (android.graphics.Color.alpha(sampled) > 0) {
+                                    viewModel.applyEyedropperColor(sampled)
+                                } else {
+                                    viewModel.setEyedropperActive(false)
+                                }
+                            }
+                        },
+                        onCanvasViewportSizeChanged = { w, h ->
+                            canvasViewportSizePx = w to h
+                            viewModel.updateCanvasViewportSize(w, h)
+                        }
+                    )
+
+                    if (canvasZoom != 1f || canvasPan.first != 0f || canvasPan.second != 0f) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 12.dp, end = 72.dp)
+                                .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                                .clickable { viewModel.resetCanvasViewport() }
+                        ) {
+                            Text(
+                                text = "${(canvasZoom * 100).roundToInt()}% ✕",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (activeToolDrawer == ToolDrawerTab.FONT) {
+                        val floatingShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                        val closeThresholdPx = with(density) { 14.dp.toPx() }
+                        val floatingFontHeight = (availH * 0.42f)
+                            .coerceIn(230.dp, 330.dp)
+                            .coerceAtMost((availH - bottomBarReserveDp - 48.dp).coerceAtLeast(180.dp))
+                        var fontDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
+
+                        Surface(
+                            shape = floatingShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            tonalElevation = 6.dp,
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(floatingFontHeight)
+                                .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                                    shape = floatingShape
+                                )
+                                .pointerInput(Unit) { detectTapGestures { } }
+                                .testTag("tool_drawer_container")
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                DrawerDragCloseHandle(
+                                    onDragDeltaY = { dy ->
+                                        fontDrawerDragOffsetY = (fontDrawerDragOffsetY + dy).coerceAtLeast(0f)
+                                    },
+                                    onDragFinish = {
+                                        if (fontDrawerDragOffsetY >= closeThresholdPx) {
+                                            viewModel.closeToolDrawer()
+                                        }
+                                        fontDrawerDragOffsetY = 0f
+                                    }
+                                )
+                                FontBrowserToolPanel(
+                                    selectedTextLayer = selectedTextLayer,
+                                    draftStyle = draftTextStyle,
+                                    fonts = fonts,
+                                    fontsRecentToOld = fontsRecentToOld,
+                                    selectedFontId = selectedFontId,
+                                    renderEngine = viewModel.fontRenderEngine,
+                                    onSelectFont = { viewModel.applyFontGloballyAndToSelection(it) },
+                                    onUpdateTextSize = { sz ->
+                                        viewModel.updateSelectedTextLayerTransient { it.copy(fontSizeSp = sz) }
+                                    },
+                                    onUpdateTextSizeFinished = {
+                                        viewModel.endTransformTransaction()
+                                    },
+                                    onImportFontsClick = onImportFontsClick,
+                                    onImportArchiveClick = onImportArchiveClick,
+                                    onOpenFullFontLibrary = onOpenFontLibrary,
+                                    importProgress = fontImportProgress,
+                                    onDeleteFont = { viewModel.deleteImportedFont(it) },
+                                    onClearImportStatus = { viewModel.fontRepository.clearImportProgressMessage() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Dock Area: Docked Scrollable Option Panel (when open) + Bottom Tool Bar
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .testTag("bottom_dock_area")
+                ) {
+
+                    // Full-screen text input overlay is rendered at root level when isInlineTextEditing is true
+
+                    // Docked Non-Floating Tool Option Panel (top capped below canvas, scrollable top-to-bottom inside)
+                    if (activeToolDrawer != ToolDrawerTab.NONE &&
+                        activeToolDrawer != ToolDrawerTab.TEXT &&
+                        activeToolDrawer != ToolDrawerTab.FONT &&
+                        activeToolDrawer != ToolDrawerTab.CORNER_PIN &&
+                        activeToolDrawer != ToolDrawerTab.THREE_D &&
+                        activeToolDrawer != ToolDrawerTab.LINE_SPACING
+                    ) {
+                            val dockedShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                            val closeThresholdPx = with(density) { 14.dp.toPx() }
+                            var drawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
+                            Surface(
+                                shape = dockedShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 3.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(dockedPanelHeight)
+                                    .offset { IntOffset(0, drawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
+                                    .border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                        shape = dockedShape
+                                    )
+                                    .pointerInput(Unit) { detectTapGestures { } }
+                                    .testTag("tool_drawer_container")
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    DrawerDragCloseHandle(
+                                        onDragDeltaY = { dy ->
+                                            drawerDragOffsetY = (drawerDragOffsetY + dy).coerceAtLeast(0f)
+                                        },
+                                        onDragFinish = {
+                                            if (drawerDragOffsetY >= closeThresholdPx) {
+                                                viewModel.closeToolDrawer()
+                                            }
+                                            drawerDragOffsetY = 0f
+                                        }
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(top = 2.dp, bottom = 8.dp)
+                                    ) {
+                                    when (activeToolDrawer) {
+                                        ToolDrawerTab.CROP -> {
+                                            CropToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                onResetCrop = { viewModel.resetSelectedLayerCrop() },
+                                                onDone = { viewModel.closeToolDrawer() }
+                                            )
+                                        }
+                                        ToolDrawerTab.COLOR -> {
+                                            ColorToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                onSetColorTransient = { viewModel.setSelectedLayerColorTransient(it) },
+                                                onCommitColor = { viewModel.applyColorToSelectedLayer(it) },
+                                                onLaunchFloatingEyedropper = {
+                                                    viewModel.startEyedropper(EyedropperTarget.SELECTED_LAYER)
+                                                }
+                                            )
+                                        }
+                                        ToolDrawerTab.FORMAT -> {
+                                            FormatToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                onUpdateTextLayer = { transform ->
+                                                    viewModel.updateSelectedTextLayer(transform)
+                                                },
+                                                onApplyTextCase = { mode ->
+                                                    viewModel.applyTextCaseMode(mode)
+                                                },
+                                                onFlipHorizontal = { id ->
+                                                    viewModel.flipLayerHorizontal(id)
+                                                },
+                                                onFlipVertical = { id ->
+                                                    viewModel.flipLayerVertical(id)
+                                                },
+                                                onFitToCanvas = {
+                                                    viewModel.fitSelectedLayerToCanvas(
+                                                        fill = false,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                },
+                                                onFillCanvas = {
+                                                    viewModel.fitSelectedLayerToCanvas(
+                                                        fill = true,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                }
+                                            )
+                                        }
+                                        ToolDrawerTab.OUTLINE -> {
+                                            OutlineToolPanel(
+                                                selectedTextLayer = selectedTextLayer,
+                                                onUpdateEffectStyleTransient = { transform ->
+                                                    viewModel.updateSelectedLayerEffectStyle(transform, transient = true)
+                                                },
+                                                onEndTransaction = { viewModel.endTransformTransaction() },
+                                                onLaunchEyedropper = { target -> viewModel.startEyedropper(target) }
+                                            )
+                                        }
+                                        ToolDrawerTab.FONT -> Unit
+                                        ToolDrawerTab.PHOTO -> Unit
+                                        ToolDrawerTab.SPACING -> {
+                                            SpacingToolPanel(
+                                                selectedTextLayer = selectedTextLayer,
+                                                draftStyle = draftTextStyle,
+                                                onUpdateTextLayer = { viewModel.updateSelectedTextLayer(it) },
+                                                onUpdateTextLayerTransient = { viewModel.updateSelectedTextLayerTransient(it) },
+                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                            )
+                                        }
+                                        ToolDrawerTab.POSITION -> {
+                                            PositionToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                onAlign = { action ->
+                                                    viewModel.alignSelectedLayerToCanvas(
+                                                        action = action,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                }
+                                            )
+                                        }
+                                        ToolDrawerTab.TEXT -> Unit
+                                        ToolDrawerTab.ADJUST -> {
+                                            AdjustToolPanel(
+                                                selectedImageLayer = selectedImageLayer,
+                                                onUpdateAdjustments = { viewModel.updateSelectedImageAdjustments(it) },
+                                                onResetAdjustments = { viewModel.resetSelectedImageAdjustments() },
+                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                            )
+                                        }
+                                        ToolDrawerTab.ROTATE -> {
+                                            RotateTransformPanel(
+                                                selectedLayer = selectedLayer,
+                                                onRotateBy = { viewModel.rotateSelectedLayerBy(it) },
+                                                onSetRotation = { viewModel.setSelectedLayerRotation(it) },
+                                                onSetScale = { viewModel.setSelectedLayerScale(it) },
+                                                onMoveOrder = { dir ->
+                                                    selectedLayer?.let { viewModel.moveLayerOrder(it.id, dir) }
+                                                },
+                                                onDuplicate = {
+                                                    selectedLayer?.let { viewModel.duplicateLayer(it.id) }
+                                                },
+                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                            )
+                                        }
+                                        ToolDrawerTab.CORNER_PIN -> Unit
+                                        ToolDrawerTab.FILTER -> {
+                                            FilterToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                isEditingFillMedia = isEditingFillMedia,
+                                                onSetBlendMode = { viewModel.setSelectedLayerBlendMode(it) },
+                                                onUpdateEffectStyleTransient = { transform ->
+                                                    viewModel.updateSelectedLayerEffectStyle(transform, transient = true)
+                                                },
+                                                onSetOpacityTransient = { viewModel.setSelectedLayerOpacity(it) },
+                                                onSetFillColor = { viewModel.setSelectedLayerFillColor(it) },
+                                                onPickFillMedia = onPickFillMediaDirect,
+                                                onSetEditingFillMedia = { viewModel.setEditingFillMedia(it) },
+                                                onClearFillMedia = { viewModel.clearSelectedLayerFillMedia() },
+                                                onLaunchEyedropper = { target -> viewModel.startEyedropper(target) },
+                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                            )
+                                        }
+                                        ToolDrawerTab.LINE_SPACING, ToolDrawerTab.THREE_D, ToolDrawerTab.NONE -> Unit
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Original-Size Context-Sensitive Bottom Tool Bar (stays visible even during inline text typing; hidden visually via alpha in Creator View)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp
+                        ) {
+                            val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer ||
+                                (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
+                            val isPhotoSelected = selectedLayer is ImageLayer
+
+                            val dockTools = when {
+                                isInTextMode -> listOf(
+                                    DockToolSpec(
+                                        id = "dock_font",
+                                        icon = Icons.Rounded.FontDownload,
+                                        label = "Font",
+                                        selected = activeToolDrawer == ToolDrawerTab.FONT,
+                                        tag = "bottom_tool_font",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.FONT) }
+                                    ),
+                                        DockToolSpec(
+                                            id = "dock_color",
+                                            icon = Icons.Rounded.Palette,
+                                            label = "Color",
+                                            selected = activeToolDrawer == ToolDrawerTab.COLOR,
+                                            tag = "bottom_tool_color",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_format",
+                                            icon = Icons.Rounded.FormatBold,
+                                            label = "Format",
+                                            selected = activeToolDrawer == ToolDrawerTab.FORMAT,
+                                            tag = "bottom_tool_format",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FORMAT) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_outline",
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            label = "Outline",
+                                            selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
+                                            tag = "bottom_tool_outline",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_spacing",
+                                            icon = Icons.Rounded.SwapHoriz,
+                                            label = "Spacing",
+                                            selected = activeToolDrawer == ToolDrawerTab.SPACING,
+                                            tag = "bottom_tool_spacing",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.SPACING) }
+                                        )
+                                    )
+                                    isPhotoSelected -> listOf(
+                                        DockToolSpec(
+                                            id = "dock_color",
+                                            icon = Icons.Rounded.Palette,
+                                            label = "Color",
+                                            selected = activeToolDrawer == ToolDrawerTab.COLOR,
+                                            tag = "bottom_tool_color",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_adjust",
+                                            icon = Icons.Rounded.Tune,
+                                            label = "Adjust",
+                                            selected = activeToolDrawer == ToolDrawerTab.ADJUST,
+                                            tag = "bottom_tool_adjust",
+                                            onClick = {
+                                                viewModel.ensureImageLayerSelectedForAdjust()
+                                                viewModel.openToolDrawer(ToolDrawerTab.ADJUST)
+                                            }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_position",
+                                            icon = Icons.Rounded.OpenWith,
+                                            label = "Position",
+                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
+                                            tag = "bottom_tool_position",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                        )
+                                    )
+                                    selectedLayer is GroupLayer -> listOf(
+                                        DockToolSpec(
+                                            id = "dock_position",
+                                            icon = Icons.Rounded.OpenWith,
+                                            label = "Position",
+                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
+                                            tag = "bottom_tool_position",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                        )
+                                    )
+                                    else -> listOf(
+                                        DockToolSpec(
+                                            id = "dock_photo",
+                                            icon = Icons.Rounded.Image,
+                                            label = "Photo",
+                                            selected = false,
+                                            tag = "bottom_tool_photo",
+                                            onClick = onPickPhotosDirect
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_text_plus",
+                                            icon = Icons.Rounded.Title,
+                                            label = "Text+",
+                                            selected = isInlineTextEditing,
+                                            tag = "bottom_tool_text_plus",
+                                            onClick = { viewModel.startNewTextDraft() }
+                                        )
+                                    )
+                                }.filter { it.id !in settings.hiddenTabIds }
+
+                                if (dockTools.isNotEmpty()) {
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val cols = (maxWidth / 60.dp).toInt().coerceIn(2, 6)
+                                        val maxSpareRows = if (activeToolDrawer != ToolDrawerTab.NONE) {
+                                            1
+                                        } else {
+                                            ((availH - 360.dp).coerceAtLeast(0.dp) / 60.dp).toInt().coerceIn(1, 2)
+                                        }
+                                        val neededRows = ceil(dockTools.size / cols.toFloat()).toInt().coerceAtLeast(1)
+                                        val rowsPerPage = minOf(neededRows, maxSpareRows).coerceAtLeast(1)
+                                        val pageSize = (cols * rowsPerPage).coerceAtLeast(1)
+                                        val pages = dockTools.chunked(pageSize)
+
+                                        if (pages.size <= 1) {
+                                            BottomDockPageGrid(
+                                                pageItems = dockTools,
+                                                cols = cols,
+                                                rows = rowsPerPage,
+                                                holdHideEnabled = false,
+                                                onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                                            )
+                                        } else {
+                                            val dockPagerState = rememberPagerState(pageCount = { pages.size })
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                HorizontalPager(
+                                                    state = dockPagerState,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("bottom_tool_pager")
+                                                ) { pageIdx ->
+                                                    BottomDockPageGrid(
+                                                        pageItems = pages[pageIdx],
+                                                        cols = cols,
+                                                        rows = rowsPerPage,
+                                                        holdHideEnabled = false,
+                                                        onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.padding(bottom = 6.dp, top = 2.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    repeat(pages.size) { dotIdx ->
+                                                        val isCur = dockPagerState.currentPage == dotIdx
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(if (isCur) 7.dp else 5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (isCur) StudioAzure
+                                                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                                                )
+                                                                .clickable {
+                                                                    scope.launch { dockPagerState.animateScrollToPage(dotIdx) }
+                                                                }
+                                                                .testTag("bottom_pager_dot_$dotIdx")
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+
+            // Movable Floating Zoom & Layers Buttons (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
+            run {
+                val margin10Px = with(density) { 10.dp.toPx() }
+                val gap8Px = with(density) { 8.dp.toPx() }
+                val fallbackBtnPx = with(density) { 52.dp.toPx() }
+                val zW = if (zoomBtnSize.width > 0) zoomBtnSize.width.toFloat() else fallbackBtnPx
+                val zH = if (zoomBtnSize.height > 0) zoomBtnSize.height.toFloat() else fallbackBtnPx
+                val lW = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx
+                val lH = if (layersBtnSize.height > 0) layersBtnSize.height.toFloat() else fallbackBtnPx
+                val canvasRightLocal = if (canvasRightInRoot > 0f) (canvasRightInRoot - rootOriginInRoot.x) else availWpx
+                val canvasTopLocal = (canvasTopInRoot - rootOriginInRoot.y).coerceAtLeast(0f)
+
+                val defaultZoomPos = Offset(
+                    x = (canvasRightLocal - zW - margin10Px).coerceIn(0f, (availWpx - zW).coerceAtLeast(0f)),
+                    y = (canvasTopLocal + margin10Px).coerceIn(0f, (availHpx - zH).coerceAtLeast(0f))
+                )
+                val defaultLayersPos = Offset(
+                    x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
+                    y = (canvasTopLocal + margin10Px + zH + gap8Px).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
+                )
+                val effectiveZoomPos = if (zoomBtnDragged) {
+                    Offset(
+                        zoomBtnOffset.x.coerceIn(0f, (availWpx - zW).coerceAtLeast(0f)),
+                        zoomBtnOffset.y.coerceIn(0f, (availHpx - zH).coerceAtLeast(0f))
+                    )
+                } else defaultZoomPos
+
+                val effectiveLayersPos = if (layersBtnDragged) {
+                    Offset(
+                        layersBtnOffset.x.coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
+                        layersBtnOffset.y.coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
+                    )
+                } else defaultLayersPos
+
+                FloatingCanvasCornerButton(
+                    icon = Icons.Rounded.ZoomIn,
+                    label = "Zoom",
+                    highlighted = isZoomMode,
+                    tag = "top_zoom_button",
+                    modifier = Modifier
+                        .offset { IntOffset(effectiveZoomPos.x.roundToInt(), effectiveZoomPos.y.roundToInt()) }
+                        .onSizeChanged { zoomBtnSize = it }
+                        .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                        .pointerInput(availWpx, availHpx) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    if (!zoomBtnDragged) {
+                                        zoomBtnOffset = defaultZoomPos
+                                        zoomBtnDragged = true
+                                    }
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val w = if (zoomBtnSize.width > 0) zoomBtnSize.width.toFloat() else fallbackBtnPx
+                                    val h = if (zoomBtnSize.height > 0) zoomBtnSize.height.toFloat() else fallbackBtnPx
+                                    zoomBtnOffset = Offset(
+                                        x = (zoomBtnOffset.x + dragAmount.x).coerceIn(0f, (availWpx - w).coerceAtLeast(0f)),
+                                        y = (zoomBtnOffset.y + dragAmount.y).coerceIn(0f, (availHpx - h).coerceAtLeast(0f))
+                                    )
+                                }
+                            )
+                        },
+                    onClick = { viewModel.toggleZoomMode() }
+                )
+
+                FloatingCanvasCornerButton(
+                    icon = Icons.Rounded.Layers,
+                    label = "Layers",
+                    highlighted = showLayersDrawer,
+                    tag = "top_layers_button",
+                    modifier = Modifier
+                        .offset { IntOffset(effectiveLayersPos.x.roundToInt(), effectiveLayersPos.y.roundToInt()) }
+                        .onSizeChanged { layersBtnSize = it }
+                        .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                        .pointerInput(availWpx, availHpx) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    if (!layersBtnDragged) {
+                                        layersBtnOffset = defaultLayersPos
+                                        layersBtnDragged = true
+                                    }
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val w = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx
+                                    val h = if (layersBtnSize.height > 0) layersBtnSize.height.toFloat() else fallbackBtnPx
+                                    layersBtnOffset = Offset(
+                                        x = (layersBtnOffset.x + dragAmount.x).coerceIn(0f, (availWpx - w).coerceAtLeast(0f)),
+                                        y = (layersBtnOffset.y + dragAmount.y).coerceIn(0f, (availHpx - h).coerceAtLeast(0f))
+                                    )
+                                }
+                            )
+                        },
+                    onClick = { viewModel.toggleLayersDrawer() }
+                )
+            }
+
+            // Floating 1.3-Second Long-Press Hide Tab Prompt
+            val hidePromptTarget = pendingHideTab
+            if (hidePromptTarget != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { pendingHideTab = null },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .widthIn(min = 250.dp, max = 340.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {}
+                            .testTag("hide_tab_prompt")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Hide \"${hidePromptTarget.second}\"?",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "You can unhide it anytime from 3-Dot Menu → Settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { pendingHideTab = null },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("hide_tab_cancel_button")
+                                ) {
+                                    Text("Not")
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.hideTab(hidePromptTarget.first)
+                                        pendingHideTab = null
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("hide_tab_confirm_button")
+                                ) {
+                                    Text("Hide")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right-Half Vertical Side Layers Drawer (Top-to-bottom on right side)
+            AnimatedVisibility(
+                visible = showLayersDrawer,
+                enter = slideInHorizontally(animationSpec = tween(motionSpecs.panelEnterMs)) { it },
+                exit = slideOutHorizontally(animationSpec = tween(motionSpecs.panelExitMs)) { it },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                LayersSideDrawer(
+                    layers = document.layers,
+                    selectedLayerId = document.selectedLayerId,
+                    selectionOrder = document.effectiveSelectionOrder,
+                    isMultiSelectMode = isMultiSelectMode,
+                    imageBitmaps = imageBitmaps,
+                    onSelectLayer = { viewModel.selectLayer(it) },
+                    onHoldSelectMulti = { viewModel.enterMultiSelectWithLayer(it) },
+                    onToggleVisibility = { viewModel.toggleLayerVisibility(it) },
+                    onToggleLock = { viewModel.toggleLayerLock(it) },
+                    onDuplicateLayer = { viewModel.duplicateLayer(it) },
+                    onFlipHorizontal = { viewModel.flipLayerHorizontal(it) },
+                    onFlipVertical = { viewModel.flipLayerVertical(it) },
+                    onDeleteLayer = { viewModel.deleteLayer(it) },
+                    onMoveLayerOrder = { id, dir -> viewModel.moveLayerOrder(id, dir) },
+                    onGroupSelected = { viewModel.handleGroupAction() },
+                    onMergeLayersToGroup = { ids -> viewModel.mergeLayersToGroup(ids) },
+                    onToggleGroupExpanded = { viewModel.toggleGroupExpanded(it) },
+                    onUngroupLayer = { viewModel.ungroupLayer(it) },
+                    onClose = { viewModel.setShowLayersDrawer(false) }
+                )
+            }
+
+            // Right-Half Vertical Side My Projects Drawer (Auto-backups current project on switch)
+            AnimatedVisibility(
+                visible = showProjectsDrawer,
+                enter = slideInHorizontally(animationSpec = tween(motionSpecs.panelEnterMs)) { it },
+                exit = slideOutHorizontally(animationSpec = tween(motionSpecs.panelExitMs)) { it },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                MyProjectsSideDrawer(
+                    projects = projectHistory,
+                    currentProjectId = document.id,
+                    onSelectProject = { targetId ->
+                        scope.launch { viewModel.switchProjectInEditor(targetId) }
+                    },
+                    onClose = { viewModel.setShowProjectsDrawer(false) }
+                )
+            }
+        }
+    }
+
+    // 3-Dot Bottom Sheet (Emoji Settings)
+    if (activeThreeDotSection != ThreeDotSheetSection.NONE) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { activeThreeDotSection = ThreeDotSheetSection.NONE },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EmojiSettingsPanel(
+                    emojiSourceMode = document.emojiSourceMode,
+                    appEmojiFontId = document.appEmojiFontId,
+                    fontsRecentToOld = fontsRecentToOld,
+                    renderEngine = viewModel.fontRenderEngine,
+                    onSelectMode = { viewModel.setEmojiSourceMode(it) },
+                    onSelectAppEmojiFont = { viewModel.setAppEmojiFont(it) }
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showExportDialog) {
+        SaveExportDialog(
+            canvas = document.canvas,
+            initialFormat = settings.exportFormat,
+            initialPreset = settings.exportResolutionPreset,
+            initialCustomWidth = settings.exportCustomWidth,
+            initialCustomHeight = settings.exportCustomHeight,
+            exportFeedback = exportFeedback,
+            onExport = { fmt, preset, cw, ch ->
+                viewModel.exportProjectWithOptions(
+                    format = fmt,
+                    preset = preset,
+                    customWidth = cw,
+                    customHeight = ch,
+                    shareImmediately = false
+                )
+            },
+            onDismiss = {
+                viewModel.clearExportFeedback()
+                showExportDialog = false
+            }
+        )
+    }
+
+        if (isEyedropperActive) {
+            FloatingEyedropperOverlay(
+                onPickColor = { argbInt -> viewModel.applyEyedropperColor(argbInt) },
+                onCancel = { viewModel.setEyedropperActive(false) }
+            )
+        }
+
+        val pendingPhoto = pendingCropQueue.firstOrNull()
+        if (pendingPhoto != null) {
+            PendingPhotoCropOverlay(
+                pendingPhoto = pendingPhoto,
+                onDelete = { viewModel.discardCurrentPendingCrop() },
+                onDone = { crop, shape -> viewModel.commitCurrentPendingCrop(crop, shape) }
+            )
+        }
+
+        if (isInlineTextEditing) {
+            val activeText = selectedTextLayer?.text ?: draftText
+            val activeAlign = selectedTextLayer?.align ?: draftTextStyle.align
+            val initialSnapshot = remember(selectedTextLayer?.id) { activeText to activeAlign }
+            FullScreenTextInputOverlay(
+                text = activeText,
+                align = activeAlign,
+                focusRequester = focusRequester,
+                onTextChange = { viewModel.updateSelectedTextTransient(it) },
+                onToggleAlign = {
+                    val nextAlign = when (activeAlign) {
+                        TextAlignOption.CENTER -> TextAlignOption.LEFT
+                        TextAlignOption.LEFT -> TextAlignOption.RIGHT
+                        TextAlignOption.RIGHT -> TextAlignOption.CENTER
+                    }
+                    viewModel.updateSelectedTextLayerTransient { it.copy(align = nextAlign) }
+                },
+                onCancel = {
+                    if (selectedTextLayer != null) {
+                        viewModel.updateSelectedTextTransient(initialSnapshot.first)
+                        viewModel.updateSelectedTextLayerTransient { it.copy(align = initialSnapshot.second) }
+                    }
+                    viewModel.cancelInlineTextEditing()
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+                onConfirm = {
+                    viewModel.confirmTextBox()
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            )
+        }
+    }
+}
+
+
+
+@Composable
+private fun FloatingCanvasCornerButton(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlighted) StudioAmber.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.72f),
+        contentColor = if (highlighted) Color.Black else Color.White,
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .testTag(tag)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(18.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private sealed class TopBarControlSpec {
+    abstract val id: String
+    abstract val label: String
+
+    data class Action(
+        override val id: String,
+        val icon: ImageVector,
+        override val label: String,
+        val enabled: Boolean = true,
+        val highlighted: Boolean = false,
+        val highlightColor: Color = StudioAmber,
+        val tag: String,
+        val onClick: () -> Unit
+    ) : TopBarControlSpec()
+
+    data class Lock(
+        override val id: String,
+        val shortCode: String,
+        override val label: String,
+        val isLocked: Boolean,
+        val tag: String,
+        val onClick: () -> Unit
+    ) : TopBarControlSpec()
+}
+
+private data class DockToolSpec(
+    val id: String,
+    val icon: ImageVector,
+    val label: String,
+    val selected: Boolean,
+    val tag: String,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun TopActionPageGrid(
+    pageItems: List<TopBarControlSpec>,
+    cols: Int,
+    rows: Int,
+    holdHideEnabled: Boolean,
+    onRequestHideTab: (String, String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        val rowChunks = pageItems.chunked(cols)
+        for (r in 0 until rows) {
+            val rowItems = rowChunks.getOrNull(r) ?: emptyList()
+            if (rowItems.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    rowItems.forEach { item ->
+                        when (item) {
+                            is TopBarControlSpec.Action -> TopActionItem(
+                                icon = item.icon,
+                                label = item.label,
+                                enabled = item.enabled,
+                                highlighted = item.highlighted,
+                                highlightColor = item.highlightColor,
+                                tag = item.tag,
+                                modifier = Modifier.onTwoSecondHold(
+                                    key = item.id,
+                                    enabled = holdHideEnabled
+                                ) { onRequestHideTab(item.id, item.label) },
+                                onClick = item.onClick
+                            )
+                            is TopBarControlSpec.Lock -> TransformLockTopItem(
+                                shortCode = item.shortCode,
+                                label = item.label,
+                                isLocked = item.isLocked,
+                                tag = item.tag,
+                                modifier = Modifier.onTwoSecondHold(
+                                    key = item.id,
+                                    enabled = holdHideEnabled
+                                ) { onRequestHideTab(item.id, "${item.label} (${item.shortCode})") },
+                                onClick = item.onClick
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomDockPageGrid(
+    pageItems: List<DockToolSpec>,
+    cols: Int,
+    rows: Int,
+    holdHideEnabled: Boolean,
+    onRequestHideTab: (String, String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        val rowChunks = pageItems.chunked(cols)
+        for (r in 0 until rows) {
+            val rowItems = rowChunks.getOrNull(r) ?: emptyList()
+            if (rowItems.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    rowItems.forEach { item ->
+                        BottomToolItem(
+                            icon = item.icon,
+                            label = item.label,
+                            selected = item.selected,
+                            tag = item.tag,
+                            modifier = Modifier.onTwoSecondHold(
+                                key = item.id,
+                                enabled = holdHideEnabled
+                            ) { onRequestHideTab(item.id, item.label) },
+                            onClick = item.onClick
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Fires [onHoldTriggered] when user presses & holds cleanly (within touch slop) for [holdMillis] (default 1.3s),
+ * consuming the release so click handlers do not also trigger, while staying transparent to normal clicks & swipes.
+ */
+private fun Modifier.onTwoSecondHold(
+    key: Any,
+    enabled: Boolean,
+    holdMillis: Long = 1300L,
+    onHoldTriggered: () -> Unit
+): Modifier = if (!enabled) this else pointerInput(key, enabled) {
+    coroutineScope {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var triggered = false
+            var cancelled = false
+            val holdJob = launch {
+                delay(holdMillis)
+                if (!cancelled && !triggered) {
+                    triggered = true
+                    onHoldTriggered()
+                }
+            }
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                if (triggered) {
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) {
+                        break
+                    }
+                    continue
+                }
+                val active = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                if (active == null || !active.pressed) {
+                    cancelled = true
+                    holdJob.cancel()
+                    if (active != null && (active.uptimeMillis - down.uptimeMillis) >= holdMillis) {
+                        triggered = true
+                        event.changes.forEach { it.consume() }
+                        onHoldTriggered()
+                    }
+                    break
+                }
+                if ((active.position - down.position).getDistance() >= viewConfiguration.touchSlop) {
+                    cancelled = true
+                    holdJob.cancel()
+                    break
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Fires [onTap] ONLY when a single-finger press releases inside touch slop without ANY
+ * child clickable, slider, drag handle, pager, or canvas viewport consuming it.
+ */
+private fun Modifier.detectUnconsumedTap(
+    key: Any = Unit,
+    onTap: () -> Unit
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+        var anyConsumedOrMulti = down.isConsumed
+        var totalMove = Offset.Zero
+        var pastSlop = false
+        var cleanUp = false
+        while (true) {
+            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+            if (event.changes.count { it.pressed } >= 2 || event.changes.any { it.isConsumed }) {
+                anyConsumedOrMulti = true
+                break
+            }
+            val active = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+            if (active == null || !active.pressed) {
+                if (active != null && !active.isConsumed) {
+                    cleanUp = true
+                }
+                break
+            }
+            totalMove += (active.position - active.previousPosition)
+            if (totalMove.getDistance() >= viewConfiguration.touchSlop) {
+                pastSlop = true
+            }
+        }
+        if (!anyConsumedOrMulti && !pastSlop && cleanUp) {
+            onTap()
+        }
+    }
+}
+
+@Composable
+private fun TopActionItem(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    highlightColor: Color = StudioAmber,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val tint = when {
+        !enabled -> Color.White.copy(alpha = 0.35f)
+        highlighted -> highlightColor
+        else -> Color.White
+    }
+    Column(
+        modifier = modifier
+            .widthIn(min = 50.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .focusable(enabled = enabled)
+            .clickable(enabled = enabled, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Clip
+        )
+    }
+}
+
+@Composable
+private fun TransformLockTopItem(
+    shortCode: String,
+    label: String,
+    isLocked: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val tint = if (isLocked) StudioCoral else Color.White
+    val bgColor = if (isLocked) Color.White.copy(alpha = 0.2f) else Color.Transparent
+    Column(
+        modifier = modifier
+            .widthIn(min = 50.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .focusable()
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                contentDescription = "$label ${if (isLocked) "Locked" else "Unlocked"}",
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = shortCode,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = tint,
+                maxLines = 1
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Clip
+        )
+    }
+}
+
+@Composable
+private fun BottomToolItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val tint = if (selected) StudioAzure else MaterialTheme.colorScheme.onSurface
+    Column(
+        modifier = modifier
+            .widthIn(min = 68.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) StudioAzure.copy(alpha = 0.14f) else Color.Transparent)
+            .focusable()
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun FullScreenTextInputOverlay(
+    text: String,
+    align: TextAlignOption,
+    focusRequester: FocusRequester,
+    onTextChange: (String) -> Unit,
+    onToggleAlign: () -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    val composeTextAlign = when (align) {
+        TextAlignOption.LEFT -> TextAlign.Start
+        TextAlignOption.CENTER -> TextAlign.Center
+        TextAlignOption.RIGHT -> TextAlign.End
+    }
+    val alignIcon = when (align) {
+        TextAlignOption.LEFT -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+        TextAlignOption.CENTER -> Icons.Rounded.FormatAlignCenter
+        TextAlignOption.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight
+    }
+    val boxAlignment = when (align) {
+        TextAlignOption.LEFT -> Alignment.CenterStart
+        TextAlignOption.CENTER -> Alignment.Center
+        TextAlignOption.RIGHT -> Alignment.CenterEnd
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.78f))
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                }
+            }
+            .testTag("inline_text_editor_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("text_cancel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cancel Text",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onToggleAlign,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("text_align_toggle_button")
+            ) {
+                Icon(
+                    imageVector = alignIcon,
+                    contentDescription = "Toggle Text Alignment",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("text_confirm_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Confirm Text",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicTextField(
+                value = text,
+                onValueChange = onTextChange,
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = composeTextAlign
+                ),
+                cursorBrush = SolidColor(Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .testTag("text_layer_editor_input"),
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = boxAlignment
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                text = "Type text...",
+                                color = Color.White.copy(alpha = 0.42f),
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = composeTextAlign,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+        }
+    }
+}
+
