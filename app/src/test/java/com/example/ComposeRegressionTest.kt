@@ -44,6 +44,8 @@ import com.example.model.LayerAccentMode
 import com.example.model.ProjectDocument
 import com.example.model.TextLayer
 import com.example.data.SavedMediaItem
+import com.example.ui.ExportFeedbackState
+import com.example.ui.ExportPreviewState
 import com.example.ui.PendingImportPhoto
 import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
@@ -1516,6 +1518,194 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
         assertEquals(listOf(topId, bottomId), vm.document.value.layers.map { it.id })
+    }
+
+    @Test
+    fun outlineTabDisplaysThreeVerticallyStackedEffectTabsAndDetailControlsWithColorMix() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val textId = vm.addTextLayer("STACKED")!!
+        vm.openToolDrawer(ToolDrawerTab.OUTLINE)
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Top row preserves Outline, Background, 3D (no None/old Shadow card)
+        composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
+
+        // 2. Vertically stacked Emboss -> Shadow -> Glow cards (top-to-bottom, NOT side-by-side)
+        composeRule.onNodeWithTag("outline_stacked_tab_emboss").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_stacked_tab_shadow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().assertIsDisplayed()
+        // Capture all 3 layout positions at the exact same scroll position to avoid scroll shift
+        val embossNode = composeRule.onNodeWithTag("outline_stacked_tab_emboss").fetchSemanticsNode()
+        val shadowNode = composeRule.onNodeWithTag("outline_stacked_tab_shadow").fetchSemanticsNode()
+        val glowNode = composeRule.onNodeWithTag("outline_stacked_tab_glow").fetchSemanticsNode()
+        val embossBottom = embossNode.positionInRoot.y + embossNode.size.height
+        val shadowTop = shadowNode.positionInRoot.y
+        val shadowBottom = shadowTop + shadowNode.size.height
+        val glowTop = glowNode.positionInRoot.y
+        assertTrue(
+            "Emboss bottom ($embossBottom) must sit strictly above Shadow top ($shadowTop)",
+            embossBottom <= shadowTop + 2f
+        )
+        assertTrue(
+            "Shadow bottom ($shadowBottom) must sit strictly above Glow top ($glowTop)",
+            shadowBottom <= glowTop + 2f
+        )
+
+        // 3. Emboss detail: ON/OFF toggle, Reset, Done tick, 4 Aa presets, Auto/Color/2-Color Mix
+        composeRule.onNodeWithTag("outline_stacked_tab_emboss").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_style_outer_emboss").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_style_inner_emboss").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_style_outer_deboss").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_style_inner_deboss").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            com.example.model.EmbossStyleType.INNER_DEBOSS,
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossStyleType
+        )
+        composeRule.onNodeWithTag("outline_emboss_colormode_auto").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_colormode_solid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_colormode_gradient").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_emboss_gradient_preview").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // 4. Shadow detail: ON/OFF, Reset, Done, 4 Aa presets, Auto/Color/2-Color Mix
+        composeRule.onNodeWithTag("outline_stacked_tab_shadow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_style_drop_shadow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_style_long_shadow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_style_perspective").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_style_soft_shadow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            com.example.model.ShadowStyleType.SOFT_SHADOW,
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.shadowStyleType
+        )
+        composeRule.onNodeWithTag("outline_shadow_colormode_auto").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_colormode_solid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_colormode_gradient").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_shadow_gradient_preview").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // 5. Glow detail: ON/OFF, Reset, Done, 4 Aa presets, Auto/Color/2-Color Mix
+        composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_style_outer_glow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_style_inner_glow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_style_soft_glow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_style_neon_glow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            com.example.model.GlowStyleType.NEON_GLOW,
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.glowStyleType
+        )
+        composeRule.onNodeWithTag("outline_glow_colormode_auto").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_colormode_solid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_colormode_gradient").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_glow_gradient_preview").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun saveExportDialogShowsManualAndAutomaticAndRequiresPreviewBeforeSaving() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        vm.selectCanvasPreset(CanvasDimensions.PORTRAIT_9_16)
+        vm.addTextLayer("Hi")
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("save_project_button").performClick()
+        composeRule.waitForIdle()
+
+        // Left = Manual, Right = Automatic (default)
+        val manualBounds = composeRule.onNodeWithTag("export_crop_mode_manual").assertIsDisplayed().getBoundsInRoot()
+        val autoBounds = composeRule.onNodeWithTag("export_crop_mode_automatic").assertIsDisplayed().getBoundsInRoot()
+        assertTrue(
+            "Manual option (${manualBounds.left}) must appear to the left of Automatic (${autoBounds.left})",
+            manualBounds.right <= autoBounds.left + 2.dp
+        )
+
+        // First tap on Save shows Preview WITHOUT triggering actual file export
+        composeRule.onNodeWithTag("export_confirm_save_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_preview_container").assertIsDisplayed()
+        assertEquals(ExportFeedbackState.Idle, vm.exportFeedback.value)
+
+        composeRule.waitUntil(timeoutMillis = 8000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val s = vm.exportPreview.value
+            s is ExportPreviewState.Ready || s is ExportPreviewState.Error
+        }
+        assertTrue("Expected ExportPreviewState.Ready, got ${vm.exportPreview.value}", vm.exportPreview.value is ExportPreviewState.Ready)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_preview_image").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("export_preview_dimensions").performScrollTo().assertIsDisplayed()
+        val autoDims = vm.exportPreview.value as ExportPreviewState.Ready
+
+        // Tapping Manual refreshes preview with full 9:16 portrait dimensions
+        composeRule.onNodeWithTag("export_crop_mode_manual").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 8000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val state = vm.exportPreview.value
+            state is ExportPreviewState.Error ||
+                (state is ExportPreviewState.Ready &&
+                    (state.result.outputWidth != autoDims.result.outputWidth ||
+                        state.result.outputHeight != autoDims.result.outputHeight))
+        }
+        assertTrue("Expected ExportPreviewState.Ready after Manual toggle, got ${vm.exportPreview.value}", vm.exportPreview.value is ExportPreviewState.Ready)
+        val manualDims = vm.exportPreview.value as ExportPreviewState.Ready
+        val manualRatio = manualDims.result.outputWidth.toFloat() / manualDims.result.outputHeight.toFloat()
+        val (vpW, vpH) = vm.canvasViewportSizePx.value
+        val expectedCanvasRatio = (vpW / vpH.coerceAtLeast(1f)).coerceIn(0.2f, 5f)
+        assertEquals("Manual preview must match full canvas viewport aspect ratio", expectedCanvasRatio, manualRatio, 0.02f)
+
+        // Second tap on Save initiates real export
+        composeRule.onNodeWithTag("export_confirm_save_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 8000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.exportFeedback.value !is ExportFeedbackState.Idle
+        }
     }
 }
 

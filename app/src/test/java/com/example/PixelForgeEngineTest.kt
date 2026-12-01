@@ -29,7 +29,15 @@ import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
+import com.example.model.LayerFillStyle
+import com.example.data.LayerEffectsHelper
+import com.example.export.KotlinExportEngine
+import com.example.model.EmbossStyleType
+import com.example.model.ExportCropMode
+import com.example.model.GlowStyleType
 import com.example.model.ProjectDocument
+import com.example.model.ShadowColorMode
+import com.example.model.ShadowStyleType
 import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextCaseTransformer
@@ -2190,6 +2198,228 @@ class PixelForgeEngineTest {
             exported.file.delete()
             leftImgFile.delete()
             rightImgFile.delete()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun embossShadowAndGlowModesRenderDistinctNonEmptyPixelsWithAutoSolidAndTwoColorMix() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            fun countOpaqueAndColored(bmp: android.graphics.Bitmap): Int {
+                var count = 0
+                for (y in 0 until bmp.height step 2) {
+                    for (x in 0 until bmp.width step 2) {
+                        if (Color.alpha(bmp.getPixel(x, y)) > 15) count++
+                    }
+                }
+                return count
+            }
+
+            // 1. All 4 Emboss/Deboss styles render cleanly on TextLayer
+            EmbossStyleType.entries.forEach { embossStyle ->
+                ShadowColorMode.entries.forEach { colorMode ->
+                    val layer = TextLayer(
+                        text = "Aa",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 44f,
+                        colorArgb = 0xFFCBD5E1L,
+                        accent = LayerAccentStyle(
+                            mode = LayerAccentMode.EMBOSS,
+                            embossEnabled = true,
+                            embossStyleType = embossStyle,
+                            embossColorMode = colorMode,
+                            embossDepth = 65f,
+                            embossAngleDeg = 135f,
+                            embossSmoothness = 4f,
+                            embossHighlightColorArgb = 0xFFFFFFFFL,
+                            embossShadowColorArgb = 0xFF1E293BL
+                        )
+                    )
+                    val bmp = android.graphics.Bitmap.createBitmap(240, 160, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(bmp)
+                    canvas.translate(120f, 80f)
+                    renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
+                    assertTrue(
+                        "Emboss $embossStyle ($colorMode) must render pixels",
+                        countOpaqueAndColored(bmp) > 40
+                    )
+                    bmp.recycle()
+                }
+            }
+
+            // 2. All 4 Shadow styles render cleanly including 2-Color Mix
+            ShadowStyleType.entries.forEach { shadowStyle ->
+                ShadowColorMode.entries.forEach { colorMode ->
+                    val layer = TextLayer(
+                        text = "Aa",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 44f,
+                        colorArgb = 0xFFFFFFFFL,
+                        accent = LayerAccentStyle(
+                            mode = LayerAccentMode.SHADOW,
+                            shadowEnabled = true,
+                            shadowStyleType = shadowStyle,
+                            shadowColorMode = colorMode,
+                            shadowDistance = 75f,
+                            shadowAngleDeg = 135f,
+                            shadowBlur = 12f,
+                            shadowOpacity = 0.85f,
+                            shadowColorArgb = 0xFF1E6BFFL,
+                            shadowGradientEndArgb = 0xFFFF0088L
+                        )
+                    )
+                    val bmp = android.graphics.Bitmap.createBitmap(260, 180, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(bmp)
+                    canvas.translate(130f, 90f)
+                    renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
+                    assertTrue(
+                        "Shadow $shadowStyle ($colorMode) must render pixels",
+                        countOpaqueAndColored(bmp) > 40
+                    )
+                    bmp.recycle()
+                }
+            }
+
+            // 3. All 4 Glow styles render cleanly including 2-Color Mix & Inner Glow
+            GlowStyleType.entries.forEach { glowStyle ->
+                ShadowColorMode.entries.forEach { colorMode ->
+                    val layer = TextLayer(
+                        text = "Aa",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 44f,
+                        colorArgb = 0xFFFFFFFFL,
+                        accent = LayerAccentStyle(
+                            mode = LayerAccentMode.GLOW,
+                            glowTabEnabled = true,
+                            glowStyleType = glowStyle,
+                            glowTabColorMode = colorMode,
+                            glowTabIntensity = 80f,
+                            glowTabBlur = 18f,
+                            glowTabColorArgb = 0xFF1E6BFFL,
+                            glowTabGradientEndArgb = 0xFF00E5FFL
+                        )
+                    )
+                    val bmp = android.graphics.Bitmap.createBitmap(260, 180, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(bmp)
+                    canvas.translate(130f, 90f)
+                    renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
+                    assertTrue(
+                        "Glow $glowStyle ($colorMode) must render pixels",
+                        countOpaqueAndColored(bmp) > 40
+                    )
+                    bmp.recycle()
+                }
+            }
+
+            // 4. Raster LayerEffectsHelper applies Emboss / Shadow / Glow without error
+            val src = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.WHITE)
+            }
+            listOf(
+                LayerAccentStyle(mode = LayerAccentMode.EMBOSS, embossEnabled = true, embossStyleType = EmbossStyleType.INNER_EMBOSS),
+                LayerAccentStyle(mode = LayerAccentMode.SHADOW, shadowEnabled = true, shadowStyleType = ShadowStyleType.LONG_SHADOW),
+                LayerAccentStyle(mode = LayerAccentMode.GLOW, glowTabEnabled = true, glowStyleType = GlowStyleType.INNER_GLOW)
+            ).forEach { accent ->
+                val res = LayerEffectsHelper.applyFillAndOuterEffects(
+                    sourceBmp = src,
+                    fillStyle = LayerFillStyle(),
+                    fillMediaBmp = null,
+                    effectStyle = LayerEffectStyle(accent = accent),
+                    applyOuterStrokeAndShadow = true
+                )
+                assertTrue("Raster effect ${accent.mode} must produce non-empty bitmap", res.bitmap.width >= src.width && res.bitmap.height >= src.height)
+                if (res.bitmap !== src) res.bitmap.recycle()
+            }
+            src.recycle()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun exportPreviewAndCropModesPreserveCanvasForManualAndTightCropForAutomatic() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val sqFile = File(context.cacheDir, "crop_mode_test_sq.png")
+            android.graphics.Bitmap.createBitmap(80, 80, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.CYAN)
+                FileOutputStream(sqFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+
+            val doc = ProjectDocument(
+                canvas = CanvasDimensions.PORTRAIT_9_16,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = sqFile.absolutePath,
+                        originalWidth = 80,
+                        originalHeight = 80,
+                        offsetXNorm = 0f,
+                        offsetYNorm = 0f,
+                        scale = 0.25f
+                    )
+                )
+            )
+            val viewportAspect = 9f / 16f
+            val engine = KotlinExportEngine(context)
+
+            // Automatic preview tightly crops the centered square object (~1:1 aspect)
+            val autoPreview = engine.renderExportPreview(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.PNG,
+                cropMode = ExportCropMode.AUTOMATIC,
+                viewportAspectRatio = viewportAspect,
+                targetLongEdge5K = 5000
+            )
+            val autoRatio = autoPreview.outputWidth.toFloat() / autoPreview.outputHeight.toFloat()
+            assertTrue("Automatic crop should produce near-square bounds around square object (ratio=$autoRatio)", autoRatio in 0.85f..1.18f)
+            assertEquals(5000, maxOf(autoPreview.outputWidth, autoPreview.outputHeight))
+            assertTrue(autoPreview.previewBitmap.width > 0 && autoPreview.previewBitmap.height > 0)
+            val autoCenterPx = autoPreview.previewBitmap.getPixel(autoPreview.previewBitmap.width / 2, autoPreview.previewBitmap.height / 2)
+            assertTrue(Color.alpha(autoCenterPx) > 200)
+            autoPreview.previewBitmap.recycle()
+
+            // Manual preview exports the entire 9:16 portrait canvas (height significantly > width, transparent edges around centered square)
+            val manualPreview = engine.renderExportPreview(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.PNG,
+                cropMode = ExportCropMode.MANUAL,
+                viewportAspectRatio = viewportAspect,
+                targetLongEdge5K = 5000
+            )
+            val manualRatio = manualPreview.outputWidth.toFloat() / manualPreview.outputHeight.toFloat()
+            assertEquals("Manual crop must preserve full 9:16 portrait canvas ratio", 9f / 16f, manualRatio, 0.02f)
+            assertEquals(5000, manualPreview.outputHeight)
+            val topEdgePx = manualPreview.previewBitmap.getPixel(manualPreview.previewBitmap.width / 2, 4)
+            assertEquals("Manual PNG canvas outside center object must stay transparent", 0, Color.alpha(topEdgePx))
+            manualPreview.previewBitmap.recycle()
+
+            // JPG preview flattens background white instead of transparent
+            val manualJpgPreview = engine.renderExportPreview(
+                document = doc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.JPG,
+                cropMode = ExportCropMode.MANUAL,
+                viewportAspectRatio = viewportAspect,
+                targetLongEdge5K = 5000
+            )
+            val jpgCorner = manualJpgPreview.previewBitmap.getPixel(2, 2)
+            assertEquals(255, Color.alpha(jpgCorner))
+            assertEquals(255, Color.red(jpgCorner))
+            assertEquals(255, Color.green(jpgCorner))
+            assertEquals(255, Color.blue(jpgCorner))
+            manualJpgPreview.previewBitmap.recycle()
+
+            sqFile.delete()
         }
     }
 }

@@ -782,7 +782,7 @@ fun FilterToolPanel(
                                     modifier = Modifier.testTag("accent_3d_depth_slider")
                                 )
                             }
-                            LayerAccentMode.EMBOSS, LayerAccentMode.NONE -> Unit
+                            LayerAccentMode.EMBOSS, LayerAccentMode.GLOW, LayerAccentMode.NONE -> Unit
                         }
 
                         Text(
@@ -921,6 +921,9 @@ private fun defaultAccentForMode(mode: LayerAccentMode): LayerAccentStyle {
         )
         LayerAccentMode.EMBOSS -> LayerAccentStyle(
             mode = LayerAccentMode.EMBOSS
+        )
+        LayerAccentMode.GLOW -> LayerAccentStyle(
+            mode = LayerAccentMode.GLOW
         )
     }
 }
@@ -1122,6 +1125,15 @@ private fun AccentPresetCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+            }
+            LayerAccentMode.GLOW -> {
+                Text(
+                    text = "Glow",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF00E5FF),
                     textAlign = TextAlign.Center
                 )
             }

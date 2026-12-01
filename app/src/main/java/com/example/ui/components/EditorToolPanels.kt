@@ -148,6 +148,7 @@ import com.example.fonts.FontRenderEngine
 import com.example.model.CanvasDimensions
 import com.example.model.EditorLayer
 import com.example.model.EmojiSourceMode
+import com.example.model.ExportCropMode
 import com.example.model.ExportImageFormat
 import com.example.model.ExportResolutionPreset
 import com.example.model.GroupLayer
@@ -158,6 +159,7 @@ import com.example.model.flipH
 import com.example.model.flipV
 import com.example.ui.CanvasAlignAction
 import com.example.ui.ExportFeedbackState
+import com.example.ui.ExportPreviewState
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
@@ -2391,10 +2393,14 @@ fun SaveExportDialog(
     initialCustomWidth: Int,
     initialCustomHeight: Int,
     exportFeedback: ExportFeedbackState,
-    onExport: (format: ExportImageFormat, preset: ExportResolutionPreset, customW: Int, customH: Int) -> Unit,
+    exportPreview: ExportPreviewState = ExportPreviewState.Idle,
+    onRequestPreview: (format: ExportImageFormat, cropMode: ExportCropMode) -> Unit = { _, _ -> },
+    onExport: (format: ExportImageFormat, preset: ExportResolutionPreset, customW: Int, customH: Int, cropMode: ExportCropMode) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedFormat by remember(initialFormat) { mutableStateOf(initialFormat) }
+    var selectedCropMode by remember { mutableStateOf(ExportCropMode.AUTOMATIC) }
+    var hasEnteredPreview by remember { mutableStateOf(false) }
     val selectedPreset = ExportResolutionPreset.RES_5K
     val (targetW, targetH) = MediaStorageManager.computeTargetResolution(
         canvas = canvas,
@@ -2415,7 +2421,12 @@ fun SaveExportDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 // Format Selection: PNG (Default) | JPG
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -2427,7 +2438,12 @@ fun SaveExportDialog(
                         ExportImageFormat.entries.forEach { fmt ->
                             FilterChip(
                                 selected = selectedFormat == fmt,
-                                onClick = { selectedFormat = fmt },
+                                onClick = {
+                                    selectedFormat = fmt
+                                    if (hasEnteredPreview) {
+                                        onRequestPreview(fmt, selectedCropMode)
+                                    }
+                                },
                                 label = {
                                     Text(
                                         text = if (fmt == ExportImageFormat.PNG) "PNG (Default)" else "JPG",
@@ -2435,6 +2451,44 @@ fun SaveExportDialog(
                                     )
                                 },
                                 modifier = Modifier.testTag("export_format_${fmt.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                // Export Area Selection: Left = Manual | Right = Automatic (Default)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Export Area",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val cropModes = listOf(ExportCropMode.MANUAL, ExportCropMode.AUTOMATIC)
+                        cropModes.forEach { mode ->
+                            val isSelected = selectedCropMode == mode
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedCropMode = mode
+                                    if (hasEnteredPreview) {
+                                        onRequestPreview(selectedFormat, mode)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (mode == ExportCropMode.AUTOMATIC) "Automatic (Auto-Crop)" else "Manual (Canvas)",
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_crop_mode_${mode.name.lowercase()}")
                             )
                         }
                     }
@@ -2462,17 +2516,125 @@ fun SaveExportDialog(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Output: Auto-Crop • 5K Ultra HD • ${selectedFormat.label}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
+                // Live Preview Container (shown after 1st tap on Save)
+                if (hasEnteredPreview) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                            .padding(8.dp)
+                            .testTag("export_preview_container"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Preview (${selectedCropMode.label})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = StudioAzure
+                            )
+                            if (exportPreview is ExportPreviewState.Ready) {
+                                Text(
+                                    text = "${exportPreview.result.outputWidth} × ${exportPreview.result.outputHeight} px",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("export_preview_dimensions")
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, MinimalistRoyalBlue.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selectedFormat == ExportImageFormat.PNG) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val cell = 12.dp.toPx().coerceAtLeast(8f)
+                                    val cols = (size.width / cell).toInt() + 1
+                                    val rows = (size.height / cell).toInt() + 1
+                                    for (r in 0..rows) {
+                                        for (c in 0..cols) {
+                                            val light = (r + c) % 2 == 0
+                                            drawRect(
+                                                color = if (light) Color(0xFFE6EAF2) else Color(0xFFD0D7E5),
+                                                topLeft = Offset(c * cell, r * cell),
+                                                size = Size(cell, cell)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.White)
+                                )
+                            }
+
+                            when (exportPreview) {
+                                ExportPreviewState.Idle,
+                                ExportPreviewState.Loading -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(26.dp))
+                                        Text(
+                                            text = "Generating preview...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF1A2238)
+                                        )
+                                    }
+                                }
+                                is ExportPreviewState.Ready -> {
+                                    val previewBmp = exportPreview.result.previewBitmap
+                                    if (!previewBmp.isRecycled) {
+                                        Image(
+                                            bitmap = previewBmp.asImageBitmap(),
+                                            contentDescription = "Export Preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(8.dp)
+                                                .testTag("export_preview_image")
+                                        )
+                                    }
+                                }
+                                is ExportPreviewState.Error -> {
+                                    Text(
+                                        text = exportPreview.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Output: ${selectedCropMode.label} • 5K Ultra HD • ${selectedFormat.label}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
                 }
 
                 when (exportFeedback) {
@@ -2502,13 +2664,24 @@ fun SaveExportDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onExport(selectedFormat, selectedPreset, targetW, targetH) },
-                enabled = exportFeedback !is ExportFeedbackState.Exporting,
+                onClick = {
+                    if (!hasEnteredPreview) {
+                        hasEnteredPreview = true
+                        onRequestPreview(selectedFormat, selectedCropMode)
+                    } else {
+                        onExport(selectedFormat, selectedPreset, targetW, targetH, selectedCropMode)
+                    }
+                },
+                enabled = exportFeedback !is ExportFeedbackState.Exporting &&
+                    (!hasEnteredPreview || exportPreview !is ExportPreviewState.Loading),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
                 modifier = Modifier.testTag("export_confirm_save_button")
             ) {
-                Text("Save ${selectedFormat.label}", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (!hasEnteredPreview) "Save ${selectedFormat.label}" else "Confirm Save ${selectedFormat.label}",
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     )

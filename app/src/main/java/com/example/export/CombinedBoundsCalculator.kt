@@ -7,6 +7,8 @@ import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
 import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
+import com.example.model.EmbossStyleType
+import com.example.model.GlowStyleType
 import com.example.model.GroupLayer
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
@@ -397,22 +399,46 @@ object CombinedBoundsCalculator {
                     l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
                 LayerAccentMode.SHADOW -> {
-                    val dist = accent.shadowDistance.coerceIn(0f, 180f) * s
-                    val blur = accent.shadowBlur.coerceIn(1f, 90f) * s
+                    val dist = (accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f * s
+                    val blur = when (accent.shadowStyleType) {
+                        ShadowStyleType.SOFT_SHADOW -> (accent.shadowBlur.coerceIn(1f, 90f) * 1.8f + 4f) * s
+                        else -> accent.shadowBlur.coerceIn(1f, 90f) * s
+                    }
                     val rad = Math.toRadians(accent.shadowAngleDeg.toDouble())
-                    val dx = cos(rad).toFloat() * dist * if (accent.shadowStyleType == ShadowStyleType.LONG_SHADOW) 1.5f else 1f
-                    val dy = sin(rad).toFloat() * dist * if (accent.shadowStyleType == ShadowStyleType.LONG_SHADOW) 1.5f else 1f
-                    val blurPad = blur * 1.4f + if (accent.shadowGlowEnabled || accent.shadowStyleType == ShadowStyleType.NEON_GLOW) {
-                        (accent.shadowGlowSize + accent.shadowGlowSpread * 0.5f + 12f) * s
-                    } else 0f
+                    val stretch = when (accent.shadowStyleType) {
+                        ShadowStyleType.LONG_SHADOW -> 2.1f
+                        ShadowStyleType.PERSPECTIVE -> 1.35f
+                        else -> 1f
+                    }
+                    val dx = cos(rad).toFloat() * dist * stretch
+                    val dy = sin(rad).toFloat() * dist * stretch
+                    val blurPad = blur * 1.45f + 6f
                     l = max(l, (-dx).coerceAtLeast(0f) + blurPad)
                     r = max(r, dx.coerceAtLeast(0f) + blurPad)
                     t = max(t, (-dy).coerceAtLeast(0f) + blurPad)
                     b = max(b, dy.coerceAtLeast(0f) + blurPad)
                 }
                 LayerAccentMode.EMBOSS -> {
-                    val p = (accent.embossDepth * 0.5f + accent.embossSmoothness * 1.5f + 6f) * s
-                    l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
+                    val isInner = accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
+                        accent.embossStyleType == EmbossStyleType.INNER_DEBOSS
+                    if (!isInner) {
+                        val depth = (accent.embossDepth.coerceIn(0f, 200f) / 100f) * 14f * s
+                        val p = depth * 1.5f + accent.embossSmoothness.coerceIn(0f, 50f) * s * 1.5f + 6f
+                        l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
+                    }
+                }
+                LayerAccentMode.GLOW -> {
+                    if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
+                        val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                        val blurBase = accent.glowTabBlur.coerceIn(1f, 100f) * s * (0.65f + intensity * 0.6f)
+                        val styleMult = when (accent.glowStyleType) {
+                            GlowStyleType.NEON_GLOW -> 1.45f
+                            GlowStyleType.SOFT_GLOW -> 1.25f
+                            else -> 1.0f
+                        }
+                        val p = blurBase * styleMult * 1.6f + 8f
+                        l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
+                    }
                 }
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceAtLeast(0f) * s
@@ -453,16 +479,40 @@ object CombinedBoundsCalculator {
         if (accent.isEnabled()) {
             when (accent.mode) {
                 LayerAccentMode.SHADOW -> {
-                    val dist = accent.shadowDistance.coerceIn(0f, 180f) * scaleRatio
-                    val blur = accent.shadowBlur.coerceIn(0f, 90f) * scaleRatio
+                    val dist = (accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f * scaleRatio
+                    val blur = when (accent.shadowStyleType) {
+                        ShadowStyleType.SOFT_SHADOW -> (accent.shadowBlur.coerceIn(0f, 90f) * 1.6f + 3f) * scaleRatio
+                        else -> accent.shadowBlur.coerceIn(0f, 90f) * scaleRatio
+                    }
                     val rad = Math.toRadians(accent.shadowAngleDeg.toDouble())
-                    val dx = cos(rad).toFloat() * dist
-                    val dy = sin(rad).toFloat() * dist
-                    val extraSym = blur * 0.6f
+                    val stretch = when (accent.shadowStyleType) {
+                        ShadowStyleType.LONG_SHADOW -> 2.1f
+                        ShadowStyleType.PERSPECTIVE -> 1.35f
+                        else -> 1f
+                    }
+                    val dx = cos(rad).toFloat() * dist * stretch
+                    val dy = sin(rad).toFloat() * dist * stretch
+                    val extraSym = blur * 0.8f
                     l = max(l, (-dx).coerceAtLeast(0f) + extraSym)
                     r = max(r, dx.coerceAtLeast(0f) + extraSym)
                     t = max(t, (-dy).coerceAtLeast(0f) + extraSym)
                     b = max(b, dy.coerceAtLeast(0f) + extraSym)
+                }
+                LayerAccentMode.GLOW -> {
+                    if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
+                        val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                        val blur = accent.glowTabBlur.coerceIn(1f, 100f) * scaleRatio * (0.65f + intensity * 0.6f)
+                        val mult = when (accent.glowStyleType) {
+                            GlowStyleType.NEON_GLOW -> 1.45f
+                            GlowStyleType.SOFT_GLOW -> 1.25f
+                            else -> 1f
+                        }
+                        val extraSym = blur * mult * 1.2f
+                        l = max(l, extraSym)
+                        r = max(r, extraSym)
+                        t = max(t, extraSym)
+                        b = max(b, extraSym)
+                    }
                 }
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceIn(0f, 160f) * scaleRatio

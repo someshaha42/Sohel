@@ -309,7 +309,8 @@ enum class LayerAccentMode(val label: String) {
     REVERSE_BACKGROUND("Reverse Background"),
     SHADOW("Shadow"),
     THREE_D("3D"),
-    EMBOSS("Emboss")
+    EMBOSS("Emboss"),
+    GLOW("Glow")
 }
 
 @Serializable
@@ -329,24 +330,26 @@ enum class ThreeDColorMode(val label: String) {
 
 @Serializable
 enum class EmbossStyleType(val label: String) {
-    SOFT_BEVEL("Soft Bevel"),
-    PILLOW("Pillow"),
-    CHISEL_HARD("Chisel"),
-    METALLIC_CHROME("Metallic")
-}
-
-@Serializable
-enum class EmbossPolarity(val label: String) {
-    EMBOSS("Emboss"),
-    DEBOSS("Deboss")
+    OUTER_EMBOSS("Outer Emboss"),
+    INNER_EMBOSS("Inner Emboss"),
+    OUTER_DEBOSS("Outer Deboss"),
+    INNER_DEBOSS("Inner Deboss")
 }
 
 @Serializable
 enum class ShadowStyleType(val label: String) {
-    DROP_SHADOW("Drop"),
-    LONG_SHADOW("Long"),
-    CAST_REFLECTION("Cast"),
-    NEON_GLOW("Glow")
+    DROP_SHADOW("Drop Shadow"),
+    LONG_SHADOW("Long Shadow"),
+    PERSPECTIVE("Perspective"),
+    SOFT_SHADOW("Soft Shadow")
+}
+
+@Serializable
+enum class GlowStyleType(val label: String) {
+    OUTER_GLOW("Outer Glow"),
+    INNER_GLOW("Inner Glow"),
+    SOFT_GLOW("Soft Glow"),
+    NEON_GLOW("Neon Glow")
 }
 
 @Serializable
@@ -372,6 +375,7 @@ data class LayerAccentStyle(
     val threeDEnabled: Boolean = true,
     val embossEnabled: Boolean = true,
     val shadowEnabled: Boolean = true,
+    val glowTabEnabled: Boolean = true,
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
     val accentOpacity: Float = 1f,
@@ -382,11 +386,11 @@ data class LayerAccentStyle(
     val bgPaddingTop: Float? = null,
     val bgPaddingBottom: Float? = null,
     val shadowBlur: Float = 12f,
-    val shadowDistance: Float = 10f,
+    val shadowDistance: Float = 70f,
     val shadowSpread: Float = 0f,
     val shadowStyleType: ShadowStyleType = ShadowStyleType.DROP_SHADOW,
     val shadowColorMode: ShadowColorMode = ShadowColorMode.SOLID,
-    val shadowAngleDeg: Float = 52f,
+    val shadowAngleDeg: Float = 135f,
     val shadowOpacity: Float = 0.85f,
     val shadowColorArgb: Long = 0xFF000000L,
     val shadowGradientEndArgb: Long = 0xFF00E5FFL,
@@ -409,17 +413,23 @@ data class LayerAccentStyle(
     val threeDPerspective: Float = 0.40f,
     val threeDRimWidth: Float = 0f,
     val threeDRimColorArgb: Long = 0xFF000000L,
-    val embossStyleType: EmbossStyleType = EmbossStyleType.CHISEL_HARD,
-    val embossPolarity: EmbossPolarity = EmbossPolarity.EMBOSS,
+    val embossStyleType: EmbossStyleType = EmbossStyleType.OUTER_EMBOSS,
+    val embossColorMode: ShadowColorMode = ShadowColorMode.SOLID,
     val embossAngleDeg: Float = 135f,
-    val embossDepth: Float = 14f,
+    val embossDepth: Float = 60f,
     val embossSmoothness: Float = 4f,
     val embossHighlightColorArgb: Long = 0xFFFFFFFFL,
     val embossHighlightIntensity: Float = 0.85f,
     val embossShadowColorArgb: Long = 0xFF000000L,
     val embossShadowIntensity: Float = 0.78f,
     val embossGloss: Float = 0.45f,
-    val embossContrast: Float = 0.80f
+    val embossContrast: Float = 0.80f,
+    val glowStyleType: GlowStyleType = GlowStyleType.OUTER_GLOW,
+    val glowTabColorMode: ShadowColorMode = ShadowColorMode.SOLID,
+    val glowTabColorArgb: Long = 0xFF1E6BFFL,
+    val glowTabGradientEndArgb: Long = 0xFF00E5FFL,
+    val glowTabIntensity: Float = 70f,
+    val glowTabBlur: Float = 18f
 ) {
     val effectiveBgPaddingLeft: Float get() = bgPaddingLeft ?: bgPadding
     val effectiveBgPaddingRight: Float get() = bgPaddingRight ?: bgPadding
@@ -433,6 +443,7 @@ data class LayerAccentStyle(
         LayerAccentMode.THREE_D -> threeDEnabled
         LayerAccentMode.EMBOSS -> embossEnabled
         LayerAccentMode.SHADOW -> shadowEnabled
+        LayerAccentMode.GLOW -> glowTabEnabled
     }
 
     fun isEnabled(): Boolean = isActiveModeEnabled()
@@ -444,6 +455,7 @@ data class LayerAccentStyle(
         LayerAccentMode.THREE_D -> copy(threeDEnabled = enabled)
         LayerAccentMode.EMBOSS -> copy(embossEnabled = enabled)
         LayerAccentMode.SHADOW -> copy(shadowEnabled = enabled)
+        LayerAccentMode.GLOW -> copy(glowTabEnabled = enabled)
     }
 }
 
@@ -967,6 +979,11 @@ data class GroupLayer(
 enum class ExportImageFormat(val label: String, val ext: String, val mimeType: String) {
     PNG("PNG", "png", "image/png"),
     JPG("JPG", "jpg", "image/jpeg")
+}
+
+enum class ExportCropMode(val label: String) {
+    MANUAL("Manual"),
+    AUTOMATIC("Automatic")
 }
 
 enum class ExportResolutionPreset(val label: String) {

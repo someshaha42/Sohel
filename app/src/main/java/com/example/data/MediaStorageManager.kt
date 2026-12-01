@@ -24,8 +24,11 @@ import com.example.export.KotlinExportEngine
 import com.example.fonts.FontRenderEngine
 import com.example.model.CanvasDimensions
 import com.example.model.EditorLayer
+import com.example.model.EmbossStyleType
+import com.example.model.ExportCropMode
 import com.example.model.ExportImageFormat
 import com.example.model.ExportResolutionPreset
+import com.example.model.GlowStyleType
 import com.example.model.GroupLayer
 import com.example.model.ImageAdjustments
 import com.example.model.ImageCropShape
@@ -33,6 +36,7 @@ import com.example.model.ImageLayer
 import com.example.model.Layer3DTransform
 import com.example.model.LayerBlendMode
 import com.example.model.ProjectDocument
+import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -217,23 +221,44 @@ class MediaStorageManager(private val context: Context) {
     }
 
     /**
-     * Renders all visible objects using the canvas-independent [KotlinExportEngine] and
-     * [com.example.export.CombinedBoundsCalculator] union of object bounding boxes,
-     * preserving exact relative positions and gaps while using 2D tiled rendering up to [targetLongEdge].
+     * Renders all visible objects using [KotlinExportEngine] in [cropMode] (`Automatic` bounds-crop
+     * or `Manual` full-canvas area), preserving exact relative positions while using 2D tiled rendering up to [targetLongEdge].
      */
     suspend fun renderAutoCroppedProjectToBitmap(
         document: ProjectDocument,
         fontRenderEngine: FontRenderEngine,
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
-        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
     ): Bitmap = exportEngine.renderAutoCroppedToBitmap(
         document = document,
         fontRenderEngine = fontRenderEngine,
         viewportAspectRatio = viewportAspectRatio,
         targetLongEdge = targetLongEdge,
         inMemoryBitmaps = inMemoryBitmaps,
-        opaqueWhiteBackground = false
+        opaqueWhiteBackground = false,
+        cropMode = cropMode
+    )
+
+    suspend fun renderExportPreview(
+        document: ProjectDocument,
+        fontRenderEngine: FontRenderEngine,
+        format: ExportImageFormat,
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        viewportAspectRatio: Float = document.canvas.ratioFloat,
+        targetLongEdge5K: Int = 5120,
+        previewMaxEdge: Int = 720,
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+    ): KotlinExportEngine.ExportPreviewResult = exportEngine.renderExportPreview(
+        document = document,
+        fontRenderEngine = fontRenderEngine,
+        format = format,
+        cropMode = cropMode,
+        viewportAspectRatio = viewportAspectRatio,
+        targetLongEdge5K = targetLongEdge5K,
+        previewMaxEdge = previewMaxEdge,
+        inMemoryBitmaps = inMemoryBitmaps
     )
 
     private suspend fun getOrLoadFillBitmap(
@@ -610,16 +635,38 @@ class MediaStorageManager(private val context: Context) {
                             com.example.model.LayerAccentMode.REVERSE_BACKGROUND ->
                                 layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
                             com.example.model.LayerAccentMode.SHADOW -> {
-                                val dist = layer.accent.shadowDistance
-                                val blur = layer.accent.shadowBlur
-                                val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
-                                    layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
-                                } else 0f
-                                val longExtra = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
-                                dist + blur * 1.5f + glow + longExtra + 8f
+                                val dist = (layer.accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f
+                                val blur = if (layer.accent.shadowStyleType == ShadowStyleType.SOFT_SHADOW) {
+                                    layer.accent.shadowBlur * 1.8f + 4f
+                                } else {
+                                    layer.accent.shadowBlur
+                                }
+                                val extra = when (layer.accent.shadowStyleType) {
+                                    ShadowStyleType.LONG_SHADOW -> dist * 1.4f
+                                    ShadowStyleType.PERSPECTIVE -> dist * 1.25f
+                                    else -> 0f
+                                }
+                                dist + blur * 1.5f + extra + 8f
                             }
-                            com.example.model.LayerAccentMode.EMBOSS ->
-                                layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
+                            com.example.model.LayerAccentMode.EMBOSS -> {
+                                val isInner = layer.accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
+                                    layer.accent.embossStyleType == EmbossStyleType.INNER_DEBOSS
+                                if (isInner) 0f else (layer.accent.embossDepth / 100f) * 18f + layer.accent.embossSmoothness * 1.5f + 8f
+                            }
+                            com.example.model.LayerAccentMode.GLOW -> {
+                                if (layer.accent.glowStyleType == GlowStyleType.INNER_GLOW) {
+                                    0f
+                                } else {
+                                    val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                                    val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
+                                    val mult = when (layer.accent.glowStyleType) {
+                                        GlowStyleType.NEON_GLOW -> 1.45f
+                                        GlowStyleType.SOFT_GLOW -> 1.25f
+                                        else -> 1f
+                                    }
+                                    blurBase * mult * 1.6f + 10f
+                                }
+                            }
                             com.example.model.LayerAccentMode.THREE_D ->
                                 layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                             com.example.model.LayerAccentMode.NONE -> 0f
@@ -770,7 +817,8 @@ class MediaStorageManager(private val context: Context) {
         format: ExportImageFormat,
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
-        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
     ): Result<ExportedMediaResult> = withContext(Dispatchers.IO) {
         runCatching {
             val exportsDir = File(context.filesDir, "exports")
@@ -786,7 +834,8 @@ class MediaStorageManager(private val context: Context) {
                     outFile = outFile,
                     viewportAspectRatio = viewportAspectRatio,
                     targetLongEdge = safeLongEdge,
-                    inMemoryBitmaps = inMemoryBitmaps
+                    inMemoryBitmaps = inMemoryBitmaps,
+                    cropMode = cropMode
                 )
             } else {
                 val renderedJpg = exportEngine.renderAutoCroppedToBitmap(
@@ -795,7 +844,8 @@ class MediaStorageManager(private val context: Context) {
                     viewportAspectRatio = viewportAspectRatio,
                     targetLongEdge = safeLongEdge,
                     inMemoryBitmaps = inMemoryBitmaps,
-                    opaqueWhiteBackground = true
+                    opaqueWhiteBackground = true,
+                    cropMode = cropMode
                 )
                 val w = renderedJpg.width.coerceAtLeast(1)
                 val h = renderedJpg.height.coerceAtLeast(1)

@@ -22,6 +22,7 @@ import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.fonts.ImportHistoryEntry
+import com.example.export.KotlinExportEngine
 import com.example.model.BackgroundConfig
 import com.example.model.BackgroundMode
 import com.example.model.CanvasDimensions
@@ -29,6 +30,7 @@ import com.example.model.CanvasFitSnapshot
 import com.example.model.CornerPinOffsets
 import com.example.model.EditorLayer
 import com.example.model.EmojiSourceMode
+import com.example.model.ExportCropMode
 import com.example.model.ExportImageFormat
 import com.example.model.ExportResolutionPreset
 import com.example.model.GroupLayer
@@ -74,6 +76,13 @@ sealed interface ExportFeedbackState {
     data class Error(val message: String) : ExportFeedbackState
 }
 
+sealed interface ExportPreviewState {
+    data object Idle : ExportPreviewState
+    data object Loading : ExportPreviewState
+    data class Ready(val result: KotlinExportEngine.ExportPreviewResult) : ExportPreviewState
+    data class Error(val message: String) : ExportPreviewState
+}
+
 enum class ToolDrawerTab(val label: String) {
     NONE(""),
     CROP("Crop"),
@@ -116,8 +125,8 @@ enum class EyedropperTarget {
     EMBOSS_SHADOW,
     SHADOW_COLOR_1,
     SHADOW_COLOR_2,
-    SHADOW_GLOW_COLOR_1,
-    SHADOW_GLOW_COLOR_2
+    GLOW_COLOR_1,
+    GLOW_COLOR_2
 }
 
 /**
@@ -270,6 +279,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _exportFeedback = MutableStateFlow<ExportFeedbackState>(ExportFeedbackState.Idle)
     val exportFeedback: StateFlow<ExportFeedbackState> = _exportFeedback.asStateFlow()
+
+    private val _exportPreview = MutableStateFlow<ExportPreviewState>(ExportPreviewState.Idle)
+    val exportPreview: StateFlow<ExportPreviewState> = _exportPreview.asStateFlow()
+
+    private var exportPreviewJob: Job? = null
 
     private val _imageBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val imageBitmaps: StateFlow<Map<String, Bitmap>> = _imageBitmaps.asStateFlow()
@@ -699,7 +713,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             EyedropperTarget.SHADOW_COLOR_1 -> {
                 updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(accentColorArgb = opaqueLong))
+                    eff.copy(accent = eff.accent.copy(shadowColorArgb = opaqueLong))
                 })
             }
             EyedropperTarget.SHADOW_COLOR_2 -> {
@@ -707,14 +721,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     eff.copy(accent = eff.accent.copy(shadowGradientEndArgb = opaqueLong))
                 })
             }
-            EyedropperTarget.SHADOW_GLOW_COLOR_1 -> {
+            EyedropperTarget.GLOW_COLOR_1 -> {
                 updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(shadowGlowColorArgb = opaqueLong))
+                    eff.copy(accent = eff.accent.copy(glowTabColorArgb = opaqueLong))
                 })
             }
-            EyedropperTarget.SHADOW_GLOW_COLOR_2 -> {
+            EyedropperTarget.GLOW_COLOR_2 -> {
                 updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(shadowGlowGradientEndArgb = opaqueLong))
+                    eff.copy(accent = eff.accent.copy(glowTabGradientEndArgb = opaqueLong))
                 })
             }
             EyedropperTarget.NONE -> Unit
@@ -3066,12 +3080,45 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun generateExportPreview(
+        format: ExportImageFormat,
+        cropMode: ExportCropMode
+    ) {
+        exportPreviewJob?.cancel()
+        exportPreviewJob = viewModelScope.launch {
+            _exportPreview.value = ExportPreviewState.Loading
+            runCatching {
+                mediaManager.renderExportPreview(
+                    document = _document.value,
+                    fontRenderEngine = fontRenderEngine,
+                    format = format,
+                    cropMode = cropMode,
+                    viewportAspectRatio = currentViewportAspectRatio(),
+                    targetLongEdge5K = 5120,
+                    previewMaxEdge = 720,
+                    inMemoryBitmaps = _imageBitmaps.value
+                )
+            }.onSuccess { result ->
+                _exportPreview.value = ExportPreviewState.Ready(result)
+            }.onFailure { err ->
+                _exportPreview.value = ExportPreviewState.Error(err.localizedMessage ?: "Preview failed")
+            }
+        }
+    }
+
+    fun clearExportPreview() {
+        exportPreviewJob?.cancel()
+        exportPreviewJob = null
+        _exportPreview.value = ExportPreviewState.Idle
+    }
+
     fun exportProjectWithOptions(
         format: ExportImageFormat,
         preset: ExportResolutionPreset,
         customWidth: Int,
         customHeight: Int,
-        shareImmediately: Boolean = false
+        shareImmediately: Boolean = false,
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
     ) {
         viewModelScope.launch {
             _exportFeedback.value = ExportFeedbackState.Exporting
@@ -3100,7 +3147,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 format = format,
                 viewportAspectRatio = vpRatio,
                 targetLongEdge = targetLongEdge,
-                inMemoryBitmaps = _imageBitmaps.value
+                inMemoryBitmaps = _imageBitmaps.value,
+                cropMode = cropMode
             )
             res.onSuccess { exported ->
                 val destText = if (exported.galleryUri != null) "Pictures/PixelForge" else "App Exports"
@@ -3124,7 +3172,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             preset = s.exportResolutionPreset,
             customWidth = s.exportCustomWidth,
             customHeight = s.exportCustomHeight,
-            shareImmediately = shareImmediately
+            shareImmediately = shareImmediately,
+            cropMode = ExportCropMode.AUTOMATIC
         )
     }
 

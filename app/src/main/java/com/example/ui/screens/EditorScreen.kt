@@ -218,6 +218,7 @@ fun EditorScreen(
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val exportFeedback by viewModel.exportFeedback.collectAsStateWithLifecycle()
+    val exportPreview by viewModel.exportPreview.collectAsStateWithLifecycle()
     val fonts by viewModel.fonts.collectAsStateWithLifecycle()
     val fontsRecentToOld by viewModel.fontsRecentToOld.collectAsStateWithLifecycle()
     val selectedFontId by viewModel.selectedFontId.collectAsStateWithLifecycle()
@@ -1453,17 +1454,23 @@ fun EditorScreen(
             initialCustomWidth = settings.exportCustomWidth,
             initialCustomHeight = settings.exportCustomHeight,
             exportFeedback = exportFeedback,
-            onExport = { fmt, preset, cw, ch ->
+            exportPreview = exportPreview,
+            onRequestPreview = { fmt, cropMode ->
+                viewModel.generateExportPreview(format = fmt, cropMode = cropMode)
+            },
+            onExport = { fmt, preset, cw, ch, cropMode ->
                 viewModel.exportProjectWithOptions(
                     format = fmt,
                     preset = preset,
                     customWidth = cw,
                     customHeight = ch,
-                    shareImmediately = false
+                    shareImmediately = false,
+                    cropMode = cropMode
                 )
             },
             onDismiss = {
                 viewModel.clearExportFeedback()
+                viewModel.clearExportPreview()
                 showExportDialog = false
             }
         )

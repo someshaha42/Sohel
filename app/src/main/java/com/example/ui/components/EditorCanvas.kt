@@ -1681,16 +1681,38 @@ private fun RenderCanvasLayerNode(
                                 com.example.model.LayerAccentMode.BACKGROUND,
                                 com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                                 com.example.model.LayerAccentMode.SHADOW -> {
-                                    val dist = layer.accent.shadowDistance
-                                    val blur = layer.accent.shadowBlur
-                                    val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
-                                        layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
-                                    } else 0f
-                                    val longExtra = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
-                                    dist + blur * 1.5f + glow + longExtra + 8f
+                                    val dist = (layer.accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f
+                                    val blur = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.SOFT_SHADOW) {
+                                        layer.accent.shadowBlur * 1.8f + 4f
+                                    } else {
+                                        layer.accent.shadowBlur
+                                    }
+                                    val extra = when (layer.accent.shadowStyleType) {
+                                        com.example.model.ShadowStyleType.LONG_SHADOW -> dist * 1.4f
+                                        com.example.model.ShadowStyleType.PERSPECTIVE -> dist * 1.25f
+                                        else -> 0f
+                                    }
+                                    dist + blur * 1.5f + extra + 8f
                                 }
-                                com.example.model.LayerAccentMode.EMBOSS ->
-                                    layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
+                                com.example.model.LayerAccentMode.EMBOSS -> {
+                                    val isInner = layer.accent.embossStyleType == com.example.model.EmbossStyleType.INNER_EMBOSS ||
+                                        layer.accent.embossStyleType == com.example.model.EmbossStyleType.INNER_DEBOSS
+                                    if (isInner) 0f else (layer.accent.embossDepth / 100f) * 18f + layer.accent.embossSmoothness * 1.5f + 8f
+                                }
+                                com.example.model.LayerAccentMode.GLOW -> {
+                                    if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
+                                        0f
+                                    } else {
+                                        val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                                        val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
+                                        val mult = when (layer.accent.glowStyleType) {
+                                            com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
+                                            com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
+                                            else -> 1f
+                                        }
+                                        blurBase * mult * 1.6f + 10f
+                                    }
+                                }
                                 com.example.model.LayerAccentMode.THREE_D ->
                                     layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                 com.example.model.LayerAccentMode.NONE -> 0f
@@ -2540,16 +2562,38 @@ private fun renderGroupChildToAndroidCanvas(
                         com.example.model.LayerAccentMode.BACKGROUND,
                         com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                         com.example.model.LayerAccentMode.SHADOW -> {
-                            val dist = layer.accent.shadowDistance
-                            val blur = layer.accent.shadowBlur
-                            val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
-                                layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
-                            } else 0f
-                            val longExtra = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
-                            dist + blur * 1.5f + glow + longExtra + 8f
+                            val dist = (layer.accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f
+                            val blur = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.SOFT_SHADOW) {
+                                layer.accent.shadowBlur * 1.8f + 4f
+                            } else {
+                                layer.accent.shadowBlur
+                            }
+                            val extra = when (layer.accent.shadowStyleType) {
+                                com.example.model.ShadowStyleType.LONG_SHADOW -> dist * 1.4f
+                                com.example.model.ShadowStyleType.PERSPECTIVE -> dist * 1.25f
+                                else -> 0f
+                            }
+                            dist + blur * 1.5f + extra + 8f
                         }
-                        com.example.model.LayerAccentMode.EMBOSS ->
-                            layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
+                        com.example.model.LayerAccentMode.EMBOSS -> {
+                            val isInner = layer.accent.embossStyleType == com.example.model.EmbossStyleType.INNER_EMBOSS ||
+                                layer.accent.embossStyleType == com.example.model.EmbossStyleType.INNER_DEBOSS
+                            if (isInner) 0f else (layer.accent.embossDepth / 100f) * 18f + layer.accent.embossSmoothness * 1.5f + 8f
+                        }
+                        com.example.model.LayerAccentMode.GLOW -> {
+                            if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
+                                0f
+                            } else {
+                                val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                                val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
+                                val mult = when (layer.accent.glowStyleType) {
+                                    com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
+                                    com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
+                                    else -> 1f
+                                }
+                                blurBase * mult * 1.6f + 10f
+                            }
+                        }
                         com.example.model.LayerAccentMode.THREE_D ->
                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                         com.example.model.LayerAccentMode.NONE -> 0f

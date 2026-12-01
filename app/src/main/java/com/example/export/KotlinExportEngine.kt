@@ -20,6 +20,10 @@ import com.example.data.LayerTransformMatrix
 import com.example.data.MediaStorageManager
 import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
+import com.example.model.EmbossStyleType
+import com.example.model.ExportCropMode
+import com.example.model.ExportImageFormat
+import com.example.model.GlowStyleType
 import com.example.model.GroupLayer
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
@@ -40,13 +44,21 @@ import kotlin.math.roundToInt
 
 /**
  * PixelForge Kotlin Export Engine:
- * 1. Canvas-independent export (ignores workspace frame margins).
+ * 1. Canvas-independent export (ignores workspace frame margins) in Automatic mode, or full canvas in Manual mode.
  * 2. Union of object Selection Bounding Boxes via [CombinedBoundsCalculator].
  * 3. Source-resolution-aware raster decoding & upscaling clarity.
  * 4. Resolution-independent vector paths, fills, effects, and font outlines.
  * 5. High-quality StaticLayout text rendering and 2D tiled streaming lossless PNG output.
  */
 class KotlinExportEngine(private val context: Context) {
+
+    data class ExportPreviewResult(
+        val previewBitmap: Bitmap,
+        val outputWidth: Int,
+        val outputHeight: Int,
+        val cropMode: ExportCropMode,
+        val format: ExportImageFormat
+    )
 
     data class ExportPlan(
         val width: Int,
@@ -226,8 +238,9 @@ class KotlinExportEngine(private val context: Context) {
     }
 
     /**
-     * Streams a canvas-independent, combined-bounds-cropped lossless RGBA8888 PNG export directly
-     * to [outFile] using 2D tiled rendering without allocating the full output bitmap in heap.
+     * Streams a lossless RGBA8888 PNG export directly to [outFile] using 2D tiled rendering
+     * without allocating the full output bitmap in heap. Supports [ExportCropMode.AUTOMATIC]
+     * (canvas-independent object-bounds auto-crop) and [ExportCropMode.MANUAL] (canvas bounds).
      */
     suspend fun exportLosslessPngToFile(
         document: ProjectDocument,
@@ -235,7 +248,8 @@ class KotlinExportEngine(private val context: Context) {
         outFile: File,
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
-        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         val assetCache = ExportAssetCache(inMemoryBitmaps)
         try {
@@ -244,7 +258,8 @@ class KotlinExportEngine(private val context: Context) {
                 fontRenderEngine = fontRenderEngine,
                 viewportAspectRatio = viewportAspectRatio,
                 targetLongEdge = targetLongEdge,
-                assetCache = assetCache
+                assetCache = assetCache,
+                cropMode = cropMode
             )
 
             FileOutputStream(outFile).use { fos ->
@@ -269,8 +284,8 @@ class KotlinExportEngine(private val context: Context) {
     }
 
     /**
-     * Renders the canvas-independent combined-bounds composition into an [Bitmap.Config.ARGB_8888]
-     * bitmap using the same 2D tiled renderer. Useful for JPG encoding and in-memory consumers/tests.
+     * Renders the export composition into an [Bitmap.Config.ARGB_8888] bitmap using the same
+     * 2D tiled renderer. Useful for JPG encoding and in-memory consumers/tests.
      */
     suspend fun renderAutoCroppedToBitmap(
         document: ProjectDocument,
@@ -278,7 +293,8 @@ class KotlinExportEngine(private val context: Context) {
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
         inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
-        opaqueWhiteBackground: Boolean = false
+        opaqueWhiteBackground: Boolean = false,
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
     ): Bitmap = withContext(Dispatchers.IO) {
         val assetCache = ExportAssetCache(inMemoryBitmaps)
         try {
@@ -287,7 +303,8 @@ class KotlinExportEngine(private val context: Context) {
                 fontRenderEngine = fontRenderEngine,
                 viewportAspectRatio = viewportAspectRatio,
                 targetLongEdge = targetLongEdge,
-                assetCache = assetCache
+                assetCache = assetCache,
+                cropMode = cropMode
             )
             val output = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888)
             if (plan.isEmpty) {
@@ -313,12 +330,75 @@ class KotlinExportEngine(private val context: Context) {
         }
     }
 
+    /**
+     * Renders a fast in-memory preview bitmap along with the exact 5K output dimensions
+     * for [cropMode] (`Manual` or `Automatic`) and [format] (`PNG` or `JPG`).
+     */
+    suspend fun renderExportPreview(
+        document: ProjectDocument,
+        fontRenderEngine: FontRenderEngine,
+        format: ExportImageFormat,
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        viewportAspectRatio: Float = document.canvas.ratioFloat,
+        targetLongEdge5K: Int = 5120,
+        previewMaxEdge: Int = 720,
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+    ): ExportPreviewResult = withContext(Dispatchers.IO) {
+        val assetCache = ExportAssetCache(inMemoryBitmaps)
+        try {
+            val fullPlan = buildExportPlan(
+                document = document,
+                fontRenderEngine = fontRenderEngine,
+                viewportAspectRatio = viewportAspectRatio,
+                targetLongEdge = targetLongEdge5K,
+                assetCache = assetCache,
+                cropMode = cropMode
+            )
+            val previewPlan = buildExportPlan(
+                document = document,
+                fontRenderEngine = fontRenderEngine,
+                viewportAspectRatio = viewportAspectRatio,
+                targetLongEdge = previewMaxEdge.coerceIn(160, 1280),
+                assetCache = assetCache,
+                cropMode = cropMode
+            )
+            val opaqueWhite = (format == ExportImageFormat.JPG)
+            val bmp = Bitmap.createBitmap(previewPlan.width, previewPlan.height, Bitmap.Config.ARGB_8888)
+            if (previewPlan.isEmpty) {
+                Canvas(bmp).drawColor(
+                    if (opaqueWhite) android.graphics.Color.WHITE else android.graphics.Color.TRANSPARENT,
+                    if (opaqueWhite) PorterDuff.Mode.SRC_OVER else PorterDuff.Mode.CLEAR
+                )
+            } else {
+                renderTiledBands(
+                    plan = previewPlan,
+                    document = document,
+                    fontRenderEngine = fontRenderEngine,
+                    assetCache = assetCache,
+                    opaqueWhiteBackground = opaqueWhite
+                ) { bandY, rows, argbBand ->
+                    bmp.setPixels(argbBand, 0, previewPlan.width, 0, bandY, previewPlan.width, rows)
+                }
+            }
+            ExportPreviewResult(
+                previewBitmap = bmp,
+                outputWidth = fullPlan.width,
+                outputHeight = fullPlan.height,
+                cropMode = cropMode,
+                format = format
+            )
+        } finally {
+            assetCache.releaseAll()
+        }
+    }
+
     private fun buildExportPlan(
         document: ProjectDocument,
         fontRenderEngine: FontRenderEngine,
         viewportAspectRatio: Float,
         targetLongEdge: Int,
-        assetCache: ExportAssetCache
+        assetCache: ExportAssetCache,
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
     ): ExportPlan {
         val boundsResult = CombinedBoundsCalculator.calculate(
             document = document,
@@ -329,7 +409,8 @@ class KotlinExportEngine(private val context: Context) {
         )
 
         val safeLongEdge = targetLongEdge.coerceIn(64, MAX_EXPORT_DIM)
-        if (!boundsResult.combinedBounds.isValid || boundsResult.topLevelBounds.isEmpty()) {
+        val isManual = (cropMode == ExportCropMode.MANUAL)
+        if (!isManual && (!boundsResult.combinedBounds.isValid || boundsResult.topLevelBounds.isEmpty())) {
             val (emptyW, emptyH) = MediaStorageManager.scaleToLongEdge(
                 viewportAspectRatio.coerceIn(0.2f, 5f),
                 min(safeLongEdge, 1024)
@@ -346,12 +427,16 @@ class KotlinExportEngine(private val context: Context) {
             )
         }
 
-        val rawBounds = boundsResult.combinedBounds
+        val rawBounds = if (isManual) {
+            WorldRect(0f, 0f, boundsResult.worldSpace.worldW, boundsResult.worldSpace.worldH)
+        } else {
+            boundsResult.combinedBounds
+        }
         val rawAspect = (rawBounds.width / rawBounds.height).coerceIn(0.05f, 20f)
         val (outW, outH) = MediaStorageManager.scaleToLongEdge(rawAspect, safeLongEdge)
 
-        // Small sub-pixel AA safety margin only if rotated/text/effects exist; keeps solid axis-aligned crops flush
-        val hasSoftEdges = boundsResult.topLevelBounds.any { needsAntiAliasSafetyMargin(it.layer) }
+        // Small sub-pixel AA safety margin only in Automatic mode if rotated/text/effects exist; Manual uses full canvas
+        val hasSoftEdges = !isManual && boundsResult.topLevelBounds.any { needsAntiAliasSafetyMargin(it.layer) }
         val scaleEst = min(outW.toFloat() / rawBounds.width, outH.toFloat() / rawBounds.height)
         val worldMargin = if (hasSoftEdges) (1.25f / scaleEst.coerceAtLeast(0.1f)) else 0f
         val finalWorldBounds = rawBounds.expand(worldMargin)
@@ -894,16 +979,38 @@ class KotlinExportEngine(private val context: Context) {
                                 LayerAccentMode.REVERSE_BACKGROUND ->
                                     layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
                                 LayerAccentMode.SHADOW -> {
-                                    val dist = layer.accent.shadowDistance
-                                    val blur = layer.accent.shadowBlur
-                                    val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == ShadowStyleType.NEON_GLOW) {
-                                        layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
-                                    } else 0f
-                                    val longExtra = if (layer.accent.shadowStyleType == ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
-                                    dist + blur * 1.5f + glow + longExtra + 8f
+                                    val dist = (layer.accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f
+                                    val blur = if (layer.accent.shadowStyleType == ShadowStyleType.SOFT_SHADOW) {
+                                        layer.accent.shadowBlur * 1.8f + 4f
+                                    } else {
+                                        layer.accent.shadowBlur
+                                    }
+                                    val extra = when (layer.accent.shadowStyleType) {
+                                        ShadowStyleType.LONG_SHADOW -> dist * 1.4f
+                                        ShadowStyleType.PERSPECTIVE -> dist * 1.25f
+                                        else -> 0f
+                                    }
+                                    dist + blur * 1.5f + extra + 8f
                                 }
-                                LayerAccentMode.EMBOSS ->
-                                    layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
+                                LayerAccentMode.EMBOSS -> {
+                                    val isInner = layer.accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
+                                        layer.accent.embossStyleType == EmbossStyleType.INNER_DEBOSS
+                                    if (isInner) 0f else (layer.accent.embossDepth / 100f) * 18f + layer.accent.embossSmoothness * 1.5f + 8f
+                                }
+                                LayerAccentMode.GLOW -> {
+                                    if (layer.accent.glowStyleType == GlowStyleType.INNER_GLOW) {
+                                        0f
+                                    } else {
+                                        val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                                        val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
+                                        val mult = when (layer.accent.glowStyleType) {
+                                            GlowStyleType.NEON_GLOW -> 1.45f
+                                            GlowStyleType.SOFT_GLOW -> 1.25f
+                                            else -> 1f
+                                        }
+                                        blurBase * mult * 1.6f + 10f
+                                    }
+                                }
                                 LayerAccentMode.THREE_D ->
                                     layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                 LayerAccentMode.NONE -> 0f
