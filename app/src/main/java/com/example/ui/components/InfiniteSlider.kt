@@ -74,9 +74,16 @@ fun InfiniteSlider(
     showOffAtMin: Boolean = true,
     enabled: Boolean = true,
     accessibilityLabel: String = "Infinite slider",
+    label: String = "",
+    sliderTag: String? = null,
     formattedValue: String = "",
     modifier: Modifier = Modifier
 ) {
+    val resolvedAccessibilityLabel = if (accessibilityLabel != "Infinite slider") {
+        accessibilityLabel
+    } else {
+        label.ifBlank { "Infinite slider" }
+    }
     val style = StudioStyleTheme.colors
     val density = LocalDensity.current
     val swipeRefPx = with(density) { 240.dp.toPx().coerceAtLeast(120f) }
@@ -120,11 +127,12 @@ fun InfiniteSlider(
 
     Box(
         modifier = modifier
+            .let { if (sliderTag != null) it.testTag(sliderTag) else it }
             .fillMaxWidth()
             .height(40.dp)
             .minimumInteractiveComponentSize()
             .semantics {
-                contentDescription = accessibilityLabel
+                contentDescription = resolvedAccessibilityLabel
                 stateDescription = when {
                     formattedValue.isNotEmpty() -> formattedValue
                     isOff -> "OFF"
@@ -332,7 +340,7 @@ fun InfiniteSlider(
 @Composable
 fun InfiniteSliderRow(
     label: String,
-    valueText: String,
+    valueText: String = "",
     value: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit = {},
@@ -343,8 +351,10 @@ fun InfiniteSliderRow(
     showOffAtMin: Boolean = true,
     enabled: Boolean = true,
     sliderTag: String,
+    formatValue: ((Float) -> String)? = null,
     trailingHeaderContent: (@Composable () -> Unit)? = null
 ) {
+    val resolvedValueText = formatValue?.invoke(value) ?: valueText
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -361,7 +371,7 @@ fun InfiniteSliderRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = if (showOffAtMin && value <= minValue + 0.0005f) "OFF ($valueText)" else valueText,
+                    text = if (showOffAtMin && value <= minValue + 0.0005f) "OFF ($resolvedValueText)" else resolvedValueText,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -379,7 +389,7 @@ fun InfiniteSliderRow(
             showOffAtMin = showOffAtMin,
             enabled = enabled,
             accessibilityLabel = label,
-            formattedValue = valueText,
+            formattedValue = resolvedValueText,
             modifier = Modifier.testTag(sliderTag)
         )
     }

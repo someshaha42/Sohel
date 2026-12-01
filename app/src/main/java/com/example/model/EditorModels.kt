@@ -388,6 +388,7 @@ data class LayerAccentStyle(
     val shadowColorMode: ShadowColorMode = ShadowColorMode.SOLID,
     val shadowAngleDeg: Float = 52f,
     val shadowOpacity: Float = 0.85f,
+    val shadowColorArgb: Long = 0xFF000000L,
     val shadowGradientEndArgb: Long = 0xFF00E5FFL,
     val shadowGlowEnabled: Boolean = false,
     val shadowGlowColorMode: ShadowColorMode = ShadowColorMode.AUTO,

@@ -358,6 +358,7 @@ fun FilterToolPanel(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
                     InfiniteSlider(
                         value = glowSpread.coerceIn(0f, 100f),
                         onValueChange = { s ->
@@ -918,6 +919,9 @@ private fun defaultAccentForMode(mode: LayerAccentMode): LayerAccentStyle {
             threeDDarken = 0.25f,
             threeDColorArgb = 0xFF1A1A1AL
         )
+        LayerAccentMode.EMBOSS -> LayerAccentStyle(
+            mode = LayerAccentMode.EMBOSS
+        )
     }
 }
 
@@ -1111,6 +1115,15 @@ private fun AccentPresetCard(
                         color = Color(0xFFFF6D1F)
                     )
                 }
+            }
+            LayerAccentMode.EMBOSS -> {
+                Text(
+                    text = "Emboss",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
             }
         }
 

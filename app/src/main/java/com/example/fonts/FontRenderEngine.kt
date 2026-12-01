@@ -1190,6 +1190,8 @@ class FontRenderEngine(private val context: Context) {
                 .build()
                 .draw(canvas)
         }
+    }
+
     private fun drawShadowAndGlowAccent(
         canvas: Canvas,
         layer: TextLayer,

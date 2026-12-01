@@ -25,6 +25,7 @@ import com.example.fonts.ImportHistoryEntry
 import com.example.model.BackgroundConfig
 import com.example.model.BackgroundMode
 import com.example.model.CanvasDimensions
+import com.example.model.CanvasFitSnapshot
 import com.example.model.CornerPinOffsets
 import com.example.model.EditorLayer
 import com.example.model.EmojiSourceMode
@@ -40,6 +41,7 @@ import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.ProjectDocument
 import com.example.model.PuppetPinPoint
+import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextCaseTransformer
 import com.example.model.TextLayer
@@ -464,7 +466,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleSelectedLayerCornerPinEnabled() {
+    fun toggleSelectedLayerCornerPinEnabled(enabled: Boolean? = null) {
         val selId = _document.value.selectedLayerId ?: return
         val target = findLayerRecursive(_document.value.layers, selId) ?: return
         if (target.locked) return
@@ -472,7 +474,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, selId) { layer ->
                     if (layer.locked) layer
-                    else layer.withEffectToggles(cornerPinEnabled = !layer.cornerPinEnabled)
+                    else layer.withEffectToggles(cornerPinEnabled = enabled ?: !layer.cornerPinEnabled)
                 }
             )
         }
@@ -1550,15 +1552,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleSpacingEnabled() {
+    fun toggleSpacingEnabled(enabled: Boolean? = null) {
         val selId = _document.value.selectedLayerId
         val selected = findLayerRecursive(_document.value.layers, selId)
         if (selId == null || selected !is TextLayer) {
-            updateDraftStyle { it.copy(spacingEnabled = !it.spacingEnabled) }
+            updateDraftStyle { it.copy(spacingEnabled = enabled ?: !it.spacingEnabled) }
             return
         }
         updateSelectedTextLayer { layer ->
-            layer.copy(spacingEnabled = !layer.spacingEnabled)
+            layer.copy(spacingEnabled = enabled ?: !layer.spacingEnabled)
         }
     }
 
@@ -1648,7 +1650,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleSelectedLayerCropEnabled() {
+    fun toggleSelectedLayerCropEnabled(enabled: Boolean? = null) {
         val selId = _document.value.selectedLayerId ?: return
         val target = findLayerRecursive(_document.value.layers, selId) ?: return
         if (target.locked) return
@@ -1656,7 +1658,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, selId) { layer ->
                     if (!layer.locked) {
-                        layer.withEffectToggles(cropEnabled = !layer.cropEnabled)
+                        layer.withEffectToggles(cropEnabled = enabled ?: !layer.cropEnabled)
                     } else layer
                 }
             )
