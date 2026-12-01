@@ -30,9 +30,12 @@ import com.example.model.LayerAccentStyle
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.ProjectDocument
+import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextCaseTransformer
 import com.example.model.TextLayer
+import com.example.model.ThreeDColorMode
+import com.example.model.ThreeDStyleType
 import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
 import com.example.ui.TransformLockState
@@ -1845,6 +1848,180 @@ class PixelForgeEngineTest {
             assertEquals(-0.20f, reopenedLayer.offsetYNorm, 0.001f)
             assertEquals(24f, reopenedLayer.accent.bgPadding, 0.001f)
             vm.projectRepository.deleteProject(projectId)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tightContourBackgroundHugsMultiLineGlyphsAndSupportsShrinkToZero() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            fun renderContourPixels(bgPadding: Float): Pair<android.graphics.Bitmap, Int> {
+                val layer = TextLayer(
+                    text = "ok\nsir please",
+                    fontId = repo.selectedFontId.value,
+                    fontSizeSp = 40f,
+                    colorArgb = 0xFF000000L,
+                    align = TextAlignOption.CENTER,
+                    accent = LayerAccentStyle(
+                        mode = LayerAccentMode.BACKGROUND,
+                        accentColorArgb = 0xFFFFFFFFL,
+                        bgCornerRadius = 14f,
+                        bgPadding = bgPadding
+                    )
+                )
+                val bmp = android.graphics.Bitmap.createBitmap(420, 260, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                canvas.translate(210f, 130f)
+                renderEngine.drawTextLayerOnCanvas(canvas, layer, 64f, 380f)
+                var whiteBgCount = 0
+                for (y in 0 until bmp.height) {
+                    for (x in 0 until bmp.width) {
+                        val px = bmp.getPixel(x, y)
+                        if (Color.alpha(px) > 128 && Color.red(px) > 200 && Color.green(px) > 200 && Color.blue(px) > 200) {
+                            whiteBgCount++
+                        }
+                    }
+                }
+                return bmp to whiteBgCount
+            }
+
+            val (tightBmp, tightCount) = renderContourPixels(0f)
+            val (defaultBmp, defaultCount) = renderContourPixels(12f)
+            val (largeBmp, largeCount) = renderContourPixels(32f)
+
+            // Verify shrinking to 0f clings tighter than default (fewer pixels), and expanding increases area
+            assertTrue("0f tight hug ($tightCount) must be smaller than default 12f ($defaultCount)", tightCount in 200 until defaultCount)
+            assertTrue("Expanded 32f ($largeCount) must be larger than default 12f ($defaultCount)", largeCount > defaultCount)
+
+            // Verify multi-line contour shape on "ok\nsir please":
+            // Top-row edges aligned above the wide ends of "sir please" must stay TRANSPARENT (not a giant rectangle box!)
+            var bottomLeftActiveX = Int.MAX_VALUE
+            var topActiveMinX = Int.MAX_VALUE
+            var firstOpaqueY = -1
+            var lastOpaqueY = -1
+            for (y in 0 until defaultBmp.height) {
+                for (x in 0 until defaultBmp.width) {
+                    if (Color.alpha(defaultBmp.getPixel(x, y)) > 150) {
+                        if (firstOpaqueY == -1) firstOpaqueY = y
+                        lastOpaqueY = y
+                    }
+                }
+            }
+            val topBandY = firstOpaqueY + 8
+            val botBandY = lastOpaqueY - 8
+            for (x in 0 until defaultBmp.width) {
+                if (Color.alpha(defaultBmp.getPixel(x, topBandY)) > 150) {
+                    topActiveMinX = minOf(topActiveMinX, x)
+                }
+                if (Color.alpha(defaultBmp.getPixel(x, botBandY)) > 150) {
+                    bottomLeftActiveX = minOf(bottomLeftActiveX, x)
+                }
+            }
+            assertTrue(
+                "Top narrow line ('ok') left edge ($topActiveMinX) must be significantly narrower than bottom wide line ('sir please') left edge ($bottomLeftActiveX)",
+                topActiveMinX > bottomLeftActiveX + 18
+            )
+
+            tightBmp.recycle()
+            defaultBmp.recycle()
+            largeBmp.recycle()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun threeDTextRendersDirectionalExtrusionAndGradientTwoColorMixing() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            fun render3DBitmap(
+                angleDeg: Float,
+                colorMode: ThreeDColorMode,
+                styleType: ThreeDStyleType
+            ): android.graphics.Bitmap {
+                val layer = TextLayer(
+                    text = "NICE",
+                    fontId = repo.selectedFontId.value,
+                    fontSizeSp = 44f,
+                    colorArgb = 0xFFFF6D1FL,
+                    accent = LayerAccentStyle(
+                        mode = LayerAccentMode.THREE_D,
+                        threeDType = styleType,
+                        threeDColorMode = colorMode,
+                        threeDDepth = 24f,
+                        threeDAngleDeg = angleDeg,
+                        threeDDarken = 0f,
+                        threeDColorArgb = 0xFF00AAFFL,
+                        threeDGradientEndArgb = 0xFFFF0088L,
+                        threeDOpacity = 1f
+                    )
+                )
+                val bmp = android.graphics.Bitmap.createBitmap(420, 260, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                canvas.translate(210f, 130f)
+                renderEngine.drawTextLayerOnCanvas(canvas, layer, 64f, 380f)
+                return bmp
+            }
+
+            // 1. Directional angle shifts 3D body bounds to the right (0°) vs left (180°)
+            val rightBmp = render3DBitmap(0f, ThreeDColorMode.SOLID, ThreeDStyleType.EXTRUDE)
+            val leftBmp = render3DBitmap(180f, ThreeDColorMode.SOLID, ThreeDStyleType.EXTRUDE)
+
+            var rightMaxX = 0
+            var leftMinX = leftBmp.width
+            for (y in 0 until rightBmp.height) {
+                for (x in 0 until rightBmp.width) {
+                    if (Color.alpha(rightBmp.getPixel(x, y)) > 80) rightMaxX = maxOf(rightMaxX, x)
+                    if (Color.alpha(leftBmp.getPixel(x, y)) > 80) leftMinX = minOf(leftMinX, x)
+                }
+            }
+            var leftMaxX = 0
+            for (y in 0 until leftBmp.height) {
+                for (x in 0 until leftBmp.width) {
+                    if (Color.alpha(leftBmp.getPixel(x, y)) > 80) leftMaxX = maxOf(leftMaxX, x)
+                }
+            }
+            assertTrue("Angle 0° should extrude further right ($rightMaxX) than 180° ($leftMaxX)", rightMaxX > leftMaxX + 10)
+            rightBmp.recycle()
+            leftBmp.recycle()
+
+            // 2. Gradient 2-color mixing contains magenta tail color (#FF0088) in addition to front cyan (#00AAFF) & face orange
+            val gradBmp = render3DBitmap(45f, ThreeDColorMode.GRADIENT, ThreeDStyleType.EXTRUDE)
+            var hasMagentaTail = false
+            for (y in 0 until gradBmp.height) {
+                for (x in 0 until gradBmp.width) {
+                    val px = gradBmp.getPixel(x, y)
+                    if (Color.alpha(px) > 180 && Color.red(px) > 180 && Color.green(px) < 60 && Color.blue(px) > 90) {
+                        hasMagentaTail = true
+                        break
+                    }
+                }
+                if (hasMagentaTail) break
+            }
+            gradBmp.recycle()
+            assertTrue("2-color Gradient 3D extrusion must render mixed back color pixels", hasMagentaTail)
+
+            // 3. Perspective & 3D Shadow render cleanly with visible pixels
+            val perspBmp = render3DBitmap(52f, ThreeDColorMode.AUTO, ThreeDStyleType.PERSPECTIVE)
+            val shBmp = render3DBitmap(52f, ThreeDColorMode.SOLID, ThreeDStyleType.SHADOW_3D)
+            var perspOpaque = 0
+            var shOpaque = 0
+            for (y in 0 until perspBmp.height step 2) {
+                for (x in 0 until perspBmp.width step 2) {
+                    if (Color.alpha(perspBmp.getPixel(x, y)) > 50) perspOpaque++
+                    if (Color.alpha(shBmp.getPixel(x, y)) > 20) shOpaque++
+                }
+            }
+            perspBmp.recycle()
+            shBmp.recycle()
+            assertTrue("Perspective 3D must render pixels", perspOpaque > 50)
+            assertTrue("3D Shadow must render pixels", shOpaque > 50)
         }
     }
 }

@@ -203,6 +203,8 @@ object LayerEffectsHelper {
                 accentBgPadPx.coerceAtLeast(0f) + 8f
             accent.mode == LayerAccentMode.SHADOW ->
                 accentShadowDistPx + accentShadowBlurPx * 1.45f + 8f
+            accent.mode == LayerAccentMode.THREE_D ->
+                (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
             else -> 0f
         }
         val pad = ceil(maxOf(strokePx * 1.35f, glowPad, accentPad)).coerceIn(0f, 320f)
@@ -432,6 +434,41 @@ object LayerEffectsHelper {
                         nomTop + accentShadowDistPx * 0.85f,
                         shadowPaint
                     )
+                }
+                LayerAccentMode.THREE_D -> {
+                    val depthPx = (accent.threeDDepth.coerceIn(0f, 140f) * effectScale)
+                    if (depthPx > 0.25f) {
+                        val rad = Math.toRadians(accent.threeDAngleDeg.toDouble())
+                        val dxUnit = Math.cos(rad).toFloat()
+                        val dyUnit = Math.sin(rad).toFloat()
+                        val steps = ceil((depthPx / 1.5f).toDouble()).toInt().coerceIn(6, 90)
+                        val blurPx = (accent.threeDBlur * effectScale).coerceIn(0f, 60f)
+                        val p3d = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            if (blurPx > 0.5f) {
+                                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+                            }
+                        }
+                        val c1 = accent.threeDColorArgb.toInt() or (0xFF shl 24)
+                        val c2 = accent.threeDGradientEndArgb.toInt() or (0xFF shl 24)
+                        for (i in steps downTo 1) {
+                            val t = i.toFloat() / steps.toFloat()
+                            val baseRgb = if (accent.threeDColorMode == com.example.model.ThreeDColorMode.GRADIENT) {
+                                androidx.core.graphics.ColorUtils.blendARGB(c1, c2, t)
+                            } else {
+                                c1
+                            }
+                            val shade = (accent.threeDDarken * (0.2f + 0.8f * t)).coerceIn(0f, 0.96f)
+                            val finalRgb = androidx.core.graphics.ColorUtils.blendARGB(baseRgb, Color.BLACK, shade)
+                            p3d.colorFilter = PorterDuffColorFilter(finalRgb, PorterDuff.Mode.SRC_IN)
+                            p3d.alpha = (accent.threeDOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                            canvas.drawBitmap(
+                                alphaMask,
+                                nomLeft + dxUnit * depthPx * t,
+                                nomTop + dyUnit * depthPx * t,
+                                p3d
+                            )
+                        }
+                    }
                 }
                 LayerAccentMode.NONE -> Unit
             }

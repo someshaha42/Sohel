@@ -106,7 +106,10 @@ enum class EyedropperTarget {
     FILTER_STROKE,
     FILTER_GLOW,
     FILTER_FILL,
-    FILTER_ACCENT
+    FILTER_ACCENT,
+    OUTLINE_3D_COLOR,
+    OUTLINE_3D_GRADIENT_END,
+    OUTLINE_3D_RIM
 }
 
 /**
@@ -629,6 +632,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             EyedropperTarget.FILTER_ACCENT -> {
                 updateSelectedLayerEffectStyle({ eff ->
                     eff.copy(accent = eff.accent.copy(accentColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.OUTLINE_3D_COLOR -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(threeDColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.OUTLINE_3D_GRADIENT_END -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(threeDGradientEndArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.OUTLINE_3D_RIM -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(threeDRimColorArgb = opaqueLong))
                 })
             }
             EyedropperTarget.NONE -> Unit

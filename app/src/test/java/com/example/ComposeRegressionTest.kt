@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ProjectEntity
@@ -1214,11 +1215,12 @@ class ComposeRegressionTest {
 
         val canvasAtRest = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
 
-        // 1. Outline tab shows ONLY Outline and Background (None and Shadow removed)
+        // 1. Outline tab shows Outline, Background, and 3D (None and Shadow remain excluded)
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
         val canvasDuringOutline = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
@@ -1303,8 +1305,8 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
 
         val bgLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(0f, bgLayer.accent.bgCornerRadius, 0.001f)
-        assertEquals(14f, bgLayer.accent.bgPadding, 0.001f)
+        assertEquals(14f, bgLayer.accent.bgCornerRadius, 0.001f)
+        assertEquals(12f, bgLayer.accent.bgPadding, 0.001f)
         composeRule.onNodeWithTag("outline_bg_radius_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_bg_size_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_bg_size_reset_button").performScrollTo().assertIsDisplayed()
@@ -1312,22 +1314,10 @@ class ComposeRegressionTest {
         assertEquals(0, composeRule.onAllNodesWithText("Left Padding").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Right Padding").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Opacity").fetchSemanticsNodes().size)
-        // Both Radius and Size start displaying "0"
-        assertTrue(composeRule.onAllNodesWithText("0").fetchSemanticsNodes().size >= 2)
         // Only ONE Reset button (strictly beside Size)
         assertEquals(1, composeRule.onAllNodesWithText("Reset").fetchSemanticsNodes().size)
 
-        // Swiping Background Size leftward cannot shrink below default 14f
-        composeRule.onNodeWithTag("outline_bg_size_slider").performTouchInput {
-            down(centerLeft)
-            moveBy(Offset(-80f, 0f))
-            up()
-        }
-        composeRule.waitForIdle()
-        val minBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(14f, minBg.accent.bgPadding, 0.001f)
-
-        // Adjusting Background Size larger works and Reset restores 0 (14f)
+        // Expanding Background Size larger works, shrinking leftward reaches tight 0f hug (< 12f), and Reset restores 12f
         composeRule.onNodeWithTag("outline_bg_size_slider").performTouchInput {
             down(center)
             moveBy(Offset(90f, 0f))
@@ -1335,12 +1325,22 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
         val enlargedBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Background Size slider must expand bgPadding beyond default 14f (was ${enlargedBg.accent.bgPadding})", enlargedBg.accent.bgPadding > 20f)
+        assertTrue("Background Size slider must expand bgPadding beyond default 12f (was ${enlargedBg.accent.bgPadding})", enlargedBg.accent.bgPadding > 20f)
+
+        composeRule.onNodeWithTag("outline_bg_size_slider").performScrollTo().performTouchInput {
+            down(center)
+            moveBy(Offset(-width.toFloat(), 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val minBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Background Size must shrink below default 12f (was ${minBg.accent.bgPadding})", minBg.accent.bgPadding < 12f)
+        assertEquals(0f, minBg.accent.bgPadding, 1.5f)
 
         composeRule.onNodeWithTag("outline_bg_size_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val resetBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(14f, resetBg.accent.bgPadding, 0.001f)
+        assertEquals(12f, resetBg.accent.bgPadding, 0.001f)
 
         // Adjusting Radius preserves Size (does not wipe or increase bgPadding)
         composeRule.onNodeWithTag("outline_bg_radius_slider").performScrollTo().performTouchInput {
@@ -1350,8 +1350,37 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
         val afterRadiusBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Radius slider must update bgCornerRadius", afterRadiusBg.accent.bgCornerRadius > 5f)
-        assertEquals(14f, afterRadiusBg.accent.bgPadding, 0.001f)
+        assertTrue("Radius slider must update bgCornerRadius", afterRadiusBg.accent.bgCornerRadius > 14f)
+        assertEquals(12f, afterRadiusBg.accent.bgPadding, 0.001f)
+
+        // Back to Outline mode list, open 3D option and verify type/depth/angle/darken/color+gradient controls
+        composeRule.onNodeWithTag("outline_detail_back_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        val threeDLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(LayerAccentMode.THREE_D, threeDLayer.accent.mode)
+        composeRule.onNodeWithTag("outline_3d_type_extrude").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_type_perspective").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val perspLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(com.example.model.ThreeDStyleType.PERSPECTIVE, perspLayer.accent.threeDType)
+        composeRule.onNodeWithTag("outline_3d_depth_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_angle_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_darken_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_color_mode_gradient").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_3d_gradient_preview").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_mix_color_palette").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_mix_color_eyedropper").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_perspective_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_opacity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_blur_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_rim_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val reset3d = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(com.example.model.ThreeDStyleType.EXTRUDE, reset3d.accent.threeDType)
 
         // Ensure checkerboard grid is never rendered on Editor canvas
         assertFalse(vm.document.value.background.checkerboardPreviewEnabled)

@@ -307,7 +307,23 @@ enum class LayerAccentMode(val label: String) {
     REVERSE_OUTLINE("Reverse Outline"),
     BACKGROUND("Background"),
     REVERSE_BACKGROUND("Reverse Background"),
-    SHADOW("Shadow")
+    SHADOW("Shadow"),
+    THREE_D("3D")
+}
+
+@Serializable
+enum class ThreeDStyleType(val label: String) {
+    EXTRUDE("Oblique"),
+    PERSPECTIVE("Perspective"),
+    SHADOW_3D("3D Shadow"),
+    STACKED("Stacked")
+}
+
+@Serializable
+enum class ThreeDColorMode(val label: String) {
+    AUTO("Auto"),
+    SOLID("Color"),
+    GRADIENT("Gradient")
 }
 
 @Serializable
@@ -316,15 +332,27 @@ data class LayerAccentStyle(
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
     val accentOpacity: Float = 1f,
-    val bgCornerRadius: Float = 16f,
-    val bgPadding: Float = 14f,
+    val bgCornerRadius: Float = 14f,
+    val bgPadding: Float = 12f,
     val bgPaddingLeft: Float? = null,
     val bgPaddingRight: Float? = null,
     val bgPaddingTop: Float? = null,
     val bgPaddingBottom: Float? = null,
     val shadowBlur: Float = 12f,
     val shadowDistance: Float = 10f,
-    val shadowSpread: Float = 0f
+    val shadowSpread: Float = 0f,
+    val threeDType: ThreeDStyleType = ThreeDStyleType.EXTRUDE,
+    val threeDColorMode: ThreeDColorMode = ThreeDColorMode.SOLID,
+    val threeDDepth: Float = 20f,
+    val threeDAngleDeg: Float = 52f,
+    val threeDDarken: Float = 0.25f,
+    val threeDColorArgb: Long = 0xFF1A1A1AL,
+    val threeDGradientEndArgb: Long = 0xFF000000L,
+    val threeDOpacity: Float = 1f,
+    val threeDBlur: Float = 0f,
+    val threeDPerspective: Float = 0.40f,
+    val threeDRimWidth: Float = 0f,
+    val threeDRimColorArgb: Long = 0xFF000000L
 ) {
     val effectiveBgPaddingLeft: Float get() = bgPaddingLeft ?: bgPadding
     val effectiveBgPaddingRight: Float get() = bgPaddingRight ?: bgPadding

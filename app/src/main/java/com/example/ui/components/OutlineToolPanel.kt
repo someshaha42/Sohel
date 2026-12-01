@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,9 +26,11 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,30 +56,45 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
 import com.example.model.LayerEffectStyle
 import com.example.model.TextLayer
+import com.example.model.ThreeDColorMode
+import com.example.model.ThreeDStyleType
 import com.example.ui.EyedropperTarget
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-private const val DEFAULT_OUTLINE_BG_SIZE = 14f
-private const val MIN_OUTLINE_BG_SIZE = 14f
-private const val MAX_OUTLINE_BG_SIZE = 154f
-private const val MAX_OUTLINE_BG_EXTRA_SIZE = 140f
+private const val DEFAULT_OUTLINE_BG_SIZE = 12f
+private const val DEFAULT_OUTLINE_BG_CORNER = 14f
+private const val MIN_OUTLINE_BG_SIZE = 0f
+private const val MAX_OUTLINE_BG_SIZE = 120f
 
 private val OUTLINE_TAB_MODES = listOf(
     LayerAccentMode.OUTLINE,
-    LayerAccentMode.BACKGROUND
+    LayerAccentMode.BACKGROUND,
+    LayerAccentMode.THREE_D
 )
+
+private val QUICK_3D_ANGLES = listOf(45f, 90f, 135f, 225f, 315f)
+
+private enum class OutlinePaletteTarget {
+    ACCENT,
+    THREE_D_COLOR_1,
+    THREE_D_COLOR_2,
+    THREE_D_RIM
+}
 
 @Composable
 fun OutlineToolPanel(
@@ -108,55 +126,53 @@ fun OutlineToolPanel(
         else -> currentAccent.mode
     }
     var isEditingDetail by remember(selectedTextLayer.id) { mutableStateOf(false) }
-    var showColorPalette by remember(selectedTextLayer.id) { mutableStateOf(false) }
+    var activePaletteTarget by remember(selectedTextLayer.id) { mutableStateOf<OutlinePaletteTarget?>(null) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
             .testTag("outline_tool_panel"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE || activeUiMode == LayerAccentMode.BACKGROUND
+        val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE ||
+            activeUiMode == LayerAccentMode.BACKGROUND ||
+            activeUiMode == LayerAccentMode.THREE_D
         if (!isEditingDetail || !isSupportedOutlineTabMode) {
-            val rows = remember { OUTLINE_TAB_MODES.chunked(2) }
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                rows.forEach { rowModes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowModes.forEach { mode ->
-                            val isSelected = activeUiMode == mode
-                            OutlineModeCard(
-                                mode = mode,
-                                selected = isSelected,
-                                onClick = {
-                                    if (!isSelected) {
-                                        onUpdateEffectStyleTransient { prev ->
-                                            prev.copy(accent = defaultOutlineTabAccent(mode))
-                                        }
-                                        onEndTransaction()
-                                    }
-                                    isEditingDetail = true
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                OUTLINE_TAB_MODES.forEach { mode ->
+                    val isSelected = activeUiMode == mode
+                    OutlineModeCard(
+                        mode = mode,
+                        selected = isSelected,
+                        onClick = {
+                            if (!isSelected) {
+                                onUpdateEffectStyleTransient { prev ->
+                                    prev.copy(accent = defaultOutlineTabAccent(mode))
+                                }
+                                onEndTransaction()
+                            }
+                            isEditingDetail = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         } else {
-            val modeTitle = if (activeUiMode == LayerAccentMode.BACKGROUND) "Background" else "Outline"
+            val modeTitle = when (activeUiMode) {
+                LayerAccentMode.BACKGROUND -> "Background"
+                LayerAccentMode.THREE_D -> "3D"
+                else -> "Outline"
+            }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("outline_detail_controls"),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -214,6 +230,24 @@ fun OutlineToolPanel(
                                 }
                             },
                             onCommit = onEndTransaction
+                        )
+
+                        Text(
+                            text = "Color",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlineColorSwatchesRow(
+                            selectedArgb = currentAccent.accentColorArgb,
+                            tagPrefix = "outline_color",
+                            onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.ACCENT },
+                            onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.FILTER_ACCENT) },
+                            onSelectColor = { c ->
+                                onUpdateEffectStyleTransient { prev ->
+                                    prev.copy(accent = prev.accent.copy(accentColorArgb = c))
+                                }
+                                onEndTransaction()
+                            }
                         )
                     }
 
@@ -275,40 +309,413 @@ fun OutlineToolPanel(
                             },
                             onCommit = onEndTransaction
                         )
+
+                        Text(
+                            text = "Color",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlineColorSwatchesRow(
+                            selectedArgb = currentAccent.accentColorArgb,
+                            tagPrefix = "outline_color",
+                            onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.ACCENT },
+                            onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.FILTER_ACCENT) },
+                            onSelectColor = { c ->
+                                onUpdateEffectStyleTransient { prev ->
+                                    prev.copy(accent = prev.accent.copy(accentColorArgb = c))
+                                }
+                                onEndTransaction()
+                            }
+                        )
+                    }
+
+                    LayerAccentMode.THREE_D -> {
+                        ThreeDControlsSection(
+                            accent = currentAccent,
+                            onUpdateAccent = { updater ->
+                                onUpdateEffectStyleTransient { prev ->
+                                    prev.copy(accent = updater(prev.accent).copy(mode = LayerAccentMode.THREE_D))
+                                }
+                            },
+                            onCommit = onEndTransaction,
+                            onOpenPalette = { target -> activePaletteTarget = target },
+                            onLaunchEyedropper = onLaunchEyedropper
+                        )
                     }
                 }
-
-                Text(
-                    text = "Color",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                OutlineColorSwatchesRow(
-                    selectedArgb = currentAccent.accentColorArgb,
-                    onOpenPalette = { showColorPalette = true },
-                    onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.FILTER_ACCENT) },
-                    onSelectColor = { c ->
-                        onUpdateEffectStyleTransient { prev ->
-                            prev.copy(accent = prev.accent.copy(accentColorArgb = c))
-                        }
-                        onEndTransaction()
-                    }
-                )
             }
         }
     }
 
-    if (showColorPalette) {
+    val paletteTarget = activePaletteTarget
+    if (paletteTarget != null) {
+        val initialSeed = when (paletteTarget) {
+            OutlinePaletteTarget.ACCENT -> currentAccent.accentColorArgb
+            OutlinePaletteTarget.THREE_D_COLOR_1 -> currentAccent.threeDColorArgb
+            OutlinePaletteTarget.THREE_D_COLOR_2 -> currentAccent.threeDGradientEndArgb
+            OutlinePaletteTarget.THREE_D_RIM -> currentAccent.threeDRimColorArgb
+        }
         ColorPalettePickerDialog(
-            initialArgb = currentAccent.accentColorArgb,
+            initialArgb = initialSeed,
             onColorSelected = { chosenArgb ->
                 onUpdateEffectStyleTransient { prev ->
-                    prev.copy(accent = prev.accent.copy(accentColorArgb = chosenArgb))
+                    val nextAccent = when (paletteTarget) {
+                        OutlinePaletteTarget.ACCENT -> prev.accent.copy(accentColorArgb = chosenArgb)
+                        OutlinePaletteTarget.THREE_D_COLOR_1 -> prev.accent.copy(threeDColorArgb = chosenArgb)
+                        OutlinePaletteTarget.THREE_D_COLOR_2 -> prev.accent.copy(threeDGradientEndArgb = chosenArgb)
+                        OutlinePaletteTarget.THREE_D_RIM -> prev.accent.copy(threeDRimColorArgb = chosenArgb)
+                    }
+                    prev.copy(accent = nextAccent)
                 }
                 onEndTransaction()
-                showColorPalette = false
+                activePaletteTarget = null
             },
-            onDismiss = { showColorPalette = false }
+            onDismiss = { activePaletteTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun ThreeDControlsSection(
+    accent: LayerAccentStyle,
+    onUpdateAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit,
+    onCommit: () -> Unit,
+    onOpenPalette: (OutlinePaletteTarget) -> Unit,
+    onLaunchEyedropper: (EyedropperTarget) -> Unit
+) {
+    val styleColors = StudioStyleTheme.colors
+
+    // 1. 3D Shadow Type selector pills
+    Text(
+        text = "3D Type",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ThreeDStyleType.entries.forEach { styleType ->
+            val selected = accent.threeDType == styleType
+            ThreeDPillChip(
+                label = styleType.label,
+                selected = selected,
+                tag = "outline_3d_type_${styleType.name.lowercase()}",
+                onClick = {
+                    onUpdateAccent { it.copy(threeDType = styleType) }
+                    onCommit()
+                }
+            )
+        }
+    }
+
+    // 2. Depth slider
+    ThreeDSliderRow(
+        label = "Depth",
+        valueText = "${accent.threeDDepth.roundToInt()}",
+        value = accent.threeDDepth.coerceIn(0f, 120f),
+        valueRange = 0f..120f,
+        sliderTag = "outline_3d_depth_slider",
+        onValueChange = { d -> onUpdateAccent { it.copy(threeDDepth = d) } },
+        onCommit = onCommit
+    )
+
+    // 3. Angle slider + quick-direction chips
+    ThreeDSliderRow(
+        label = "Angle",
+        valueText = "${accent.threeDAngleDeg.roundToInt()}°",
+        value = accent.threeDAngleDeg.coerceIn(0f, 360f),
+        valueRange = 0f..360f,
+        sliderTag = "outline_3d_angle_slider",
+        onValueChange = { a -> onUpdateAccent { it.copy(threeDAngleDeg = a) } },
+        onCommit = onCommit
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        QUICK_3D_ANGLES.forEach { presetDeg ->
+            val selected = abs(accent.threeDAngleDeg - presetDeg) < 2f
+            ThreeDPillChip(
+                label = "${presetDeg.roundToInt()}°",
+                selected = selected,
+                tag = "outline_3d_angle_preset_${presetDeg.roundToInt()}",
+                onClick = {
+                    onUpdateAccent { it.copy(threeDAngleDeg = presetDeg) }
+                    onCommit()
+                }
+            )
+        }
+    }
+
+    // 4. Darken slider
+    ThreeDSliderRow(
+        label = "Darken",
+        valueText = "${(accent.threeDDarken * 100f).roundToInt()}%",
+        value = accent.threeDDarken.coerceIn(0f, 1f),
+        valueRange = 0f..1f,
+        sliderTag = "outline_3d_darken_slider",
+        onValueChange = { dk -> onUpdateAccent { it.copy(threeDDarken = dk) } },
+        onCommit = onCommit
+    )
+
+    // 5. Color Mode selector (Auto / Solid Color / Gradient 2-Color Mixing)
+    Text(
+        text = "Shadow Color",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ThreeDColorMode.entries.forEach { mode ->
+            val selected = accent.threeDColorMode == mode
+            ThreeDPillChip(
+                label = if (mode == ThreeDColorMode.GRADIENT) "2-Color Mix" else mode.label,
+                selected = selected,
+                tag = "outline_3d_color_mode_${mode.name.lowercase()}",
+                onClick = {
+                    onUpdateAccent { it.copy(threeDColorMode = mode) }
+                    onCommit()
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    when (accent.threeDColorMode) {
+        ThreeDColorMode.AUTO -> {
+            Text(
+                text = "Auto-darkens your text color smoothly across the 3D depth.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        ThreeDColorMode.SOLID -> {
+            OutlineColorSwatchesRow(
+                selectedArgb = accent.threeDColorArgb,
+                tagPrefix = "outline_color",
+                onOpenPalette = { onOpenPalette(OutlinePaletteTarget.THREE_D_COLOR_1) },
+                onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.OUTLINE_3D_COLOR) },
+                onSelectColor = { c ->
+                    onUpdateAccent { it.copy(threeDColorArgb = c) }
+                    onCommit()
+                }
+            )
+        }
+        ThreeDColorMode.GRADIENT -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(accent.threeDColorArgb.toInt()),
+                                Color(accent.threeDGradientEndArgb.toInt())
+                            )
+                        )
+                    )
+                    .border(1.dp, styleColors.glassBorderSubtle, RoundedCornerShape(999.dp))
+                    .testTag("outline_3d_gradient_preview")
+            )
+            Text(
+                text = "Mix Color 1 (Front)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlineColorSwatchesRow(
+                selectedArgb = accent.threeDColorArgb,
+                tagPrefix = "outline_color",
+                onOpenPalette = { onOpenPalette(OutlinePaletteTarget.THREE_D_COLOR_1) },
+                onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.OUTLINE_3D_COLOR) },
+                onSelectColor = { c ->
+                    onUpdateAccent { it.copy(threeDColorArgb = c) }
+                    onCommit()
+                }
+            )
+            Text(
+                text = "Mix Color 2 (Back)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlineColorSwatchesRow(
+                selectedArgb = accent.threeDGradientEndArgb,
+                tagPrefix = "outline_3d_mix_color",
+                onOpenPalette = { onOpenPalette(OutlinePaletteTarget.THREE_D_COLOR_2) },
+                onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.OUTLINE_3D_GRADIENT_END) },
+                onSelectColor = { c ->
+                    onUpdateAccent { it.copy(threeDGradientEndArgb = c) }
+                    onCommit()
+                }
+            )
+        }
+    }
+
+    // 6. Trending controls: Perspective Taper (when Perspective), Opacity, Softness/Blur, Edge Rim Stroke
+    if (accent.threeDType == ThreeDStyleType.PERSPECTIVE) {
+        ThreeDSliderRow(
+            label = "Perspective Taper",
+            valueText = "${(accent.threeDPerspective * 100f).roundToInt()}%",
+            value = accent.threeDPerspective.coerceIn(0f, 1f),
+            valueRange = 0f..1f,
+            sliderTag = "outline_3d_perspective_slider",
+            onValueChange = { p -> onUpdateAccent { it.copy(threeDPerspective = p) } },
+            onCommit = onCommit
+        )
+    }
+
+    ThreeDSliderRow(
+        label = "Opacity",
+        valueText = "${(accent.threeDOpacity * 100f).roundToInt()}%",
+        value = accent.threeDOpacity.coerceIn(0f, 1f),
+        valueRange = 0f..1f,
+        sliderTag = "outline_3d_opacity_slider",
+        onValueChange = { op -> onUpdateAccent { it.copy(threeDOpacity = op) } },
+        onCommit = onCommit
+    )
+
+    ThreeDSliderRow(
+        label = "Softness",
+        valueText = "${accent.threeDBlur.roundToInt()}",
+        value = accent.threeDBlur.coerceIn(0f, 36f),
+        valueRange = 0f..36f,
+        sliderTag = "outline_3d_blur_slider",
+        onValueChange = { b -> onUpdateAccent { it.copy(threeDBlur = b) } },
+        onCommit = onCommit
+    )
+
+    ThreeDSliderRow(
+        label = "Edge Rim",
+        valueText = "${accent.threeDRimWidth.roundToInt()}",
+        value = accent.threeDRimWidth.coerceIn(0f, 12f),
+        valueRange = 0f..12f,
+        sliderTag = "outline_3d_rim_slider",
+        onValueChange = { rw -> onUpdateAccent { it.copy(threeDRimWidth = rw) } },
+        onCommit = onCommit
+    )
+
+    if (accent.threeDRimWidth > 0.2f) {
+        Text(
+            text = "Rim Color",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlineColorSwatchesRow(
+            selectedArgb = accent.threeDRimColorArgb,
+            tagPrefix = "outline_3d_rim_color",
+            onOpenPalette = { onOpenPalette(OutlinePaletteTarget.THREE_D_RIM) },
+            onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.OUTLINE_3D_RIM) },
+            onSelectColor = { c ->
+                onUpdateAccent { it.copy(threeDRimColorArgb = c) }
+                onCommit()
+            }
+        )
+    }
+
+    OutlinedButton(
+        onClick = {
+            onUpdateAccent { defaultOutlineTabAccent(LayerAccentMode.THREE_D) }
+            onCommit()
+        },
+        shape = RoundedCornerShape(999.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("outline_3d_reset_button")
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = "Reset 3D",
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("Reset 3D", fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ThreeDPillChip(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val style = StudioStyleTheme.colors
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MinimalistRoyalBlue)
+                } else {
+                    Modifier.neumorphicRecessed(
+                        cornerRadius = 999.dp,
+                        surfaceOverride = style.neuRecessed
+                    )
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ThreeDSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    sliderTag: String,
+    onValueChange: (Float) -> Unit,
+    onCommit: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = { onValueChange(it.coerceIn(valueRange.start, valueRange.endInclusive)) },
+            onValueChangeFinished = onCommit,
+            valueRange = valueRange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(sliderTag)
         )
     }
 }
@@ -325,12 +732,27 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
             mode = LayerAccentMode.BACKGROUND,
             accentColorArgb = 0xFF000000L,
             accentOpacity = 1f,
-            bgCornerRadius = 0f,
+            bgCornerRadius = DEFAULT_OUTLINE_BG_CORNER,
             bgPadding = DEFAULT_OUTLINE_BG_SIZE,
             bgPaddingLeft = null,
             bgPaddingRight = null,
             bgPaddingTop = null,
             bgPaddingBottom = null
+        )
+        LayerAccentMode.THREE_D -> LayerAccentStyle(
+            mode = LayerAccentMode.THREE_D,
+            threeDType = ThreeDStyleType.EXTRUDE,
+            threeDColorMode = ThreeDColorMode.SOLID,
+            threeDDepth = 20f,
+            threeDAngleDeg = 52f,
+            threeDDarken = 0.25f,
+            threeDColorArgb = 0xFF1A1A1AL,
+            threeDGradientEndArgb = 0xFF0A3D91L,
+            threeDOpacity = 1f,
+            threeDBlur = 0f,
+            threeDPerspective = 0.40f,
+            threeDRimWidth = 0f,
+            threeDRimColorArgb = 0xFF000000L
         )
         else -> LayerAccentStyle(mode = LayerAccentMode.NONE)
     }
@@ -343,8 +765,8 @@ private fun BackgroundSizeSliderRow(
     onReset: () -> Unit,
     onCommit: () -> Unit
 ) {
-    val clampedExtra = (value - DEFAULT_OUTLINE_BG_SIZE).coerceIn(0f, MAX_OUTLINE_BG_EXTRA_SIZE)
-    val isAtDefault = clampedExtra < 0.5f
+    val clampedSize = value.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE)
+    val isAtDefault = abs(clampedSize - DEFAULT_OUTLINE_BG_SIZE) < 0.5f
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -362,7 +784,7 @@ private fun BackgroundSizeSliderRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "${clampedExtra.roundToInt()}",
+                    text = "${clampedSize.roundToInt()}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -384,14 +806,12 @@ private fun BackgroundSizeSliderRow(
             }
         }
         Slider(
-            value = clampedExtra,
-            onValueChange = { extra ->
-                val clamped = extra.coerceIn(0f, MAX_OUTLINE_BG_EXTRA_SIZE)
-                val targetPadding = if (clamped < 0.5f) DEFAULT_OUTLINE_BG_SIZE else DEFAULT_OUTLINE_BG_SIZE + clamped
-                onValueChange(targetPadding)
+            value = clampedSize,
+            onValueChange = { next ->
+                onValueChange(next.coerceIn(MIN_OUTLINE_BG_SIZE, MAX_OUTLINE_BG_SIZE))
             },
             onValueChangeFinished = onCommit,
-            valueRange = 0f..MAX_OUTLINE_BG_EXTRA_SIZE,
+            valueRange = MIN_OUTLINE_BG_SIZE..MAX_OUTLINE_BG_SIZE,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("outline_bg_size_slider")
@@ -446,6 +866,7 @@ private fun SmoothHorizontalSliderRow(
 @Composable
 private fun OutlineColorSwatchesRow(
     selectedArgb: Long,
+    tagPrefix: String,
     onOpenPalette: () -> Unit,
     onLaunchEyedropper: () -> Unit,
     onSelectColor: (Long) -> Unit
@@ -465,7 +886,7 @@ private fun OutlineColorSwatchesRow(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(1.5.dp, StudioAzure, CircleShape)
                 .clickable(onClick = onLaunchEyedropper)
-                .testTag("outline_color_eyedropper"),
+                .testTag("${tagPrefix}_eyedropper"),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -486,7 +907,7 @@ private fun OutlineColorSwatchesRow(
                 )
                 .border(1.5.dp, Color.White, CircleShape)
                 .clickable(onClick = onOpenPalette)
-                .testTag("outline_color_palette"),
+                .testTag("${tagPrefix}_palette"),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -516,7 +937,7 @@ private fun OutlineColorSwatchesRow(
                             shape = CircleShape
                         )
                         .clickable { onSelectColor(argb) }
-                        .testTag("outline_color_swatch_$idx")
+                        .testTag("${tagPrefix}_swatch_$idx")
                 )
             }
         }
@@ -544,7 +965,7 @@ private fun OutlineModeCard(
                 borderWidth = if (selected) 1.75.dp else 1.dp
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
             .semantics { contentDescription = mode.label }
             .testTag("outline_mode_card_${mode.name.lowercase()}"),
         contentAlignment = Alignment.Center
@@ -554,42 +975,44 @@ private fun OutlineModeCard(
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "Outline",
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.Black,
+                        maxLines = 1,
                         style = MaterialTheme.typography.titleMedium.copy(
                             drawStyle = Stroke(width = 6f, join = StrokeJoin.Round)
                         )
                     )
                     Text(
                         text = "Outline",
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
             }
             LayerAccentMode.BACKGROUND -> {
                 val textMeasurer = rememberTextMeasurer()
                 val labelStyle = TextStyle(
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF14161A),
                     textAlign = TextAlign.Center
                 )
                 val topMeasured = remember(textMeasurer) {
-                    textMeasurer.measure("Text", style = labelStyle)
+                    textMeasurer.measure("ok", style = labelStyle)
                 }
                 val botMeasured = remember(textMeasurer) {
-                    textMeasurer.measure("Background", style = labelStyle)
+                    textMeasurer.measure("sir please", style = labelStyle)
                 }
                 Box(contentAlignment = Alignment.Center) {
                     Canvas(modifier = Modifier.matchParentSize()) {
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
-                        val padX = 9.dp.toPx()
-                        val padY = 4.dp.toPx()
+                        val padX = 7.dp.toPx()
+                        val padY = 3.5.dp.toPx()
                         val topW = topMeasured.size.width.toFloat()
                         val topH = topMeasured.size.height.toFloat()
                         val botW = botMeasured.size.width.toFloat()
@@ -620,16 +1043,38 @@ private fun OutlineModeCard(
                         }
                         val pillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                             color = android.graphics.Color.WHITE
-                            pathEffect = android.graphics.CornerPathEffect(6.dp.toPx())
+                            pathEffect = android.graphics.CornerPathEffect(5.dp.toPx())
                         }
                         drawIntoCanvas { canvas ->
                             canvas.nativeCanvas.drawPath(unionPath, pillPaint)
                         }
                     }
                     Text(
-                        text = "Text\nBackground",
+                        text = "ok\nsir please",
                         style = labelStyle,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            LayerAccentMode.THREE_D -> {
+                Box(contentAlignment = Alignment.Center) {
+                    for (step in 5 downTo 1) {
+                        Text(
+                            text = "3D",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0A0D14),
+                            modifier = Modifier.offset(
+                                x = (step * 0.8f).dp,
+                                y = (step * 0.8f).dp
+                            )
+                        )
+                    }
+                    Text(
+                        text = "3D",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFFF6D1F)
                     )
                 }
             }

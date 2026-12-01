@@ -1674,6 +1674,8 @@ private fun RenderCanvasLayerNode(
                                 com.example.model.LayerAccentMode.BACKGROUND,
                                 com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                                 com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                                com.example.model.LayerAccentMode.THREE_D ->
+                                    layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                 com.example.model.LayerAccentMode.NONE -> 0f
                             }
                             (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
@@ -2521,6 +2523,8 @@ private fun renderGroupChildToAndroidCanvas(
                         com.example.model.LayerAccentMode.BACKGROUND,
                         com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                         com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                        com.example.model.LayerAccentMode.THREE_D ->
+                            layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                         com.example.model.LayerAccentMode.NONE -> 0f
                     }
                     (rawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 360)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -827,6 +828,35 @@ fun FilterToolPanel(
                                     modifier = Modifier.testTag("accent_shadow_blur_slider")
                                 )
                             }
+                            LayerAccentMode.THREE_D -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Depth",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${currentAccent.threeDDepth.roundToInt()}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Slider(
+                                    value = currentAccent.threeDDepth.coerceIn(0f, 120f),
+                                    onValueChange = { d ->
+                                        onUpdateEffectStyleTransient { prev ->
+                                            prev.copy(accent = prev.accent.copy(threeDDepth = d))
+                                        }
+                                    },
+                                    onValueChangeFinished = onEndTransaction,
+                                    valueRange = 0f..120f,
+                                    modifier = Modifier.testTag("accent_3d_depth_slider")
+                                )
+                            }
                             LayerAccentMode.NONE -> Unit
                         }
 
@@ -956,6 +986,13 @@ private fun defaultAccentForMode(mode: LayerAccentMode): LayerAccentStyle {
             accentColorArgb = 0xDD000000L,
             shadowBlur = 12f,
             shadowDistance = 10f
+        )
+        LayerAccentMode.THREE_D -> LayerAccentStyle(
+            mode = LayerAccentMode.THREE_D,
+            threeDDepth = 20f,
+            threeDAngleDeg = 52f,
+            threeDDarken = 0.25f,
+            threeDColorArgb = 0xFF1A1A1AL
         )
     }
 }
@@ -1133,6 +1170,23 @@ private fun AccentPresetCard(
                         )
                     )
                 )
+            }
+            LayerAccentMode.THREE_D -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "3D",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0A0D14),
+                        modifier = Modifier.offset(x = 2.5.dp, y = 2.5.dp)
+                    )
+                    Text(
+                        text = "3D",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFFF6D1F)
+                    )
+                }
             }
         }
 

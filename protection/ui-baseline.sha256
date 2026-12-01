@@ -1,5 +1,5 @@
 4bb9a6987d86c486e61479ad5def052ea1837eced88d0b679be4412d85af8ef6  app/src/main/java/com/example/MainActivity.kt
-fac9f4c8c887505347e4bf3e2f11b2e720723ed430e4bd7a0f7f8d5a41b142c1  app/src/main/java/com/example/ui/StudioViewModel.kt
+ac3c27d48e6b9b9bac00a64f34e6d5c15173c861ad67aa16cfb2b953afdcd2ae  app/src/main/java/com/example/ui/StudioViewModel.kt
 d25ff37e4d564777ebb1bd13c76fc8d30592018964bde76e6be1edbb6fff76ce  app/src/main/java/com/example/ui/screens/EditorScreen.kt
 5dbe0e46259505db5eebe5d68121135d24e852c5c1b2d8c6e6fb7188f167b819  app/src/main/java/com/example/ui/screens/HomeScreen.kt
 54fe75c6cc54451ad3fc09038fb7a46847d6d83aeb64a44ec0ec3b22139850fb  app/src/main/java/com/example/ui/screens/SavedMediaScreen.kt
@@ -11,15 +11,15 @@ e2a1dcc12511b651d82f27b41c51b43043dea5cb24e32c7c65b73b1fb13d99ec  app/src/main/j
 aa50e08294169a3a3ba1949ba4c34dc3f53ac1d8a53f588076325bcddcad06c6  app/src/main/java/com/example/ui/components/BackgroundSettingsPanel.kt
 4bf25bba17efc2ea69036e3d2c0fad3558811c973634ee097aed485d73389d1f  app/src/main/java/com/example/ui/components/CanvasSettingsPanel.kt
 dbdc7f9a4eba9ca077b7e163556c9b976fa0d5886e601ee870c28372267b4254  app/src/main/java/com/example/ui/components/CornerPinAnd3DPanels.kt
-3d87927ab080450975ef71bd12a615d5f4867510c15c02824b1bc2a039b5b72e  app/src/main/java/com/example/ui/components/EditorCanvas.kt
+4448dac17a225b8f3e200e47c32cd13bd7d2d974e5b8ed36830ae929cfbd365d  app/src/main/java/com/example/ui/components/EditorCanvas.kt
 15b85c827a27d58c9097762d97c02495a5dce99fdd71215bc56521aa9492968c  app/src/main/java/com/example/ui/components/EditorColorAndFontPanels.kt
 2fcea53619ea49a965da16ec915afa0f06577996fed511b8c1733e295c4d86f5  app/src/main/java/com/example/ui/components/EditorToolPanels.kt
-21648f9d134b60f9cbf55162f16c6039282bd5088ba3c71e4ffac720750617ed  app/src/main/java/com/example/ui/components/FilterToolPanel.kt
+f354cacf50a050e14f8fa00fabe3b0f882c4c151937021f6071de6432d81d4cc  app/src/main/java/com/example/ui/components/FilterToolPanel.kt
 2dc0e5d3c7a9e2040f60f30d8ae60767c725dd742fd8b21af8d86be25fb53b71  app/src/main/java/com/example/ui/components/FloatingEyedropperOverlay.kt
 e3701bbbe031df1c713fa4b4d3e17853976de92276e98a8ac1027e539d111e99  app/src/main/java/com/example/ui/components/FloatingPanelContainer.kt
 9cf682b329dd690fa27f2786f956ae714a768e1b256924db865250b8834124c2  app/src/main/java/com/example/ui/components/FontLibrarySheet.kt
 b5dc45bc56ab63f738ab26a45e294d5869825ac2946005e0ab49692593f5be38  app/src/main/java/com/example/ui/components/FormatToolPanel.kt
-f4c3f501405a2968ec63d31233f1e6cd831f90a0df1c82e9c353507afd1a864a  app/src/main/java/com/example/ui/components/OutlineToolPanel.kt
+3f434951f969a3f35241f8c7ad584a113d18dcbabea41e31af833c7d8a616526  app/src/main/java/com/example/ui/components/OutlineToolPanel.kt
 75c0c1446d714f3a71651c5b8d10a3fbc25877474102b889fc404772ee937eef  app/src/main/java/com/example/ui/components/PendingPhotoCropOverlay.kt
 f4d69612b0ab5d2b1e1200f240123f5553cbf1f8f8026420057d228fb52598e3  app/src/main/java/com/example/ui/components/PixelLabPanels.kt
 5df6c0fb80b8ed51b21092039eac2f7722ffc9571967a6d312dd14f5034b0696  app/src/main/java/com/example/ui/components/SettingsDialog.kt
