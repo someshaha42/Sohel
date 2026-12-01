@@ -505,10 +505,13 @@ private fun FontDetailZoomDialog(
                         color = StudioTeal
                     )
                 }
-                Slider(
+                InfiniteSlider(
                     value = zoomPercent,
                     onValueChange = { zoomPercent = it },
-                    valueRange = 100f..2000f,
+                    label = "Zoom",
+                    minValue = 100f,
+                    maxValue = 2000f,
+                    sensitivityPerFullSwipe = 1000f,
                     modifier = Modifier.testTag("font_detail_zoom_slider")
                 )
                 Row(

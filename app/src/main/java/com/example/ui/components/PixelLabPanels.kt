@@ -364,10 +364,13 @@ fun PixelLabElementsPanel(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Slider(
+                    InfiniteSlider(
                         value = shapeStrokeWidth,
                         onValueChange = { shapeStrokeWidth = it },
-                        valueRange = 0f..36f,
+                        label = "Stroke",
+                        minValue = 0f,
+                        maxValue = 36f,
+                        sensitivityPerFullSwipe = 36f,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("shape_stroke_slider")
@@ -467,10 +470,13 @@ fun PixelLabElementsPanel(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Slider(
+                    InfiniteSlider(
                         value = drawBrushSizePx,
                         onValueChange = onSetDrawSize,
-                        valueRange = 4f..64f,
+                        label = "Size",
+                        minValue = 4f,
+                        maxValue = 64f,
+                        sensitivityPerFullSwipe = 60f,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("draw_size_slider")
@@ -873,13 +879,16 @@ fun PixelLabBackgroundPanel(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
-                    Slider(
+                    InfiniteSlider(
                         value = background.checkerboardOpacity,
                         onValueChange = { op ->
                             onUpdateBackgroundTransient { it.copy(mode = BackgroundMode.TRANSPARENT, checkerboardOpacity = op) }
                         },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = 0.1f..1f,
+                        label = "Grid Opacity",
+                        minValue = 0.1f,
+                        maxValue = 1f,
+                        sensitivityPerFullSwipe = 0.9f,
                         modifier = Modifier.testTag("bg_grid_opacity_slider")
                     )
                 }
@@ -1019,13 +1028,15 @@ fun PixelLabBackgroundPanel(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Slider(
+                    InfiniteSlider(
                         value = background.gradientAngleDeg,
                         onValueChange = { deg ->
                             onUpdateBackgroundTransient { it.copy(mode = BackgroundMode.GRADIENT, gradientAngleDeg = deg) }
                         },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = 0f..360f,
+                        label = "Angle",
+                        wrapPeriod = 360f,
+                        sensitivityPerFullSwipe = 180f,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("bg_gradient_angle_slider")

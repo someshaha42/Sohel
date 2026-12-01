@@ -92,6 +92,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -926,7 +927,8 @@ private fun DrawerPopupActionItem(
 fun CropToolPanel(
     selectedLayer: EditorLayer?,
     onResetCrop: () -> Unit = {},
-    onDone: () -> Unit = {}
+    onDone: () -> Unit = {},
+    onToggleCropEnabled: (Boolean) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -941,17 +943,24 @@ fun CropToolPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
+            val isCropEnabled = selectedLayer.cropEnabled
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Drag crop edges on live layer",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
+                    text = "Crop",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+                Switch(
+                    checked = isCropEnabled,
+                    onCheckedChange = onToggleCropEnabled,
+                    modifier = Modifier.testTag("crop_toggle_switch")
+                )
+                Spacer(Modifier.weight(1f))
                 OutlinedButton(
                     onClick = onResetCrop,
                     shape = RoundedCornerShape(999.dp),
@@ -974,6 +983,11 @@ fun CropToolPanel(
                     Text("Done", fontWeight = FontWeight.Bold)
                 }
             }
+            Text(
+                text = "Drag crop edges on live layer",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -1225,11 +1239,14 @@ fun TextToolPanel(
                             Text("Off")
                         }
                     }
-                    Slider(
+                    InfiniteSlider(
                         value = activeStyle.strokeWidth.coerceIn(0f, 16f),
                         onValueChange = { w -> onUpdateTextLayerTransient { it.copy(strokeWidth = w) } },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = 0f..16f,
+                        label = "Stroke Width",
+                        minValue = 0f,
+                        maxValue = 16f,
+                        sensitivityPerFullSwipe = 16f,
                         modifier = Modifier.testTag("text_stroke_slider")
                     )
                     Row(
@@ -1390,7 +1407,7 @@ fun AdjustToolPanel(
                 }
             }
 
-            Slider(
+            InfiniteSlider(
                 value = currentVal,
                 onValueChange = { v ->
                     onUpdateAdjustments { prev ->
@@ -1408,7 +1425,10 @@ fun AdjustToolPanel(
                     }
                 },
                 onValueChangeFinished = onEndTransaction,
-                valueRange = activeParam.min..activeParam.max,
+                label = activeParam.label,
+                minValue = activeParam.min,
+                maxValue = activeParam.max,
+                sensitivityPerFullSwipe = (activeParam.max - activeParam.min),
                 modifier = Modifier.testTag("adjust_slider")
             )
         }
@@ -2505,9 +2525,13 @@ fun SpacingToolPanel(
     draftStyle: TextLayer,
     onUpdateTextLayer: ((TextLayer) -> TextLayer) -> Unit,
     onUpdateTextLayerTransient: ((TextLayer) -> TextLayer) -> Unit,
-    onEndTransaction: () -> Unit
+    onEndTransaction: () -> Unit,
+    onToggleSpacingEnabled: (Boolean) -> Unit = {},
+    onResetSpacing: () -> Unit = {},
+    onDone: () -> Unit = {}
 ) {
     val activeStyle = selectedTextLayer ?: draftStyle
+    val isSpacingEnabled = activeStyle.spacingEnabled
     var spacingMode by remember { mutableStateOf(SpacingSubMode.LETTER) }
 
     Column(
@@ -2516,6 +2540,47 @@ fun SpacingToolPanel(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Header row: Title + Switch + Reset + Done
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Spacing",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Switch(
+                checked = isSpacingEnabled,
+                onCheckedChange = onToggleSpacingEnabled,
+                modifier = Modifier.testTag("spacing_toggle_switch")
+            )
+            Spacer(Modifier.weight(1f))
+            OutlinedButton(
+                onClick = onResetSpacing,
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("spacing_reset_button")
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Reset Spacing", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Reset")
+            }
+            Button(
+                onClick = onDone,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.testTag("spacing_done_button")
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = "Done", modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Done", fontWeight = FontWeight.Bold)
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2537,44 +2602,32 @@ fun SpacingToolPanel(
 
         when (spacingMode) {
             SpacingSubMode.LETTER -> {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Letter Spacing", style = MaterialTheme.typography.bodySmall)
-                        Text(String.format(java.util.Locale.US, "%.2f", activeStyle.letterSpacing), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Slider(
-                        value = activeStyle.letterSpacing.coerceIn(-0.04f, 2.0f),
-                        onValueChange = { newVal ->
-                            onUpdateTextLayerTransient { it.copy(letterSpacing = newVal) }
-                        },
-                        onValueChangeFinished = onEndTransaction,
-                        valueRange = -0.04f..2.0f,
-                        modifier = Modifier.testTag("letter_spacing_slider")
-                    )
-                }
+                InfiniteSlider(
+                    value = activeStyle.letterSpacing,
+                    onValueChange = { newVal ->
+                        onUpdateTextLayerTransient { it.copy(letterSpacing = newVal) }
+                    },
+                    onValueChangeFinished = onEndTransaction,
+                    label = "Letter Spacing",
+                    minValue = -0.04f,
+                    maxValue = 2.0f,
+                    sensitivityPerFullSwipe = 0.5f,
+                    modifier = Modifier.testTag("letter_spacing_slider")
+                )
             }
             SpacingSubMode.WORD -> {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Word Spacing", style = MaterialTheme.typography.bodySmall)
-                        Text(String.format(java.util.Locale.US, "%.1f", activeStyle.wordSpacing), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Slider(
-                        value = activeStyle.wordSpacing,
-                        onValueChange = { newVal ->
-                            onUpdateTextLayerTransient { it.copy(wordSpacing = newVal) }
-                        },
-                        onValueChangeFinished = onEndTransaction,
-                        valueRange = -10f..50f,
-                        modifier = Modifier.testTag("word_spacing_slider")
-                    )
-                }
+                InfiniteSlider(
+                    value = activeStyle.wordSpacing,
+                    onValueChange = { newVal ->
+                        onUpdateTextLayerTransient { it.copy(wordSpacing = newVal) }
+                    },
+                    onValueChangeFinished = onEndTransaction,
+                    label = "Word Spacing",
+                    minValue = -10f,
+                    maxValue = 50f,
+                    sensitivityPerFullSwipe = 20f,
+                    modifier = Modifier.testTag("word_spacing_slider")
+                )
             }
         }
     }
@@ -2613,44 +2666,31 @@ fun RotateTransformPanel(
         }
 
         // Rotation Slider
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Rotation (°)", style = MaterialTheme.typography.bodySmall)
-                Text(String.format(java.util.Locale.US, "%.1f°", rotation), style = MaterialTheme.typography.bodySmall)
-            }
-            Slider(
-                value = rotation,
-                onValueChange = { newVal ->
-                    onSetRotation(newVal)
-                },
-                onValueChangeFinished = onEndTransaction,
-                valueRange = -180f..180f,
-                modifier = Modifier.testTag("rotate_slider")
-            )
-        }
+        InfiniteSlider(
+            value = rotation,
+            onValueChange = { newVal ->
+                onSetRotation(newVal)
+            },
+            onValueChangeFinished = onEndTransaction,
+            label = "Rotation",
+            wrapPeriod = 360f,
+            sensitivityPerFullSwipe = 180f,
+            modifier = Modifier.testTag("rotate_slider")
+        )
 
         // Scale Slider
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Scale", style = MaterialTheme.typography.bodySmall)
-                Text(String.format(java.util.Locale.US, "%.2fx", scale), style = MaterialTheme.typography.bodySmall)
-            }
-            Slider(
-                value = scale,
-                onValueChange = { newVal ->
-                    onSetScale(newVal)
-                },
-                onValueChangeFinished = onEndTransaction,
-                valueRange = 0.1f..5f,
-                modifier = Modifier.testTag("scale_slider")
-            )
-        }
+        InfiniteSlider(
+            value = scale,
+            onValueChange = { newVal ->
+                onSetScale(newVal)
+            },
+            onValueChangeFinished = onEndTransaction,
+            label = "Scale",
+            minValue = 0.1f,
+            maxValue = 5f,
+            sensitivityPerFullSwipe = 2f,
+            modifier = Modifier.testTag("scale_slider")
+        )
 
         // Quick rotate buttons
         Row(

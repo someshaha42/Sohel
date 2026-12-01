@@ -19,8 +19,12 @@ import android.text.style.MetricAffectingSpan
 import android.util.LruCache
 import androidx.core.graphics.ColorUtils
 import com.example.model.EmojiSourceMode
+import com.example.model.EmbossPolarity
+import com.example.model.EmbossStyleType
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
+import com.example.model.ShadowColorMode
+import com.example.model.ShadowStyleType
 import com.example.model.TextAlignOption
 import com.example.model.TextLayer
 import com.example.model.TextStylePreset
@@ -222,8 +226,8 @@ class FontRenderEngine(private val context: Context) {
         val baseTypeface = getTypeface(layer.fontId)
         val layerAlpha = (layer.opacity * 255f).roundToInt().coerceIn(0, 255)
         val safeSize = effectiveFontSizePx.coerceAtLeast(8f)
-        val safeLetterSpacing = layer.letterSpacing.coerceIn(-0.04f, 2.0f)
-        val safeWordSpacing = layer.wordSpacing.coerceAtLeast(-safeSize * 0.08f)
+        val safeLetterSpacing = layer.effectiveLetterSpacing.coerceIn(-0.08f, 3.0f)
+        val safeWordSpacing = layer.effectiveWordSpacing.coerceAtLeast(-safeSize * 0.15f)
         return TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
             // Keep exact custom Typeface untouched so Android never reverts single-weight TTFs back to Roboto!
             this.typeface = baseTypeface
@@ -468,19 +472,46 @@ class FontRenderEngine(private val context: Context) {
             accent.threeDRimWidth.coerceIn(0f, 20f) * scaleRatio * 2f
         } else 0f
 
-        val accentH = when (accent.mode) {
+        val isAccentActive = accent.isEnabled()
+        val accentH = if (!isAccentActive) 0f else when (accent.mode) {
             LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
             LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
             LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
-            LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
+            LayerAccentMode.SHADOW -> {
+                val shDist = accent.shadowDistance.coerceIn(0f, 180f) * scaleRatio
+                val shBlur = accent.shadowBlur.coerceIn(0f, 90f) * scaleRatio
+                val glowExtra = if (accent.shadowGlowEnabled || accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                    (accent.shadowGlowSize.coerceIn(0f, 100f) + accent.shadowGlowSpread.coerceIn(0f, 100f) * 0.5f + 12f) * scaleRatio
+                } else 0f
+                val longExtra = if (accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) shDist * 1.5f else 0f
+                shDist + shBlur * 2f + glowExtra + longExtra
+            }
+            LayerAccentMode.EMBOSS -> {
+                val embDepth = accent.embossDepth.coerceIn(0f, 100f) * scaleRatio
+                val embSmooth = accent.embossSmoothness.coerceIn(0f, 50f) * scaleRatio
+                embDepth * 1.5f + embSmooth * 2f + 8f * scaleRatio
+            }
             LayerAccentMode.THREE_D -> abs(cos(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
             LayerAccentMode.NONE -> 0f
         }
-        val accentV = when (accent.mode) {
+        val accentV = if (!isAccentActive) 0f else when (accent.mode) {
             LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
             LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 1.4f
             LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
-            LayerAccentMode.SHADOW -> accent.shadowDistance * scaleRatio + accent.shadowBlur * scaleRatio
+            LayerAccentMode.SHADOW -> {
+                val shDist = accent.shadowDistance.coerceIn(0f, 180f) * scaleRatio
+                val shBlur = accent.shadowBlur.coerceIn(0f, 90f) * scaleRatio
+                val glowExtra = if (accent.shadowGlowEnabled || accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                    (accent.shadowGlowSize.coerceIn(0f, 100f) + accent.shadowGlowSpread.coerceIn(0f, 100f) * 0.5f + 12f) * scaleRatio
+                } else 0f
+                val castExtra = if (accent.shadowStyleType == com.example.model.ShadowStyleType.CAST_REFLECTION) inkH * 1.2f else 0f
+                shDist + shBlur * 2f + glowExtra + castExtra
+            }
+            LayerAccentMode.EMBOSS -> {
+                val embDepth = accent.embossDepth.coerceIn(0f, 100f) * scaleRatio
+                val embSmooth = accent.embossSmoothness.coerceIn(0f, 50f) * scaleRatio
+                embDepth * 1.5f + embSmooth * 2f + 8f * scaleRatio
+            }
             LayerAccentMode.THREE_D -> abs(sin(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
             LayerAccentMode.NONE -> 0f
         }
@@ -778,27 +809,40 @@ class FontRenderEngine(private val context: Context) {
                         .draw(canvas)
                 }
                 LayerAccentMode.SHADOW -> {
-                    val blurPx = (accent.shadowBlur * scaleRatio).coerceIn(1f, 90f)
-                    val distPx = (accent.shadowDistance * scaleRatio).coerceIn(0f, 90f)
-                    val shPaint = TextPaint(textPaint).apply {
-                        if (!isPureColorEmojiFont) {
-                            color = accentColorInt
-                        }
-                        alpha = accentAlpha
-                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-                    }
-                    val shLayout = StaticLayout.Builder
-                        .obtain(styledText, 0, styledText.length, shPaint, layoutWidth)
-                        .setAlignment(alignment)
-                        .setLineSpacing(0f, safeLineMult)
-                        .setIncludePad(false)
-                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                        .build()
-                    canvas.save()
-                    canvas.translate(distPx * 0.55f, distPx * 0.75f)
-                    shLayout.draw(canvas)
-                    canvas.restore()
+                    drawShadowAndGlowAccent(
+                        canvas = canvas,
+                        layer = layer,
+                        accent = accent,
+                        baseTextPaint = textPaint,
+                        layoutWidth = layoutWidth,
+                        alignment = alignment,
+                        safeLineMult = safeLineMult,
+                        inkW = metrics.inkWidth,
+                        inkH = metrics.inkHeight,
+                        inkCenterX = inkCenterX,
+                        inkCenterY = inkCenterY,
+                        scaleRatio = scaleRatio,
+                        emojiSourceMode = emojiSourceMode,
+                        appEmojiFontId = appEmojiFontId,
+                        layerAlpha = layerAlpha
+                    )
+                }
+                LayerAccentMode.EMBOSS -> {
+                    drawEmbossAccent(
+                        canvas = canvas,
+                        layer = layer,
+                        accent = accent,
+                        baseTextPaint = textPaint,
+                        layoutWidth = layoutWidth,
+                        alignment = alignment,
+                        safeLineMult = safeLineMult,
+                        inkCenterX = inkCenterX,
+                        inkCenterY = inkCenterY,
+                        scaleRatio = scaleRatio,
+                        emojiSourceMode = emojiSourceMode,
+                        appEmojiFontId = appEmojiFontId,
+                        layerAlpha = layerAlpha
+                    )
                 }
                 LayerAccentMode.THREE_D -> {
                     drawThreeDExtrusionAccent(
@@ -1145,6 +1189,465 @@ class FontRenderEngine(private val context: Context) {
                 .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
                 .build()
                 .draw(canvas)
+        }
+    private fun drawShadowAndGlowAccent(
+        canvas: Canvas,
+        layer: TextLayer,
+        accent: LayerAccentStyle,
+        baseTextPaint: TextPaint,
+        layoutWidth: Int,
+        alignment: Layout.Alignment,
+        safeLineMult: Float,
+        inkW: Float,
+        inkH: Float,
+        inkCenterX: Float,
+        inkCenterY: Float,
+        scaleRatio: Float,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?,
+        layerAlpha: Int
+    ) {
+        val rawText = layer.text.ifEmpty { " " }
+        val maskText = buildStyledSpannable(
+            text = rawText,
+            layerFontId = layer.fontId,
+            layerAlpha = layerAlpha,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            forStrokePass = false,
+            overrideColorForMask = true
+        )
+
+        // 1. Glow pass (if shadowGlowEnabled or style is NEON_GLOW)
+        val shouldGlow = accent.shadowGlowEnabled || accent.shadowStyleType == ShadowStyleType.NEON_GLOW
+        if (shouldGlow) {
+            val glowSizePx = (accent.shadowGlowSize.coerceIn(0f, 100f) * 0.65f * scaleRatio + 3f * scaleRatio).coerceIn(2f, 120f)
+            val spreadPx = (accent.shadowGlowSpread.coerceIn(0f, 100f) / 100f) * 20f * scaleRatio
+            val glowAlpha = (accent.shadowOpacity.coerceIn(0f, 1f) * layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+
+            val glowPaint = TextPaint(baseTextPaint).apply {
+                clearShadowLayer()
+                maskFilter = BlurMaskFilter(glowSizePx, BlurMaskFilter.Blur.NORMAL)
+                alpha = glowAlpha
+                if (spreadPx > 0.5f) {
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = spreadPx
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                } else {
+                    style = Paint.Style.FILL
+                }
+            }
+
+            val c1 = (accent.shadowGlowColorArgb.toInt() or (0xFF shl 24))
+            val c2 = (accent.shadowGlowGradientEndArgb.toInt() or (0xFF shl 24))
+            when (accent.shadowGlowColorMode) {
+                ShadowColorMode.AUTO -> {
+                    glowPaint.color = (layer.colorArgb.toInt() or (0xFF shl 24))
+                }
+                ShadowColorMode.SOLID -> {
+                    glowPaint.color = c1
+                }
+                ShadowColorMode.GRADIENT -> {
+                    val angleRad = Math.toRadians(accent.shadowAngleDeg.toDouble())
+                    val halfW = inkW * 0.5f + glowSizePx
+                    val halfH = inkH * 0.5f + glowSizePx
+                    val x0 = inkCenterX - cos(angleRad).toFloat() * halfW
+                    val y0 = inkCenterY - sin(angleRad).toFloat() * halfH
+                    val x1 = inkCenterX + cos(angleRad).toFloat() * halfW
+                    val y1 = inkCenterY + sin(angleRad).toFloat() * halfH
+                    glowPaint.shader = android.graphics.LinearGradient(
+                        x0, y0, x1, y1,
+                        c1, c2,
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                }
+            }
+
+            val glowLayout = StaticLayout.Builder
+                .obtain(maskText, 0, maskText.length, glowPaint, layoutWidth)
+                .setAlignment(alignment)
+                .setLineSpacing(0f, safeLineMult)
+                .setIncludePad(false)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build()
+
+            glowLayout.draw(canvas)
+            if (accent.shadowStyleType == ShadowStyleType.NEON_GLOW) {
+                val coreGlowPaint = TextPaint(glowPaint).apply {
+                    maskFilter = BlurMaskFilter(glowSizePx * 0.35f, BlurMaskFilter.Blur.NORMAL)
+                    alpha = (glowAlpha * 0.9f).roundToInt().coerceIn(0, 255)
+                }
+                val coreGlowLayout = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, coreGlowPaint, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                coreGlowLayout.draw(canvas)
+            }
+        }
+
+        // 2. Base shadow parameters
+        val distPx = (accent.shadowDistance.coerceIn(0f, 180f) * scaleRatio)
+        val blurPx = (accent.shadowBlur.coerceIn(0f, 90f) * scaleRatio).coerceAtLeast(0.5f)
+        val baseAlpha = (accent.shadowOpacity.coerceIn(0f, 1f) * layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+        if (baseAlpha <= 0) return
+
+        val rad = Math.toRadians(accent.shadowAngleDeg.toDouble())
+        val dxUnit = cos(rad).toFloat()
+        val dyUnit = sin(rad).toFloat()
+
+        val sc1 = (accent.shadowColorArgb.toInt() or (0xFF shl 24))
+        val sc2 = (accent.shadowGradientEndArgb.toInt() or (0xFF shl 24))
+
+        val shPaint = TextPaint(baseTextPaint).apply {
+            style = Paint.Style.FILL
+            clearShadowLayer()
+            if (blurPx > 0.5f) {
+                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            alpha = baseAlpha
+        }
+
+        when (accent.shadowColorMode) {
+            ShadowColorMode.AUTO -> {
+                val frontSeed = (layer.colorArgb.toInt() or (0xFF shl 24))
+                shPaint.color = ColorUtils.blendARGB(frontSeed, android.graphics.Color.BLACK, 0.75f)
+            }
+            ShadowColorMode.SOLID -> {
+                shPaint.color = sc1
+            }
+            ShadowColorMode.GRADIENT -> {
+                val halfW = inkW * 0.5f + distPx
+                val halfH = inkH * 0.5f + distPx
+                val x0 = inkCenterX - dxUnit * halfW
+                val y0 = inkCenterY - dyUnit * halfH
+                val x1 = inkCenterX + dxUnit * halfW
+                val y1 = inkCenterY + dyUnit * halfH
+                shPaint.shader = android.graphics.LinearGradient(
+                    x0, y0, x1, y1,
+                    sc1, sc2,
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+        }
+
+        val shLayout = StaticLayout.Builder
+            .obtain(maskText, 0, maskText.length, shPaint, layoutWidth)
+            .setAlignment(alignment)
+            .setLineSpacing(0f, safeLineMult)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
+
+        when (accent.shadowStyleType) {
+            ShadowStyleType.DROP_SHADOW -> {
+                canvas.save()
+                canvas.translate(dxUnit * distPx, dyUnit * distPx)
+                shLayout.draw(canvas)
+                canvas.restore()
+            }
+            ShadowStyleType.LONG_SHADOW -> {
+                val steps = ceil(distPx / (1.5f * scaleRatio)).toInt().coerceIn(6, 60)
+                val stepPaint = TextPaint(shPaint)
+                for (i in steps downTo 1) {
+                    val t = i.toFloat() / steps.toFloat()
+                    val stepAlpha = (baseAlpha * (1f - 0.70f * t * accent.shadowPerspective.coerceIn(0f, 1f))).roundToInt().coerceIn(0, 255)
+                    stepPaint.alpha = stepAlpha
+                    val stepLayout = StaticLayout.Builder
+                        .obtain(maskText, 0, maskText.length, stepPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+
+                    canvas.save()
+                    canvas.translate(dxUnit * distPx * t, dyUnit * distPx * t)
+                    if (accent.shadowPerspective > 0.05f) {
+                        val shrink = (1f - accent.shadowPerspective * 0.4f * t).coerceAtLeast(0.4f)
+                        canvas.scale(shrink, shrink, inkCenterX, inkCenterY)
+                    }
+                    stepLayout.draw(canvas)
+                    canvas.restore()
+                }
+            }
+            ShadowStyleType.CAST_REFLECTION -> {
+                val reflPaint = TextPaint(shPaint).apply {
+                    alpha = (baseAlpha * 0.65f).roundToInt().coerceIn(0, 255)
+                    if (blurPx > 0.5f) {
+                        maskFilter = BlurMaskFilter(blurPx * 0.8f, BlurMaskFilter.Blur.NORMAL)
+                    }
+                }
+                val reflLayout = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, reflPaint, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+
+                canvas.save()
+                val gap = (distPx * 0.5f + 4f * scaleRatio)
+                val pivotY = inkCenterY + inkH * 0.5f
+                canvas.translate(dxUnit * (distPx * 0.35f), gap)
+                val pers = (1f - accent.shadowPerspective.coerceIn(0f, 0.8f) * 0.35f)
+                canvas.scale(pers, -pers, inkCenterX, pivotY)
+                reflLayout.draw(canvas)
+                canvas.restore()
+            }
+            ShadowStyleType.NEON_GLOW -> {
+                canvas.save()
+                canvas.translate(dxUnit * (distPx * 0.3f), dyUnit * (distPx * 0.3f))
+                shLayout.draw(canvas)
+                canvas.restore()
+            }
+        }
+    }
+
+    private fun drawEmbossAccent(
+        canvas: Canvas,
+        layer: TextLayer,
+        accent: LayerAccentStyle,
+        baseTextPaint: TextPaint,
+        layoutWidth: Int,
+        alignment: Layout.Alignment,
+        safeLineMult: Float,
+        inkCenterX: Float,
+        inkCenterY: Float,
+        scaleRatio: Float,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?,
+        layerAlpha: Int
+    ) {
+        val rawText = layer.text.ifEmpty { " " }
+        val maskText = buildStyledSpannable(
+            text = rawText,
+            layerFontId = layer.fontId,
+            layerAlpha = layerAlpha,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            forStrokePass = false,
+            overrideColorForMask = true
+        )
+
+        val depthPx = (accent.embossDepth.coerceIn(1f, 100f) * scaleRatio * 0.35f).coerceAtLeast(0.75f)
+        val smoothPx = (accent.embossSmoothness.coerceIn(0f, 50f) * scaleRatio).coerceAtLeast(0.4f)
+        val rad = Math.toRadians(accent.embossAngleDeg.toDouble())
+        val polaritySign = if (accent.embossPolarity == EmbossPolarity.EMBOSS) 1f else -1f
+
+        val lightDx = cos(rad).toFloat() * polaritySign
+        val lightDy = sin(rad).toFloat() * polaritySign
+
+        val hlColorInt = (accent.embossHighlightColorArgb.toInt() or (0xFF shl 24))
+        val shColorInt = (accent.embossShadowColorArgb.toInt() or (0xFF shl 24))
+        val hlAlpha = (accent.embossHighlightIntensity.coerceIn(0f, 1f) * layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+        val shAlpha = (accent.embossShadowIntensity.coerceIn(0f, 1f) * layer.opacity * 255f).roundToInt().coerceIn(0, 255)
+
+        when (accent.embossStyleType) {
+            EmbossStyleType.SOFT_BEVEL -> {
+                val shPaint = TextPaint(baseTextPaint).apply {
+                    style = Paint.Style.FILL
+                    color = shColorInt
+                    alpha = shAlpha
+                    clearShadowLayer()
+                    maskFilter = BlurMaskFilter(smoothPx * 1.2f, BlurMaskFilter.Blur.NORMAL)
+                }
+                val shLayout = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, shPaint, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                canvas.save()
+                canvas.translate(-lightDx * depthPx, -lightDy * depthPx)
+                shLayout.draw(canvas)
+                canvas.restore()
+
+                val hlPaint = TextPaint(baseTextPaint).apply {
+                    style = Paint.Style.FILL
+                    color = hlColorInt
+                    alpha = hlAlpha
+                    clearShadowLayer()
+                    maskFilter = BlurMaskFilter(smoothPx * 1.1f, BlurMaskFilter.Blur.NORMAL)
+                }
+                val hlLayout = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, hlPaint, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                canvas.save()
+                canvas.translate(lightDx * depthPx * 0.85f, lightDy * depthPx * 0.85f)
+                hlLayout.draw(canvas)
+                canvas.restore()
+            }
+            EmbossStyleType.CHISEL_HARD -> {
+                val steps = ceil(depthPx / (0.85f * scaleRatio)).toInt().coerceIn(3, 12)
+                for (s in steps downTo 1) {
+                    val t = s.toFloat() / steps.toFloat()
+                    val curDepth = depthPx * t
+
+                    val shStepPaint = TextPaint(baseTextPaint).apply {
+                        style = Paint.Style.FILL
+                        color = shColorInt
+                        alpha = (shAlpha * (0.4f + 0.6f * t)).roundToInt().coerceIn(0, 255)
+                        clearShadowLayer()
+                        if (smoothPx > 1f) maskFilter = BlurMaskFilter(smoothPx * 0.35f, BlurMaskFilter.Blur.NORMAL)
+                    }
+                    val shStepLayout = StaticLayout.Builder
+                        .obtain(maskText, 0, maskText.length, shStepPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                    canvas.save()
+                    canvas.translate(-lightDx * curDepth, -lightDy * curDepth)
+                    shStepLayout.draw(canvas)
+                    canvas.restore()
+
+                    val hlStepPaint = TextPaint(baseTextPaint).apply {
+                        style = Paint.Style.FILL
+                        color = hlColorInt
+                        alpha = (hlAlpha * (0.4f + 0.6f * t)).roundToInt().coerceIn(0, 255)
+                        clearShadowLayer()
+                        if (smoothPx > 1f) maskFilter = BlurMaskFilter(smoothPx * 0.35f, BlurMaskFilter.Blur.NORMAL)
+                    }
+                    val hlStepLayout = StaticLayout.Builder
+                        .obtain(maskText, 0, maskText.length, hlStepPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                    canvas.save()
+                    canvas.translate(lightDx * curDepth, lightDy * curDepth)
+                    hlStepLayout.draw(canvas)
+                    canvas.restore()
+                }
+            }
+            EmbossStyleType.PILLOW -> {
+                val pillPaintSh = TextPaint(baseTextPaint).apply {
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = depthPx * 0.65f
+                    strokeJoin = Paint.Join.ROUND
+                    color = shColorInt
+                    alpha = (shAlpha * 0.85f).roundToInt().coerceIn(0, 255)
+                    maskFilter = BlurMaskFilter(smoothPx * 1.4f, BlurMaskFilter.Blur.NORMAL)
+                }
+                val pillLayoutSh = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, pillPaintSh, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                canvas.save()
+                canvas.translate(-lightDx * depthPx * 0.7f, -lightDy * depthPx * 0.7f)
+                pillLayoutSh.draw(canvas)
+                canvas.restore()
+
+                val pillPaintHl = TextPaint(baseTextPaint).apply {
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = depthPx * 0.5f
+                    strokeJoin = Paint.Join.ROUND
+                    color = hlColorInt
+                    alpha = (hlAlpha * 0.85f).roundToInt().coerceIn(0, 255)
+                    maskFilter = BlurMaskFilter(smoothPx * 1.2f, BlurMaskFilter.Blur.NORMAL)
+                }
+                val pillLayoutHl = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, pillPaintHl, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                canvas.save()
+                canvas.translate(lightDx * depthPx * 0.7f, lightDy * depthPx * 0.7f)
+                pillLayoutHl.draw(canvas)
+                canvas.restore()
+            }
+            EmbossStyleType.METALLIC_CHROME -> {
+                val chromeSh = TextPaint(baseTextPaint).apply {
+                    style = Paint.Style.FILL
+                    color = shColorInt
+                    alpha = shAlpha
+                    maskFilter = BlurMaskFilter(smoothPx * 0.7f, BlurMaskFilter.Blur.NORMAL)
+                }
+                val chromeLayoutSh = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, chromeSh, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                canvas.save()
+                canvas.translate(-lightDx * depthPx * 1.2f, -lightDy * depthPx * 1.2f)
+                chromeLayoutSh.draw(canvas)
+                canvas.restore()
+
+                val chromeHl = TextPaint(baseTextPaint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (depthPx * 0.75f).coerceAtLeast(1f)
+                    strokeJoin = Paint.Join.MITER
+                    color = hlColorInt
+                    alpha = hlAlpha
+                    maskFilter = BlurMaskFilter(smoothPx * 0.45f, BlurMaskFilter.Blur.NORMAL)
+                }
+                val chromeLayoutHl = StaticLayout.Builder
+                    .obtain(maskText, 0, maskText.length, chromeHl, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                canvas.save()
+                canvas.translate(lightDx * depthPx * 0.65f, lightDy * depthPx * 0.65f)
+                chromeLayoutHl.draw(canvas)
+                canvas.restore()
+            }
+        }
+
+        if (accent.embossGloss > 0.05f) {
+            val glossAlpha = (accent.embossGloss.coerceIn(0f, 1f) * hlAlpha * 0.9f).roundToInt().coerceIn(0, 255)
+            val glossPaint = TextPaint(baseTextPaint).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (1.5f * scaleRatio).coerceAtLeast(1f)
+                strokeJoin = Paint.Join.ROUND
+                color = hlColorInt
+                alpha = glossAlpha
+                maskFilter = BlurMaskFilter((1.2f * scaleRatio).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
+            }
+            val glossLayout = StaticLayout.Builder
+                .obtain(maskText, 0, maskText.length, glossPaint, layoutWidth)
+                .setAlignment(alignment)
+                .setLineSpacing(0f, safeLineMult)
+                .setIncludePad(false)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build()
+            canvas.save()
+            canvas.translate(lightDx * (depthPx * 0.4f), lightDy * (depthPx * 0.4f))
+            glossLayout.draw(canvas)
+            canvas.restore()
         }
     }
 

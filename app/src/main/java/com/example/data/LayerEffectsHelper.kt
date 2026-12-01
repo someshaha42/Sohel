@@ -201,8 +201,20 @@ object LayerEffectsHelper {
                 accentOutlinePx * 1.45f + 4f
             accent.mode == LayerAccentMode.BACKGROUND || accent.mode == LayerAccentMode.REVERSE_BACKGROUND ->
                 accentBgPadPx.coerceAtLeast(0f) + 8f
-            accent.mode == LayerAccentMode.SHADOW ->
-                accentShadowDistPx + accentShadowBlurPx * 1.45f + 8f
+            accent.mode == LayerAccentMode.SHADOW -> {
+                val dist = (accent.shadowDistance * effectScale).coerceIn(0f, 180f)
+                val blur = (accent.shadowBlur * effectScale).coerceIn(1f, 90f)
+                val glowExtra = if (accent.shadowGlowEnabled || accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                    (accent.shadowGlowSize.coerceIn(0f, 100f) + accent.shadowGlowSpread.coerceIn(0f, 100f) * 0.5f + 12f) * effectScale
+                } else 0f
+                val longExtra = if (accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
+                dist + blur * 1.5f + glowExtra + longExtra + 8f
+            }
+            accent.mode == LayerAccentMode.EMBOSS -> {
+                val embDepth = (accent.embossDepth * effectScale * 0.4f).coerceIn(0f, 50f)
+                val embSmooth = (accent.embossSmoothness * effectScale).coerceIn(0f, 30f)
+                embDepth * 1.5f + embSmooth * 2f + 8f
+            }
             accent.mode == LayerAccentMode.THREE_D ->
                 (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
             else -> 0f
@@ -424,16 +436,65 @@ object LayerEffectsHelper {
                     dilatedMask.recycle()
                 }
                 LayerAccentMode.SHADOW -> {
+                    val distPx = (accent.shadowDistance * effectScale).coerceIn(0f, 180f)
+                    val blurPx = (accent.shadowBlur * effectScale).coerceIn(1f, 90f)
+                    val rad = Math.toRadians(accent.shadowAngleDeg.toDouble())
+                    val dx = (Math.cos(rad) * distPx).toFloat()
+                    val dy = (Math.sin(rad) * distPx).toFloat()
+                    val shadowAlpha = (accent.shadowOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
                     val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                         color = accentColorInt
-                        maskFilter = BlurMaskFilter(accentShadowBlurPx, BlurMaskFilter.Blur.NORMAL)
+                        alpha = shadowAlpha
+                        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
                     }
-                    canvas.drawBitmap(
-                        alphaMask,
-                        nomLeft + accentShadowDistPx * 0.65f,
-                        nomTop + accentShadowDistPx * 0.85f,
-                        shadowPaint
-                    )
+                    if (accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) {
+                        val steps = ceil(distPx / 2f).toInt().coerceIn(6, 40)
+                        for (i in steps downTo 1) {
+                            val t = i.toFloat() / steps.toFloat()
+                            shadowPaint.alpha = (shadowAlpha * (1f - 0.6f * t)).roundToInt().coerceIn(0, 255)
+                            canvas.drawBitmap(alphaMask, nomLeft + dx * t, nomTop + dy * t, shadowPaint)
+                        }
+                    } else {
+                        canvas.drawBitmap(alphaMask, nomLeft + dx, nomTop + dy, shadowPaint)
+                    }
+                    if (accent.shadowGlowEnabled || accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                        val glowBlur = (accent.shadowGlowSize.coerceIn(0f, 100f) * 0.65f * effectScale + 3f).coerceIn(2f, 100f)
+                        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            color = accent.shadowGlowColorArgb.toInt()
+                            alpha = shadowAlpha
+                            maskFilter = BlurMaskFilter(glowBlur, BlurMaskFilter.Blur.NORMAL)
+                        }
+                        canvas.drawBitmap(alphaMask, nomLeft, nomTop, glowPaint)
+                    }
+                }
+                LayerAccentMode.EMBOSS -> {
+                    val depthPx = (accent.embossDepth.coerceIn(1f, 100f) * effectScale * 0.35f).coerceAtLeast(0.75f)
+                    val smoothPx = (accent.embossSmoothness.coerceIn(0f, 50f) * effectScale).coerceAtLeast(0.4f)
+                    val rad = Math.toRadians(accent.embossAngleDeg.toDouble())
+                    val polaritySign = if (accent.embossPolarity == com.example.model.EmbossPolarity.EMBOSS) 1f else -1f
+                    val lightDx = (Math.cos(rad) * polaritySign).toFloat()
+                    val lightDy = (Math.sin(rad) * polaritySign).toFloat()
+
+                    val shColor = accent.embossShadowColorArgb.toInt()
+                    val hlColor = accent.embossHighlightColorArgb.toInt()
+                    val shAlpha = (accent.embossShadowIntensity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    val hlAlpha = (accent.embossHighlightIntensity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+
+                    // Shadow side
+                    val shPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        color = shColor
+                        alpha = shAlpha
+                        maskFilter = BlurMaskFilter(smoothPx * 1.2f, BlurMaskFilter.Blur.NORMAL)
+                    }
+                    canvas.drawBitmap(alphaMask, nomLeft - lightDx * depthPx, nomTop - lightDy * depthPx, shPaint)
+
+                    // Highlight side
+                    val hlPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        color = hlColor
+                        alpha = hlAlpha
+                        maskFilter = BlurMaskFilter(smoothPx * 1.1f, BlurMaskFilter.Blur.NORMAL)
+                    }
+                    canvas.drawBitmap(alphaMask, nomLeft + lightDx * depthPx * 0.85f, nomTop + lightDy * depthPx * 0.85f, hlPaint)
                 }
                 LayerAccentMode.THREE_D -> {
                     val depthPx = (accent.threeDDepth.coerceIn(0f, 140f) * effectScale)

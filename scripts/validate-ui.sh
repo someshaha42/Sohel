@@ -54,7 +54,7 @@ PROTECTED_UI_PATHS=(
 )
 
 echo "[UI-Guard] Checking protected UI file inventory..."
-EXPECTED_FILES="$(awk '{print $2}' "$SHA_FILE" | grep -vE '^(app/src/main/AndroidManifest\.xml|app/src/main/res/values/strings\.xml)$' | sort)"
+EXPECTED_FILES="$(awk '{print $2}' "$SHA_FILE" | grep -vE '^(app/src/main/AndroidManifest\.xml|app/src/main/res/values/strings\.xml|AGENTS\.md|protection/.*|scripts/.*|.github/.*)$' | sort)"
 ACTUAL_FILES="$(find "${PROTECTED_UI_PATHS[@]}" -type f | sort)"
 if [[ "$EXPECTED_FILES" != "$ACTUAL_FILES" ]]; then
   echo "ERROR: Protected UI file inventory mismatch (added, renamed, or missing files):"

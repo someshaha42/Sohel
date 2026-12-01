@@ -363,9 +363,9 @@ class MediaStorageManager(private val context: Context) {
 
         when (layer) {
             is GroupLayer -> {
-                val requiresOffscreen = !layer.cornerPin.isIdentity() ||
+                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
                     !layer.transform3D.isIdentity() ||
-                    !layer.liveCrop.isFull() ||
+                    !layer.effectiveLiveCrop.isFull() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
                     layer.effectStyle.hasEffects()
@@ -427,14 +427,14 @@ class MediaStorageManager(private val context: Context) {
 
                     canvas.save()
                     canvas.translate(-boxPx / 2f, -boxPx / 2f)
-                    if (!layer.liveCrop.isFull()) {
+                    if (!layer.effectiveLiveCrop.isFull()) {
                         val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                             boxW = boxPx,
                             boxH = boxPx,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.cornerPin
+                            cornerPin = layer.effectiveCornerPin
                         )
-                        LayerEffectsHelper.clipLiveCropRect(canvas, layer.liveCrop, bounds)
+                        LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                     }
                     LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                         canvas = canvas,
@@ -442,7 +442,7 @@ class MediaStorageManager(private val context: Context) {
                         boxW = boxPx,
                         boxH = boxPx,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.cornerPin,
+                        cornerPin = layer.effectiveCornerPin,
                         blendMode = layer.blendMode,
                         alphaInt = layerAlphaInt,
                         padRatioX = effPadRatioX,
@@ -501,7 +501,7 @@ class MediaStorageManager(private val context: Context) {
                         }
                     }
                     val tintArgb = layer.tintColorArgb
-                    val requiresPrepared = !layer.cornerPin.isIdentity() ||
+                    val requiresPrepared = !layer.effectiveCornerPin.isIdentity() ||
                         !layer.transform3D.isIdentity() ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
@@ -509,8 +509,8 @@ class MediaStorageManager(private val context: Context) {
 
                     if (!requiresPrepared) {
                         val dst = android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
-                        if (!layer.liveCrop.isFull()) {
-                            val lc = layer.liveCrop.normalized()
+                        if (!layer.effectiveLiveCrop.isFull()) {
+                            val lc = layer.effectiveLiveCrop.normalized()
                             canvas.clipRect(
                                 dst.left + lc.left * dst.width(),
                                 dst.top + lc.top * dst.height(),
@@ -591,14 +591,14 @@ class MediaStorageManager(private val context: Context) {
 
                         canvas.save()
                         canvas.translate(-drawW / 2f, -drawH / 2f)
-                        if (!layer.liveCrop.isFull()) {
+                        if (!layer.effectiveLiveCrop.isFull()) {
                             val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                                 boxW = drawW,
                                 boxH = drawH,
                                 transform3D = layer.transform3D,
-                                cornerPin = layer.cornerPin
+                                cornerPin = layer.effectiveCornerPin
                             )
-                            LayerEffectsHelper.clipLiveCropRect(canvas, layer.liveCrop, bounds)
+                            LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                         }
                         LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                             canvas = canvas,
@@ -606,7 +606,7 @@ class MediaStorageManager(private val context: Context) {
                             boxW = drawW,
                             boxH = drawH,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.cornerPin,
+                            cornerPin = layer.effectiveCornerPin,
                             blendMode = layer.blendMode,
                             alphaInt = layerAlphaInt,
                             padRatioX = padRatioX,
@@ -633,14 +633,14 @@ class MediaStorageManager(private val context: Context) {
                     appEmojiFontId = document.appEmojiFontId,
                     exactWrapWidthPx = exactWrapWpx
                 )
-                val requiresOffscreen = !layer.cornerPin.isIdentity() ||
+                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
                     !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill()
 
                 if (!requiresOffscreen) {
-                    if (!layer.liveCrop.isFull()) {
-                        val lc = layer.liveCrop.normalized()
+                    if (!layer.effectiveLiveCrop.isFull()) {
+                        val lc = layer.effectiveLiveCrop.normalized()
                         val bw = measured.widthPx.coerceAtLeast(48f)
                         val bh = measured.heightPx.coerceAtLeast(48f)
                         canvas.clipRect(
@@ -693,7 +693,17 @@ class MediaStorageManager(private val context: Context) {
                             com.example.model.LayerAccentMode.BACKGROUND,
                             com.example.model.LayerAccentMode.REVERSE_BACKGROUND ->
                                 layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
-                            com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                            com.example.model.LayerAccentMode.SHADOW -> {
+                                val dist = layer.accent.shadowDistance
+                                val blur = layer.accent.shadowBlur
+                                val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                                    layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
+                                } else 0f
+                                val longExtra = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
+                                dist + blur * 1.5f + glow + longExtra + 8f
+                            }
+                            com.example.model.LayerAccentMode.EMBOSS ->
+                                layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
                             com.example.model.LayerAccentMode.THREE_D ->
                                 layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                             com.example.model.LayerAccentMode.NONE -> 0f
@@ -729,14 +739,14 @@ class MediaStorageManager(private val context: Context) {
 
                     canvas.save()
                     canvas.translate(-boxW / 2f, -boxH / 2f)
-                    if (!layer.liveCrop.isFull()) {
+                    if (!layer.effectiveLiveCrop.isFull()) {
                         val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                             boxW = boxW,
                             boxH = boxH,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.cornerPin
+                            cornerPin = layer.effectiveCornerPin
                         )
-                        LayerEffectsHelper.clipLiveCropRect(canvas, layer.liveCrop, bounds)
+                        LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                     }
                     LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                         canvas = canvas,
@@ -744,7 +754,7 @@ class MediaStorageManager(private val context: Context) {
                         boxW = boxW,
                         boxH = boxH,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.cornerPin,
+                        cornerPin = layer.effectiveCornerPin,
                         blendMode = layer.blendMode,
                         alphaInt = layerAlphaInt,
                         padRatioX = padRatioX,

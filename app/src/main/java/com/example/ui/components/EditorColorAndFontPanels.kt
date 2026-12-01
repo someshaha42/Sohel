@@ -634,8 +634,7 @@ fun ColorToolPanel(
                         )
                     }
 
-                    Text("Brightness", style = MaterialTheme.typography.labelSmall)
-                    Slider(
+                    InfiniteSlider(
                         value = valueBrightness,
                         onValueChange = { v ->
                             valueBrightness = v
@@ -645,7 +644,10 @@ fun ColorToolPanel(
                         onValueChangeFinished = {
                             onCommitColor(composeArgb(hue, sat, valueBrightness, alphaFraction))
                         },
-                        valueRange = 0f..1f
+                        label = "Brightness",
+                        minValue = 0f,
+                        maxValue = 1f,
+                        sensitivityPerFullSwipe = 1f
                     )
                 }
             }
@@ -653,28 +655,7 @@ fun ColorToolPanel(
 
         // Transparency Controller right beneath palette/wheel (Solid <-> Transparent)
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Transparency • Solid",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "${(alphaFraction * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Transparent",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Slider(
+            InfiniteSlider(
                 value = 1f - alphaFraction,
                 onValueChange = { transparencyVal ->
                     val nextAlpha = (1f - transparencyVal).coerceIn(0f, 1f)
@@ -684,7 +665,10 @@ fun ColorToolPanel(
                 onValueChangeFinished = {
                     onCommitColor(composeArgb(hue, sat, valueBrightness, alphaFraction))
                 },
-                valueRange = 0f..1f,
+                label = "Transparency",
+                minValue = 0f,
+                maxValue = 1f,
+                sensitivityPerFullSwipe = 1f,
                 modifier = Modifier.testTag("color_transparency_slider")
             )
         }
@@ -852,17 +836,21 @@ fun ColorPalettePickerDialog(
                 )
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text("Brightness", style = MaterialTheme.typography.labelSmall)
-                    Slider(
+                    InfiniteSlider(
                         value = valBright,
                         onValueChange = { valBright = it },
-                        valueRange = 0f..1f
+                        label = "Brightness",
+                        minValue = 0f,
+                        maxValue = 1f,
+                        sensitivityPerFullSwipe = 1f
                     )
-                    Text("Opacity (${(alphaFrac * 100).roundToInt()}%)", style = MaterialTheme.typography.labelSmall)
-                    Slider(
+                    InfiniteSlider(
                         value = alphaFrac,
                         onValueChange = { alphaFrac = it },
-                        valueRange = 0.05f..1f
+                        label = "Opacity",
+                        minValue = 0.05f,
+                        maxValue = 1f,
+                        sensitivityPerFullSwipe = 1f
                     )
                 }
             }

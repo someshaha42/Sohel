@@ -109,7 +109,13 @@ enum class EyedropperTarget {
     FILTER_ACCENT,
     OUTLINE_3D_COLOR,
     OUTLINE_3D_GRADIENT_END,
-    OUTLINE_3D_RIM
+    OUTLINE_3D_RIM,
+    EMBOSS_HIGHLIGHT,
+    EMBOSS_SHADOW,
+    SHADOW_COLOR_1,
+    SHADOW_COLOR_2,
+    SHADOW_GLOW_COLOR_1,
+    SHADOW_GLOW_COLOR_2
 }
 
 /**
@@ -458,6 +464,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleSelectedLayerCornerPinEnabled() {
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    if (layer.locked) layer
+                    else layer.withEffectToggles(cornerPinEnabled = !layer.cornerPinEnabled)
+                }
+            )
+        }
+    }
+
+    fun resetSelectedLayerCornerPin() {
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    if (layer.locked) layer
+                    else layer
+                        .withExtraTransforms(cornerPin = CornerPinOffsets())
+                        .withEffectToggles(cornerPinEnabled = true)
+                }
+            )
+        }
+    }
+
     private fun restoreLocksAfterCornerPin() {
         locksBeforeCornerPin?.let { saved ->
             _transformLocks.value = saved
@@ -647,6 +683,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             EyedropperTarget.OUTLINE_3D_RIM -> {
                 updateSelectedLayerEffectStyle({ eff ->
                     eff.copy(accent = eff.accent.copy(threeDRimColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.EMBOSS_HIGHLIGHT -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(embossHighlightColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.EMBOSS_SHADOW -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(embossShadowColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.SHADOW_COLOR_1 -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(accentColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.SHADOW_COLOR_2 -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(shadowGradientEndArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.SHADOW_GLOW_COLOR_1 -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(shadowGlowColorArgb = opaqueLong))
+                })
+            }
+            EyedropperTarget.SHADOW_GLOW_COLOR_2 -> {
+                updateSelectedLayerEffectStyle({ eff ->
+                    eff.copy(accent = eff.accent.copy(shadowGlowGradientEndArgb = opaqueLong))
                 })
             }
             EyedropperTarget.NONE -> Unit
@@ -1395,7 +1461,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (layer is TextLayer) {
-                    layer.copy(text = text, name = text.take(14).ifBlank { "Text" })
+                    layer.copy(
+                        text = text,
+                        name = text.take(14).ifBlank { "Text" },
+                        textCaseMode = null,
+                        preCaseText = null
+                    )
                 } else layer
             }
         )
@@ -1434,24 +1505,74 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyTextCaseMode(mode: TextCaseMode) {
-        lastAppliedCaseMode = mode
         val selId = _document.value.selectedLayerId ?: return
         val selected = findLayerRecursive(_document.value.layers, selId)
         if (selected is TextLayer) {
-            val transformed = TextCaseTransformer.apply(selected.text, mode)
+            val togglingOff = selected.textCaseMode == mode
+            lastAppliedCaseMode = if (togglingOff) null else mode
             commitChange { doc ->
                 doc.copy(
                     layers = mapLayerRecursive(doc.layers, selId) { layer ->
                         if (layer is TextLayer && !layer.locked) {
-                            layer.copy(
-                                text = transformed,
-                                name = transformed.take(14).ifBlank { "Text" },
-                                textCaseMode = mode
-                            )
+                            if (togglingOff) {
+                                val restored = layer.preCaseText ?: layer.text
+                                layer.copy(
+                                    text = restored,
+                                    name = restored.take(14).ifBlank { "Text" },
+                                    textCaseMode = null,
+                                    preCaseText = null
+                                )
+                            } else {
+                                val baseText = layer.preCaseText ?: layer.text
+                                val transformed = TextCaseTransformer.apply(baseText, mode)
+                                layer.copy(
+                                    text = transformed,
+                                    name = transformed.take(14).ifBlank { "Text" },
+                                    textCaseMode = mode,
+                                    preCaseText = baseText
+                                )
+                            }
                         } else layer
                     }
                 )
             }
+        }
+    }
+
+    fun toggleTextAlignment(option: TextAlignOption) {
+        updateSelectedTextLayer { layer ->
+            val currentActive = layer.explicitAlign ?: layer.align.takeIf { it != TextAlignOption.CENTER }
+            if (currentActive == option) {
+                layer.copy(align = TextAlignOption.CENTER, explicitAlign = null)
+            } else {
+                layer.copy(align = option, explicitAlign = option)
+            }
+        }
+    }
+
+    fun toggleSpacingEnabled() {
+        val selId = _document.value.selectedLayerId
+        val selected = findLayerRecursive(_document.value.layers, selId)
+        if (selId == null || selected !is TextLayer) {
+            updateDraftStyle { it.copy(spacingEnabled = !it.spacingEnabled) }
+            return
+        }
+        updateSelectedTextLayer { layer ->
+            layer.copy(spacingEnabled = !layer.spacingEnabled)
+        }
+    }
+
+    fun resetSelectedSpacing() {
+        val selId = _document.value.selectedLayerId
+        val selected = findLayerRecursive(_document.value.layers, selId)
+        if (selId == null || selected !is TextLayer) {
+            updateDraftStyle {
+                it.copy(letterSpacing = 0f, wordSpacing = 0f, spacingEnabled = true)
+            }
+            return
+        }
+        updateSelectedTextLayer { layer ->
+            layer.copy(letterSpacing = 0f, wordSpacing = 0f, spacingEnabled = true)
         }
     }
 
@@ -1502,7 +1623,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (!layer.locked) {
-                    layer.withLiveCrop(liveCrop = transform(layer.liveCrop).normalized())
+                    layer
+                        .withLiveCrop(liveCrop = transform(layer.liveCrop).normalized())
+                        .withEffectToggles(cropEnabled = true)
                 } else layer
             }
         )
@@ -1516,7 +1639,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, selId) { layer ->
                     if (!layer.locked) {
-                        layer.withLiveCrop(liveCrop = transform(layer.liveCrop).normalized())
+                        layer
+                            .withLiveCrop(liveCrop = transform(layer.liveCrop).normalized())
+                            .withEffectToggles(cropEnabled = true)
+                    } else layer
+                }
+            )
+        }
+    }
+
+    fun toggleSelectedLayerCropEnabled() {
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    if (!layer.locked) {
+                        layer.withEffectToggles(cropEnabled = !layer.cropEnabled)
                     } else layer
                 }
             )
@@ -1524,7 +1664,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetSelectedLayerCrop() {
-        updateSelectedLayerCrop { ImageCropRect() }
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    if (!layer.locked) {
+                        layer
+                            .withLiveCrop(liveCrop = ImageCropRect())
+                            .withEffectToggles(cropEnabled = true)
+                    } else layer
+                }
+            )
+        }
     }
 
     fun updateSelectedImageCropTransient(transform: (ImageCropRect) -> ImageCropRect) {
@@ -1693,11 +1846,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     val transformed = layer.withBaseTransform(
                         offsetXNorm = nextX,
                         offsetYNorm = nextY,
-                        scale = (layer.scale * effScaleFactor).coerceIn(0.05f, 100f),
-                        stretchX = (layer.stretchX * effStretchX).coerceIn(0.25f, 8f),
-                        stretchY = (layer.stretchY * effStretchY).coerceIn(0.25f, 8f),
+                        scale = (layer.scale * effScaleFactor).coerceAtLeast(0.05f),
+                        stretchX = (layer.stretchX * effStretchX).coerceAtLeast(0.25f),
+                        stretchY = (layer.stretchY * effStretchY).coerceAtLeast(0.25f),
                         rotationDeg = nextRot
-                    )
+                    ).withEffectToggles(fitSnapshot = null)
                     val finalLayer = if (isTopLevel) clampLayerToCanvasWall(transformed) else transformed
                     updatedLayerOffsetX = finalLayer.offsetXNorm
                     updatedLayerOffsetY = finalLayer.offsetYNorm
@@ -1861,7 +2014,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (layer is TextLayer && !layer.locked) {
-                    layer.copy(letterSpacing = (layer.letterSpacing + deltaEm).coerceIn(-0.04f, 2.0f))
+                    layer.copy(
+                        letterSpacing = (layer.letterSpacing + deltaEm).coerceAtLeast(-0.08f),
+                        spacingEnabled = true
+                    )
                 } else layer
             }
         )
@@ -2109,7 +2265,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     else -> cp
                 }
-                layer.withExtraTransforms(cornerPin = nextCp)
+                layer
+                    .withExtraTransforms(cornerPin = nextCp)
+                    .withEffectToggles(cornerPinEnabled = true)
             }
         )
     }
@@ -2399,6 +2557,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val target = findLayerRecursive(_document.value.layers, selId) ?: return
         if (target.locked) return
 
+        val modeKey = if (fill) "FILL" else "FIT"
+        val existingSnap = target.fitSnapshot
+        if (existingSnap != null && existingSnap.mode == modeKey) {
+            commitChange { doc ->
+                doc.copy(
+                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                        if (layer.locked) layer
+                        else layer.withBaseTransform(
+                            scale = existingSnap.prevScale,
+                            offsetXNorm = existingSnap.prevOffsetXNorm,
+                            offsetYNorm = existingSnap.prevOffsetYNorm
+                        ).withEffectToggles(fitSnapshot = null)
+                    }
+                )
+            }
+            return
+        }
+
         val safeW = canvasWpx.coerceAtLeast(1f)
         val safeH = canvasHpx.coerceAtLeast(1f)
         val baseUnitPx = minOf(safeW, safeH)
@@ -2440,12 +2616,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val lc = target.liveCrop.normalized()
+        val effLiveCrop = target.effectiveLiveCrop
+        val lc = effLiveCrop.normalized()
         val baseL: Float
         val baseT: Float
         val baseR: Float
         val baseB: Float
-        if (target.liveCrop.isFull()) {
+        if (effLiveCrop.isFull()) {
             baseL = contentNorm.left
             baseT = contentNorm.top
             baseR = contentNorm.right
@@ -2473,7 +2650,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             boxW = boxWpx,
             boxH = boxHpx,
             transform3D = target.transform3D,
-            cornerPin = target.cornerPin
+            cornerPin = target.effectiveCornerPin
         )
 
         val sx1 = target.stretchX.coerceAtLeast(0.05f)
@@ -2503,10 +2680,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             maxOf(safeW / unscaledW, safeH / unscaledH)
         } else {
             minOf(safeW / unscaledW, safeH / unscaledH)
-        }).coerceIn(0.08f, 18f)
+        }).coerceAtLeast(0.08f)
 
         val newOffsetX = (-(minRx1 + maxRx1) * 0.5f * targetScale / safeW).coerceIn(-0.98f, 0.98f)
         val newOffsetY = (-(minRy1 + maxRy1) * 0.5f * targetScale / safeH).coerceIn(-0.98f, 0.98f)
+
+        val snap = CanvasFitSnapshot(
+            mode = modeKey,
+            prevScale = existingSnap?.prevScale ?: target.scale,
+            prevOffsetXNorm = existingSnap?.prevOffsetXNorm ?: target.offsetXNorm,
+            prevOffsetYNorm = existingSnap?.prevOffsetYNorm ?: target.offsetYNorm
+        )
 
         commitChange { doc ->
             doc.copy(
@@ -2518,7 +2702,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             scale = targetScale,
                             offsetXNorm = newOffsetX,
                             offsetYNorm = newOffsetY
-                        )
+                        ).withEffectToggles(fitSnapshot = snap)
                     }
                 }
             )
@@ -2583,7 +2767,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (!layer.locked) {
-                    val scaled = layer.withBaseTransform(scale = scale.coerceIn(0.05f, 100f))
+                    val scaled = layer.withBaseTransform(scale = scale.coerceAtLeast(0.05f))
+                        .withEffectToggles(fitSnapshot = null)
                     if (isTopLevel) clampLayerToCanvasWall(scaled, onlyWhenSmallerThanCanvas = true) else scaled
                 } else layer
             }

@@ -247,7 +247,7 @@ fun FormatToolPanel(
                     TextAlignOption.RIGHT to "Align Right"
                 )
                 alignItems.forEach { (alignOpt, desc) ->
-                    val isAlignSelected = textLayer?.align == alignOpt
+                    val isAlignSelected = textLayer?.explicitAlign == alignOpt
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -264,7 +264,13 @@ fun FormatToolPanel(
                                 }
                             )
                             .clickable(enabled = textEnabled) {
-                                onUpdateTextLayer { it.copy(align = alignOpt) }
+                                onUpdateTextLayer { current ->
+                                    if (current.explicitAlign == alignOpt) {
+                                        current.copy(align = TextAlignOption.LEFT, explicitAlign = null)
+                                    } else {
+                                        current.copy(align = alignOpt, explicitAlign = alignOpt)
+                                    }
+                                }
                             }
                             .semantics { contentDescription = desc }
                             .testTag("format_align_${alignOpt.name.lowercase()}"),
@@ -308,7 +314,7 @@ fun FormatToolPanel(
             )
             FormatBottomActionItem(
                 label = "Fit",
-                selected = false,
+                selected = selectedLayer.fitSnapshot?.mode == "FIT",
                 enabled = layerEnabled,
                 tag = "format_fit_button",
                 onClick = onFitToCanvas,
@@ -316,7 +322,7 @@ fun FormatToolPanel(
             )
             FormatBottomActionItem(
                 label = "Fill",
-                selected = false,
+                selected = selectedLayer.fitSnapshot?.mode == "FILL",
                 enabled = layerEnabled,
                 tag = "format_fill_button",
                 onClick = onFillCanvas,

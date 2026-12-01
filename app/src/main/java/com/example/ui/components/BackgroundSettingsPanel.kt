@@ -136,12 +136,15 @@ fun BackgroundSettingsPanel(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
-                Slider(
+                InfiniteSlider(
                     value = background.checkerboardOpacity,
                     onValueChange = { op ->
                         onUpdateBackground { it.copy(checkerboardOpacity = op) }
                     },
-                    valueRange = 0.1f..1f,
+                    label = "Grid Opacity",
+                    minValue = 0.1f,
+                    maxValue = 1f,
+                    sensitivityPerFullSwipe = 0.9f,
                     modifier = Modifier.testTag("bg_grid_opacity_slider")
                 )
             }

@@ -965,8 +965,10 @@ private fun RenderCanvasLayerNode(
                     val blurredGhost = remember(styledGroupBmp, isBeingCornerPinned) {
                         if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledGroupBmp) else null
                     }
-                    val groupEffNorm = remember(layer.liveCrop, isBeingCropped, layer.flipHorizontal) {
-                        computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), layer.liveCrop, isBeingCropped, layer.flipHorizontal)
+                    val effectiveLiveCrop = layer.effectiveLiveCrop
+                    val effectiveCornerPin = layer.effectiveCornerPin
+                    val groupEffNorm = remember(effectiveLiveCrop, isBeingCropped, layer.flipHorizontal) {
+                        computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), effectiveLiveCrop, isBeingCropped, layer.flipHorizontal)
                     }
                     val groupEffLocalRect = remember(groupEffNorm, boxPx) {
                         RectF(
@@ -976,10 +978,10 @@ private fun RenderCanvasLayerNode(
                             groupEffNorm.bottom * boxPx
                         )
                     }
-                    val meshBounds = remember(boxPx, layer.transform3D, layer.cornerPin) {
-                        LayerTransformMatrix.computeMeshBoundingBox(boxPx, boxPx, layer.transform3D, layer.cornerPin)
+                    val meshBounds = remember(boxPx, layer.transform3D, effectiveCornerPin) {
+                        LayerTransformMatrix.computeMeshBoundingBox(boxPx, boxPx, layer.transform3D, effectiveCornerPin)
                     }
-                    val hitBounds = remember(groupEffLocalRect, boxPx, layer.transform3D, layer.cornerPin, meshBounds) {
+                    val hitBounds = remember(groupEffLocalRect, boxPx, layer.transform3D, effectiveCornerPin, meshBounds) {
                         val effQuad = LayerTransformMatrix.mapQuadForRect(
                             left = groupEffLocalRect.left,
                             top = groupEffLocalRect.top,
@@ -988,10 +990,10 @@ private fun RenderCanvasLayerNode(
                             boxW = boxPx,
                             boxH = boxPx,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.cornerPin
+                            cornerPin = effectiveCornerPin
                         )
                         val qb = LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
-                        if (layer.cornerPin.puppetPins.isNotEmpty() && layer.liveCrop.isFull()) {
+                        if (effectiveCornerPin.puppetPins.isNotEmpty() && effectiveLiveCrop.isFull()) {
                             LayerTransformMatrix.LocalBounds(
                                 minX = minOf(qb.minX, meshBounds.minX),
                                 minY = minOf(qb.minY, meshBounds.minY),
@@ -1031,11 +1033,11 @@ private fun RenderCanvasLayerNode(
                                         size.width,
                                         size.height,
                                         layer.transform3D,
-                                        layer.cornerPin
+                                        effectiveCornerPin
                                     )
-                                    val sc = if (!isBeingCropped && !layer.liveCrop.isFull()) {
+                                    val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
                                         nc.save().also {
-                                            LayerEffectsHelper.clipLiveCropRect(nc, layer.liveCrop, localBounds)
+                                            LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
                                         }
                                     } else null
                                     LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
@@ -1044,7 +1046,7 @@ private fun RenderCanvasLayerNode(
                                         boxW = size.width,
                                         boxH = size.height,
                                         transform3D = layer.transform3D,
-                                        cornerPin = layer.cornerPin,
+                                        cornerPin = effectiveCornerPin,
                                         blendMode = layer.blendMode,
                                         alphaInt = paintAlphaInt,
                                         padRatioX = effPadRatioX,
@@ -1218,8 +1220,10 @@ private fun RenderCanvasLayerNode(
                     val tightContentNorm = remember(bmp, cropNorm, layer.cropShape) {
                         LayerEffectsHelper.computeTightOpaqueBoundsNorm(bmp, cropNorm, layer.cropShape)
                     }
-                    val imgEffNorm = remember(tightContentNorm, layer.liveCrop, isBeingCropped, layer.flipHorizontal) {
-                        computeEffectiveNormalizedRect(tightContentNorm, layer.liveCrop, isBeingCropped, layer.flipHorizontal)
+                    val effectiveLiveCrop = layer.effectiveLiveCrop
+                    val effectiveCornerPin = layer.effectiveCornerPin
+                    val imgEffNorm = remember(tightContentNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal) {
+                        computeEffectiveNormalizedRect(tightContentNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal)
                     }
                     val imgEffLocalRect = remember(imgEffNorm, boxWpx, boxHpx) {
                         RectF(
@@ -1231,10 +1235,10 @@ private fun RenderCanvasLayerNode(
                     }
                     val imgOriginX = (canvasWpx - boxWpx) * 0.5f
                     val imgOriginY = (canvasHpx - boxHpx) * 0.5f
-                    val needsOffscreenEffect = !layer.cornerPin.isIdentity() ||
+                    val needsOffscreenEffect = !effectiveCornerPin.isIdentity() ||
                         !layer.transform3D.isIdentity() ||
                         isBeingCornerPinned ||
-                        !layer.liveCrop.isFull() ||
+                        !effectiveLiveCrop.isFull() ||
                         isBeingCropped ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
@@ -1284,10 +1288,10 @@ private fun RenderCanvasLayerNode(
                         val blurredGhost = remember(styledBmp, isBeingCornerPinned) {
                             if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledBmp) else null
                         }
-                        val meshBounds = remember(boxWpx, boxHpx, layer.transform3D, layer.cornerPin) {
-                            LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D, layer.cornerPin)
+                        val meshBounds = remember(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin) {
+                            LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin)
                         }
-                        val hitBounds = remember(imgEffLocalRect, boxWpx, boxHpx, layer.transform3D, layer.cornerPin, meshBounds) {
+                        val hitBounds = remember(imgEffLocalRect, boxWpx, boxHpx, layer.transform3D, effectiveCornerPin, meshBounds) {
                             val effQuad = LayerTransformMatrix.mapQuadForRect(
                                 left = imgEffLocalRect.left,
                                 top = imgEffLocalRect.top,
@@ -1296,10 +1300,10 @@ private fun RenderCanvasLayerNode(
                                 boxW = boxWpx,
                                 boxH = boxHpx,
                                 transform3D = layer.transform3D,
-                                cornerPin = layer.cornerPin
+                                cornerPin = effectiveCornerPin
                             )
                             val qb = LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
-                            if (layer.cornerPin.puppetPins.isNotEmpty() && layer.liveCrop.isFull()) {
+                            if (effectiveCornerPin.puppetPins.isNotEmpty() && effectiveLiveCrop.isFull()) {
                                 LayerTransformMatrix.LocalBounds(
                                     minX = minOf(qb.minX, meshBounds.minX),
                                     minY = minOf(qb.minY, meshBounds.minY),
@@ -1339,11 +1343,11 @@ private fun RenderCanvasLayerNode(
                                             size.width,
                                             size.height,
                                             layer.transform3D,
-                                            layer.cornerPin
+                                            effectiveCornerPin
                                         )
-                                        val sc = if (!isBeingCropped && !layer.liveCrop.isFull()) {
+                                        val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
                                             nc.save().also {
-                                                LayerEffectsHelper.clipLiveCropRect(nc, layer.liveCrop, localBounds)
+                                                LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
                                             }
                                         } else null
                                         LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
@@ -1352,7 +1356,7 @@ private fun RenderCanvasLayerNode(
                                             boxW = size.width,
                                             boxH = size.height,
                                             transform3D = layer.transform3D,
-                                            cornerPin = layer.cornerPin,
+                                            cornerPin = effectiveCornerPin,
                                             blendMode = layer.blendMode,
                                             alphaInt = paintAlphaInt,
                                             padRatioX = prX,
@@ -1599,8 +1603,10 @@ private fun RenderCanvasLayerNode(
                 val boxWdp = with(LocalDensity.current) { boxWpx.toDp() }
                 val boxHdp = with(LocalDensity.current) { boxHpx.toDp() }
 
-                val textEffNorm = remember(layer.liveCrop, isBeingCropped, layer.flipHorizontal) {
-                    computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), layer.liveCrop, isBeingCropped, layer.flipHorizontal)
+                val effectiveLiveCrop = layer.effectiveLiveCrop
+                val effectiveCornerPin = layer.effectiveCornerPin
+                val textEffNorm = remember(effectiveLiveCrop, isBeingCropped, layer.flipHorizontal) {
+                    computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), effectiveLiveCrop, isBeingCropped, layer.flipHorizontal)
                 }
                 val textEffLocalRect = remember(textEffNorm, boxWpx, boxHpx) {
                     RectF(
@@ -1616,12 +1622,12 @@ private fun RenderCanvasLayerNode(
 
                 val uniformZoom = (layer.scale * parentScale * canvasZoom).coerceAtLeast(1f)
                 val renderScale = uniformZoom.coerceIn(1f, (1536f / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
-                val useOffscreenText = !layer.cornerPin.isIdentity() ||
+                val useOffscreenText = !effectiveCornerPin.isIdentity() ||
                     !layer.transform3D.isIdentity() ||
                     isBeingCornerPinned ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
-                    !layer.liveCrop.isFull() ||
+                    !effectiveLiveCrop.isFull() ||
                     isBeingCropped
 
                 if (useOffscreenText) {
@@ -1648,6 +1654,7 @@ private fun RenderCanvasLayerNode(
                         layer.bgPillColorArgb,
                         layer.letterSpacing,
                         layer.wordSpacing,
+                        layer.spacingEnabled,
                         layer.lineSpacingMultiplier,
                         layer.align,
                         layer.wrapWidthNorm,
@@ -1673,7 +1680,17 @@ private fun RenderCanvasLayerNode(
                                 com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                                 com.example.model.LayerAccentMode.BACKGROUND,
                                 com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                                com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                                com.example.model.LayerAccentMode.SHADOW -> {
+                                    val dist = layer.accent.shadowDistance
+                                    val blur = layer.accent.shadowBlur
+                                    val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                                        layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
+                                    } else 0f
+                                    val longExtra = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
+                                    dist + blur * 1.5f + glow + longExtra + 8f
+                                }
+                                com.example.model.LayerAccentMode.EMBOSS ->
+                                    layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
                                 com.example.model.LayerAccentMode.THREE_D ->
                                     layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                 com.example.model.LayerAccentMode.NONE -> 0f
@@ -1718,10 +1735,10 @@ private fun RenderCanvasLayerNode(
                     val blurredGhost = remember(styledTextBmp, isBeingCornerPinned) {
                         if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledTextBmp) else null
                     }
-                    val meshBounds = remember(boxWpx, boxHpx, layer.transform3D, layer.cornerPin) {
-                        LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D, layer.cornerPin)
+                    val meshBounds = remember(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin) {
+                        LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin)
                     }
-                    val hitBounds = remember(textEffLocalRect, boxWpx, boxHpx, layer.transform3D, layer.cornerPin, meshBounds) {
+                    val hitBounds = remember(textEffLocalRect, boxWpx, boxHpx, layer.transform3D, effectiveCornerPin, meshBounds) {
                         val effQuad = LayerTransformMatrix.mapQuadForRect(
                             left = textEffLocalRect.left,
                             top = textEffLocalRect.top,
@@ -1730,10 +1747,10 @@ private fun RenderCanvasLayerNode(
                             boxW = boxWpx,
                             boxH = boxHpx,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.cornerPin
+                            cornerPin = effectiveCornerPin
                         )
                         val qb = LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
-                        if (layer.cornerPin.puppetPins.isNotEmpty() && layer.liveCrop.isFull()) {
+                        if (effectiveCornerPin.puppetPins.isNotEmpty() && effectiveLiveCrop.isFull()) {
                             LayerTransformMatrix.LocalBounds(
                                 minX = minOf(qb.minX, meshBounds.minX),
                                 minY = minOf(qb.minY, meshBounds.minY),
@@ -1768,11 +1785,11 @@ private fun RenderCanvasLayerNode(
                                         size.width,
                                         size.height,
                                         layer.transform3D,
-                                        layer.cornerPin
+                                        effectiveCornerPin
                                     )
-                                    val sc = if (!isBeingCropped && !layer.liveCrop.isFull()) {
+                                    val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
                                         nc.save().also {
-                                            LayerEffectsHelper.clipLiveCropRect(nc, layer.liveCrop, localBounds)
+                                            LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
                                         }
                                     } else null
                                     LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
@@ -1781,7 +1798,7 @@ private fun RenderCanvasLayerNode(
                                         boxW = size.width,
                                         boxH = size.height,
                                         transform3D = layer.transform3D,
-                                        cornerPin = layer.cornerPin,
+                                        cornerPin = effectiveCornerPin,
                                         blendMode = layer.blendMode,
                                         alphaInt = paintAlphaInt,
                                         padRatioX = prX,
@@ -1878,10 +1895,10 @@ private fun RenderCanvasLayerNode(
                                 drawIntoCanvas { canvas ->
                                     val nc = canvas.nativeCanvas
                                     nc.save()
-                                    if (!layer.liveCrop.isFull()) {
+                                    if (!layer.effectiveLiveCrop.isFull()) {
                                         LayerEffectsHelper.clipLiveCropRect(
                                             nc,
-                                            layer.liveCrop,
+                                            layer.effectiveLiveCrop,
                                             LayerTransformMatrix.LocalBounds(0f, 0f, size.width, size.height)
                                         )
                                     }
@@ -2522,7 +2539,17 @@ private fun renderGroupChildToAndroidCanvas(
                         com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                         com.example.model.LayerAccentMode.BACKGROUND,
                         com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                        com.example.model.LayerAccentMode.SHADOW -> layer.accent.shadowDistance + layer.accent.shadowBlur * 1.5f + 8f
+                        com.example.model.LayerAccentMode.SHADOW -> {
+                            val dist = layer.accent.shadowDistance
+                            val blur = layer.accent.shadowBlur
+                            val glow = if (layer.accent.shadowGlowEnabled || layer.accent.shadowStyleType == com.example.model.ShadowStyleType.NEON_GLOW) {
+                                layer.accent.shadowGlowSize + layer.accent.shadowGlowSpread * 0.5f + 12f
+                            } else 0f
+                            val longExtra = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.LONG_SHADOW) dist * 1.5f else 0f
+                            dist + blur * 1.5f + glow + longExtra + 8f
+                        }
+                        com.example.model.LayerAccentMode.EMBOSS ->
+                            layer.accent.embossDepth * 0.5f + layer.accent.embossSmoothness * 1.5f + 8f
                         com.example.model.LayerAccentMode.THREE_D ->
                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                         com.example.model.LayerAccentMode.NONE -> 0f

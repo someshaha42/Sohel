@@ -358,41 +358,29 @@ fun FilterToolPanel(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    Slider(
+                    InfiniteSlider(
                         value = glowSpread.coerceIn(0f, 100f),
                         onValueChange = { s ->
                             onUpdateEffectStyleTransient { it.copy(glowEnabled = true, glowSpread = s) }
                         },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = 0f..100f,
+                        label = "Spread",
+                        minValue = 0f,
+                        maxValue = 100f,
+                        sensitivityPerFullSwipe = 100f,
                         modifier = Modifier.testTag("filter_glow_spread_slider")
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Size",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "+${glowSize.roundToInt()}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Slider(
+                    InfiniteSlider(
                         value = glowSize.coerceIn(0f, 100f),
                         onValueChange = { sz ->
                             onUpdateEffectStyleTransient { it.copy(glowEnabled = true, glowSize = sz) }
                         },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = 0f..100f,
+                        label = "Size",
+                        minValue = 0f,
+                        maxValue = 100f,
+                        sensitivityPerFullSwipe = 100f,
                         modifier = Modifier.testTag("filter_glow_size_slider")
                     )
                 }
@@ -427,13 +415,16 @@ fun FilterToolPanel(
                     )
                 }
                 if (strokeOn) {
-                    Slider(
+                    InfiniteSlider(
                         value = strokeW.coerceIn(1f, 24f),
                         onValueChange = { w ->
                             onUpdateEffectStyleTransient { it.copy(strokeWidth = w) }
                         },
                         onValueChangeFinished = onEndTransaction,
-                        valueRange = 1f..24f,
+                        label = "Stroke Width",
+                        minValue = 1f,
+                        maxValue = 24f,
+                        sensitivityPerFullSwipe = 24f,
                         modifier = Modifier.testTag("filter_stroke_width_slider")
                     )
                     FilterColorSwatchesRow(
@@ -449,19 +440,14 @@ fun FilterToolPanel(
                 }
 
                 // 3. Opacity
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Opacity", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text("${(selectedLayer.opacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-                }
-                Slider(
+                InfiniteSlider(
                     value = selectedLayer.opacity.coerceIn(0f, 1f),
                     onValueChange = onSetOpacityTransient,
                     onValueChangeFinished = onEndTransaction,
-                    valueRange = 0f..1f,
+                    label = "Opacity",
+                    minValue = 0f,
+                    maxValue = 1f,
+                    sensitivityPerFullSwipe = 1f,
                     modifier = Modifier.testTag("filter_opacity_slider")
                 )
             }
@@ -702,7 +688,7 @@ fun FilterToolPanel(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Slider(
+                                InfiniteSlider(
                                     value = currentAccent.outlineWidth.coerceIn(1f, 24f),
                                     onValueChange = { w ->
                                         onUpdateEffectStyleTransient { prev ->
@@ -710,28 +696,15 @@ fun FilterToolPanel(
                                         }
                                     },
                                     onValueChangeFinished = onEndTransaction,
-                                    valueRange = 1f..24f,
+                                    label = "Outline width",
+                                    minValue = 1f,
+                                    maxValue = 24f,
+                                    sensitivityPerFullSwipe = 24f,
                                     modifier = Modifier.testTag("accent_outline_width_slider")
                                 )
                             }
                             LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Padding",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", currentAccent.bgPadding),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Slider(
+                                InfiniteSlider(
                                     value = currentAccent.bgPadding.coerceIn(4f, 42f),
                                     onValueChange = { p ->
                                         onUpdateEffectStyleTransient { prev ->
@@ -739,27 +712,14 @@ fun FilterToolPanel(
                                         }
                                     },
                                     onValueChangeFinished = onEndTransaction,
-                                    valueRange = 4f..42f,
+                                    label = "Padding",
+                                    minValue = 4f,
+                                    maxValue = 42f,
+                                    sensitivityPerFullSwipe = 38f,
                                     modifier = Modifier.testTag("accent_bg_padding_slider")
                                 )
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Corner radius",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", currentAccent.bgCornerRadius),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Slider(
+                                InfiniteSlider(
                                     value = currentAccent.bgCornerRadius.coerceIn(0f, 48f),
                                     onValueChange = { r ->
                                         onUpdateEffectStyleTransient { prev ->
@@ -767,28 +727,15 @@ fun FilterToolPanel(
                                         }
                                     },
                                     onValueChangeFinished = onEndTransaction,
-                                    valueRange = 0f..48f,
+                                    label = "Corner radius",
+                                    minValue = 0f,
+                                    maxValue = 48f,
+                                    sensitivityPerFullSwipe = 48f,
                                     modifier = Modifier.testTag("accent_bg_radius_slider")
                                 )
                             }
                             LayerAccentMode.SHADOW -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Distance",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", currentAccent.shadowDistance),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Slider(
+                                InfiniteSlider(
                                     value = currentAccent.shadowDistance.coerceIn(0f, 40f),
                                     onValueChange = { d ->
                                         onUpdateEffectStyleTransient { prev ->
@@ -796,27 +743,14 @@ fun FilterToolPanel(
                                         }
                                     },
                                     onValueChangeFinished = onEndTransaction,
-                                    valueRange = 0f..40f,
+                                    label = "Distance",
+                                    minValue = 0f,
+                                    maxValue = 40f,
+                                    sensitivityPerFullSwipe = 40f,
                                     modifier = Modifier.testTag("accent_shadow_distance_slider")
                                 )
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Blur",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", currentAccent.shadowBlur),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Slider(
+                                InfiniteSlider(
                                     value = currentAccent.shadowBlur.coerceIn(1f, 40f),
                                     onValueChange = { b ->
                                         onUpdateEffectStyleTransient { prev ->
@@ -824,28 +758,15 @@ fun FilterToolPanel(
                                         }
                                     },
                                     onValueChangeFinished = onEndTransaction,
-                                    valueRange = 1f..40f,
+                                    label = "Blur",
+                                    minValue = 1f,
+                                    maxValue = 40f,
+                                    sensitivityPerFullSwipe = 40f,
                                     modifier = Modifier.testTag("accent_shadow_blur_slider")
                                 )
                             }
                             LayerAccentMode.THREE_D -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Depth",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "${currentAccent.threeDDepth.roundToInt()}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Slider(
+                                InfiniteSlider(
                                     value = currentAccent.threeDDepth.coerceIn(0f, 120f),
                                     onValueChange = { d ->
                                         onUpdateEffectStyleTransient { prev ->
@@ -853,11 +774,14 @@ fun FilterToolPanel(
                                         }
                                     },
                                     onValueChangeFinished = onEndTransaction,
-                                    valueRange = 0f..120f,
+                                    label = "Depth",
+                                    minValue = 0f,
+                                    maxValue = 120f,
+                                    sensitivityPerFullSwipe = 120f,
                                     modifier = Modifier.testTag("accent_3d_depth_slider")
                                 )
                             }
-                            LayerAccentMode.NONE -> Unit
+                            LayerAccentMode.EMBOSS, LayerAccentMode.NONE -> Unit
                         }
 
                         Text(

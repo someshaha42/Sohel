@@ -95,6 +95,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -698,6 +699,54 @@ fun EditorScreen(
                             )
                         }
                     }
+                    if (isCornerPinMode) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF101833).copy(alpha = 0.88f),
+                            tonalElevation = 6.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 16.dp)
+                                .testTag("corner_pin_controls_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Corner Pin",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                val isCpEnabled = selectedLayer?.cornerPinEnabled != false
+                                Switch(
+                                    checked = isCpEnabled,
+                                    onCheckedChange = { checked ->
+                                        viewModel.toggleSelectedLayerCornerPinEnabled(checked)
+                                    },
+                                    modifier = Modifier.testTag("corner_pin_toggle_switch")
+                                )
+                                IconButton(
+                                    onClick = { viewModel.resetSelectedLayerCornerPin() },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("corner_pin_reset_button")
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset Corner Pin", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.toggleCornerPinMode() },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("corner_pin_done_button")
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Done Corner Pin", tint = StudioAmber, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
                     if (activeToolDrawer == ToolDrawerTab.FONT) {
                         val floatingShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
                         val closeThresholdPx = with(density) { 14.dp.toPx() }
@@ -818,7 +867,8 @@ fun EditorScreen(
                                             CropToolPanel(
                                                 selectedLayer = selectedLayer,
                                                 onResetCrop = { viewModel.resetSelectedLayerCrop() },
-                                                onDone = { viewModel.closeToolDrawer() }
+                                                onDone = { viewModel.closeToolDrawer() },
+                                                onToggleCropEnabled = { viewModel.toggleSelectedLayerCropEnabled(it) }
                                             )
                                         }
                                         ToolDrawerTab.COLOR -> {
@@ -882,7 +932,10 @@ fun EditorScreen(
                                                 draftStyle = draftTextStyle,
                                                 onUpdateTextLayer = { viewModel.updateSelectedTextLayer(it) },
                                                 onUpdateTextLayerTransient = { viewModel.updateSelectedTextLayerTransient(it) },
-                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                                onEndTransaction = { viewModel.endTransformTransaction() },
+                                                onToggleSpacingEnabled = { viewModel.toggleSpacingEnabled(it) },
+                                                onResetSpacing = { viewModel.resetSelectedSpacing() },
+                                                onDone = { viewModel.closeToolDrawer() }
                                             )
                                         }
                                         ToolDrawerTab.POSITION -> {

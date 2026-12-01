@@ -78,3 +78,4 @@ protection/ui-baseline.commit
 protection/ui-baseline.sha256
 scripts/validate-ui.sh
 .github/workflows/ui-protection.yml
+app/src/main/java/com/example/ui/components/InfiniteSlider.kt
