@@ -17,7 +17,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
 import com.example.model.CornerPinOffsets
-import com.example.model.GlowStyleType
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.Layer3DTransform
@@ -25,7 +24,6 @@ import com.example.model.LayerAccentMode
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
-import com.example.model.ShadowColorMode
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -216,20 +214,20 @@ object LayerEffectsHelper {
                         accentBgPadPx.coerceAtLeast(0f) + 8f
                     LayerAccentMode.SHADOW -> ShadowRenderer.computeSymPadPx(
                         styleType = accent.shadowStyleType,
-                        distance = accent.shadowDistance,
-                        blur = accent.shadowBlur,
-                        spread = accent.shadowSpread,
-                        directionDeg = accent.shadowAngleDeg,
+                        intensity = accent.shadowIntensity,
+                        angleDeg = accent.shadowAngleDeg,
                         contentHeightPx = h.toFloat(),
                         effectScale = effectScale
                     )
                     LayerAccentMode.EMBOSS ->
-                        Emboss3DRenderer.computePadPx(accent.embossDepth, effectScale)
+                        Emboss3DRenderer.computePadPx(
+                            embossType = accent.embossType,
+                            intensity = accent.embossDepth,
+                            effectScale = effectScale
+                        )
                     LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
                         styleType = accent.glowStyleType,
                         intensity = accent.glowTabIntensity,
-                        blur = accent.glowTabBlur,
-                        spread = accent.glowTabSpread,
                         effectScale = effectScale
                     )
                     LayerAccentMode.THREE_D ->
@@ -414,29 +412,24 @@ object LayerEffectsHelper {
                     canvas.drawRoundRect(bgRect, corner, corner, bgPaint)
                 }
 
-                // 2) Outer Glow (via unified GlowRenderer)
-                if (LayerAccentMode.GLOW in activeEffects && accent.glowStyleType != GlowStyleType.INNER_GLOW) {
-                    GlowRenderer.drawOuterGlow(
+                // 2) Soft Glow (via independent GlowRenderer)
+                if (LayerAccentMode.GLOW in activeEffects) {
+                    GlowRenderer.drawSoftGlow(
                         canvas = canvas,
                         alphaMask = alphaMask,
                         contentW = w,
                         contentH = h,
-                        styleType = accent.glowStyleType,
                         intensity = accent.glowTabIntensity,
-                        blur = accent.glowTabBlur,
-                        spread = accent.glowTabSpread,
-                        opacity = accent.glowTabOpacity,
-                        colorMode = accent.glowTabColorMode,
-                        primaryColorArgb = accent.glowTabColorArgb,
-                        secondaryColorArgb = accent.glowTabGradientEndArgb,
-                        autoSeedRgb = Color.rgb(30, 107, 255),
+                        angleDeg = accent.glowAngleDeg,
+                        colorArgb = accent.glowTabColorArgb,
+                        opacityMultiplier = accent.glowTabOpacity,
                         effectScale = effectScale,
                         drawLeft = nomLeft,
                         drawTop = nomTop
                     )
                 }
 
-                // 3) Shadow (rendered strictly from foreground alpha mask via unified ShadowRenderer)
+                // 3) Shadow (rendered strictly from foreground alpha mask via ShadowRenderer)
                 if (LayerAccentMode.SHADOW in activeEffects) {
                     ShadowRenderer.drawShadow(
                         canvas = canvas,
@@ -444,15 +437,10 @@ object LayerEffectsHelper {
                         contentW = w,
                         contentH = h,
                         styleType = accent.shadowStyleType,
-                        directionDeg = accent.shadowAngleDeg,
-                        distance = accent.shadowDistance,
-                        blur = accent.shadowBlur,
-                        opacity = accent.shadowOpacity,
-                        spread = accent.shadowSpread,
-                        colorMode = accent.shadowColorMode,
-                        primaryColorArgb = accent.shadowColorArgb,
-                        secondaryColorArgb = accent.shadowGradientEndArgb,
-                        foregroundSeedRgb = Color.rgb(32, 40, 56),
+                        intensity = accent.shadowIntensity,
+                        angleDeg = accent.shadowAngleDeg,
+                        colorArgb = accent.shadowColorArgb,
+                        opacityMultiplier = 1f,
                         effectScale = effectScale,
                         drawLeft = nomLeft,
                         drawTop = nomTop
@@ -545,17 +533,15 @@ object LayerEffectsHelper {
                 }
             }
 
-            // 6) 3D Emboss foreground surface
+            // 6) Outer Emboss foreground surface
             if (LayerAccentMode.EMBOSS in activeEffects && (applyOuterStrokeAndShadow || isUnifiedEmbossForFilledText)) {
                 hideForegroundForReverseAccent = true
-                val embossed = Emboss3DRenderer.applyGlossyBeveledEmboss(
+                val embossed = Emboss3DRenderer.applyEmboss(
                     sourceBmp = filledSrc,
-                    depth = accent.embossDepth,
-                    bevel = accent.embossBevel,
-                    highlight = accent.embossHighlightIntensity,
-                    shadow = accent.embossShadowIntensity,
-                    gloss = accent.embossGloss,
                     embossType = accent.embossType,
+                    intensity = accent.embossDepth,
+                    angleDeg = accent.embossAngleDeg,
+                    colorArgb = accent.embossHighlightColorArgb,
                     effectScale = effectScale,
                     maxOutputDim = safeMaxDim
                 )
@@ -595,27 +581,6 @@ object LayerEffectsHelper {
         // 4. Foreground filled content (omitted for Reverse Outline or Emboss replacement)
         if (!hideForegroundForReverseAccent) {
             canvas.drawBitmap(filledSrc, nomLeft, nomTop, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        }
-
-        // 4b. Inner Glow overlay clipped inside foreground alpha
-        if (applyOuterStrokeAndShadow && alphaMask != null && LayerAccentMode.GLOW in activeEffects && accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-            GlowRenderer.drawInnerGlow(
-                canvas = canvas,
-                alphaMask = alphaMask,
-                contentW = w,
-                contentH = h,
-                intensity = accent.glowTabIntensity,
-                blur = accent.glowTabBlur,
-                spread = accent.glowTabSpread,
-                opacity = accent.glowTabOpacity,
-                colorMode = accent.glowTabColorMode,
-                primaryColorArgb = accent.glowTabColorArgb,
-                secondaryColorArgb = accent.glowTabGradientEndArgb,
-                autoSeedRgb = Color.rgb(30, 107, 255),
-                effectScale = effectScale,
-                drawLeft = nomLeft,
-                drawTop = nomTop
-            )
         }
 
         alphaMask?.recycle()

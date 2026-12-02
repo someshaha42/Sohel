@@ -5,31 +5,31 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Shader
 import androidx.core.graphics.ColorUtils
-import com.example.model.ShadowColorMode
 import com.example.model.ShadowStyleType
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Unified Shadow renderer supporting 5 distinct shadow types:
- * 1. Cast Shadow (perspective floor/ground projection)
- * 2. Flat Long Shadow (crisp geometric long poster shadow)
- * 3. Soft Long Shadow (gradually fading & blurred long shadow)
- * 4. 3D Extruded Shadow (thick raised 3D block depth + contact shadow)
- * 5. Classic Drop Shadow (soft offset drop shadow)
+ * Independent Shadow rendering engine for 4 distinct shadow styles:
+ *  1. DROP_SHADOW        — Standard shadow around the object's outer edge
+ *  2. LONG_SHADOW        — Extended directional shadow with adjustable length and 3D perspective taper
+ *  3. PERSPECTIVE_SHADOW — Angled, distorted 3D projective shadow
+ *  4. SOFT_SHADOW        — Smooth, naturally blurred outer shadow
  *
- * All 5 styles share 6 controls: Direction, Distance, Blur, Opacity, Spread, Color.
+ * Each style implements its own independent calculations driven by:
+ *  - intensity (0f..100f)
+ *  - angleDeg  (0f..360f)
+ *  - colorArgb (ARGB Long)
  */
 object ShadowRenderer {
 
@@ -44,78 +44,65 @@ object ShadowRenderer {
 
     fun computeDirectionalPadding(
         styleType: ShadowStyleType,
-        distance: Float,
-        blur: Float,
-        spread: Float,
-        directionDeg: Float,
+        intensity: Float,
+        angleDeg: Float,
         contentHeightPx: Float,
         effectScale: Float
     ): ShadowPadding {
-        val distNorm = (distance.coerceIn(0f, 100f) / 100f)
-        val blurPx = (blur.coerceIn(0f, 60f) * effectScale)
-        val spreadPx = (spread.coerceIn(0f, 100f) / 100f) * 12f * effectScale
-        val rad = Math.toRadians(directionDeg.toDouble())
+        val intNorm = (intensity.coerceIn(0f, 100f) / 100f)
+        if (intNorm <= 0.001f) return ShadowPadding(0f, 0f, 0f, 0f)
+        val rad = Math.toRadians(angleDeg.toDouble())
         val dxUnit = cos(rad).toFloat()
         val dyUnit = sin(rad).toFloat()
 
         return when (styleType) {
-            ShadowStyleType.CAST_SHADOW -> {
-                val distPx = distNorm * 28f * effectScale
-                val castReachX = abs(dxUnit) * (contentHeightPx * (0.35f + distNorm * 0.55f) + distPx)
-                val castReachY = contentHeightPx * (0.35f + distNorm * 0.50f) + distPx * 0.55f
-                val bPad = (blurPx * 1.25f + spreadPx + 8f * effectScale)
-                val l = if (dxUnit < 0f) castReachX + bPad else bPad + contentHeightPx * 0.12f
-                val r = if (dxUnit >= 0f) castReachX + bPad else bPad + contentHeightPx * 0.12f
-                val t = if (dyUnit < -0.15f) castReachY + bPad else bPad
-                val b = if (dyUnit >= -0.15f) castReachY + bPad else bPad
-                ShadowPadding(l, t, r, b)
-            }
-            ShadowStyleType.FLAT_LONG_SHADOW -> {
-                val longDist = distNorm * 62f * effectScale
-                val dx = dxUnit * longDist
-                val dy = dyUnit * longDist
-                val bPad = blurPx * 1.2f + spreadPx + 8f * effectScale
-                ShadowPadding(
-                    left = (-dx).coerceAtLeast(0f) + bPad,
-                    top = (-dy).coerceAtLeast(0f) + bPad,
-                    right = dx.coerceAtLeast(0f) + bPad,
-                    bottom = dy.coerceAtLeast(0f) + bPad
-                )
-            }
-            ShadowStyleType.SOFT_LONG_SHADOW -> {
-                val longDist = distNorm * 68f * effectScale
-                val dx = dxUnit * longDist
-                val dy = dyUnit * longDist
-                val effBlur = (blurPx * 0.85f + 4f * effectScale) * 1.45f + spreadPx + 8f * effectScale
-                ShadowPadding(
-                    left = (-dx).coerceAtLeast(0f) + effBlur,
-                    top = (-dy).coerceAtLeast(0f) + effBlur,
-                    right = dx.coerceAtLeast(0f) + effBlur,
-                    bottom = dy.coerceAtLeast(0f) + effBlur
-                )
-            }
-            ShadowStyleType.EXTRUDED_3D_SHADOW -> {
-                val extDist = distNorm * 34f * effectScale
-                val dx = dxUnit * extDist
-                val dy = dyUnit * extDist
-                val effBlur = (blurPx * 0.8f + 3f * effectScale) * 1.45f + spreadPx + 8f * effectScale
-                ShadowPadding(
-                    left = (-dx).coerceAtLeast(0f) + effBlur,
-                    top = (-dy).coerceAtLeast(0f) + effBlur,
-                    right = dx.coerceAtLeast(0f) + effBlur,
-                    bottom = dy.coerceAtLeast(0f) + effBlur
-                )
-            }
-            ShadowStyleType.CLASSIC_DROP_SHADOW -> {
-                val distPx = distNorm * 32f * effectScale
+            ShadowStyleType.DROP_SHADOW -> {
+                val distPx = (3.0f + intNorm * 13.0f) * effectScale
+                val blurPx = (2.0f + intNorm * 7.5f) * effectScale
                 val dx = dxUnit * distPx
                 val dy = dyUnit * distPx
-                val bPad = (blurPx.coerceAtLeast(1f * effectScale)) * 1.55f + spreadPx + 8f * effectScale
+                val edgePad = blurPx * 1.5f + 6f * effectScale
                 ShadowPadding(
-                    left = (-dx).coerceAtLeast(0f) + bPad,
-                    top = (-dy).coerceAtLeast(0f) + bPad,
-                    right = dx.coerceAtLeast(0f) + bPad,
-                    bottom = dy.coerceAtLeast(0f) + bPad
+                    left = (-dx).coerceAtLeast(0f) + edgePad,
+                    top = (-dy).coerceAtLeast(0f) + edgePad,
+                    right = dx.coerceAtLeast(0f) + edgePad,
+                    bottom = dy.coerceAtLeast(0f) + edgePad
+                )
+            }
+            ShadowStyleType.LONG_SHADOW -> {
+                val longDist = (6.0f + intNorm * 64.0f) * effectScale
+                val dx = dxUnit * longDist
+                val dy = dyUnit * longDist
+                val pad = (4.0f + intNorm * 6.0f) * effectScale + 8f * effectScale
+                ShadowPadding(
+                    left = (-dx).coerceAtLeast(0f) + pad,
+                    top = (-dy).coerceAtLeast(0f) + pad,
+                    right = dx.coerceAtLeast(0f) + pad,
+                    bottom = dy.coerceAtLeast(0f) + pad
+                )
+            }
+            ShadowStyleType.PERSPECTIVE_SHADOW -> {
+                val reachX = abs(dxUnit) * (contentHeightPx * (0.38f + intNorm * 0.65f)) + intNorm * 18f * effectScale
+                val reachY = contentHeightPx * (0.35f + intNorm * 0.55f) + intNorm * 14f * effectScale
+                val bPad = (4.0f + intNorm * 10.0f) * effectScale + 10f * effectScale
+                ShadowPadding(
+                    left = if (dxUnit < 0f) reachX + bPad else bPad + contentHeightPx * 0.16f,
+                    top = if (dyUnit < 0f) reachY + bPad else bPad + contentHeightPx * 0.10f,
+                    right = if (dxUnit >= 0f) reachX + bPad else bPad + contentHeightPx * 0.16f,
+                    bottom = if (dyUnit >= 0f) reachY + bPad else bPad + contentHeightPx * 0.10f
+                )
+            }
+            ShadowStyleType.SOFT_SHADOW -> {
+                val offsetPx = (2.0f + intNorm * 12.0f) * effectScale
+                val dx = dxUnit * offsetPx
+                val dy = dyUnit * offsetPx
+                val outerBlur = (6.0f + intNorm * 28.0f) * effectScale
+                val pad = outerBlur * 1.45f + 8f * effectScale
+                ShadowPadding(
+                    left = (-dx).coerceAtLeast(0f) + pad,
+                    top = (-dy).coerceAtLeast(0f) + pad,
+                    right = dx.coerceAtLeast(0f) + pad,
+                    bottom = dy.coerceAtLeast(0f) + pad
                 )
             }
         }
@@ -123,18 +110,14 @@ object ShadowRenderer {
 
     fun computeSymPadPx(
         styleType: ShadowStyleType,
-        distance: Float,
-        blur: Float,
-        spread: Float,
-        directionDeg: Float,
+        intensity: Float,
+        angleDeg: Float,
         contentHeightPx: Float,
         effectScale: Float
     ): Float = computeDirectionalPadding(
         styleType = styleType,
-        distance = distance,
-        blur = blur,
-        spread = spread,
-        directionDeg = directionDeg,
+        intensity = intensity,
+        angleDeg = angleDeg,
         contentHeightPx = contentHeightPx,
         effectScale = effectScale
     ).maxSym
@@ -145,265 +128,321 @@ object ShadowRenderer {
         contentW: Int,
         contentH: Int,
         styleType: ShadowStyleType,
-        directionDeg: Float,
-        distance: Float,
-        blur: Float,
-        opacity: Float,
-        spread: Float,
-        colorMode: ShadowColorMode,
-        primaryColorArgb: Long,
-        secondaryColorArgb: Long,
-        foregroundSeedRgb: Int,
+        intensity: Float,
+        angleDeg: Float,
+        colorArgb: Long,
+        opacityMultiplier: Float = 1f,
         effectScale: Float,
         drawLeft: Float,
         drawTop: Float
     ) {
-        val baseAlpha = (opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-        if (baseAlpha <= 0 || contentW <= 0 || contentH <= 0) return
+        val intNorm = (intensity.coerceIn(0f, 100f) / 100f)
+        val masterAlpha = (intNorm * opacityMultiplier.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        if (masterAlpha <= 0 || contentW <= 0 || contentH <= 0 || alphaMask.isRecycled) return
 
-        val spreadPx = (spread.coerceIn(0f, 100f) / 100f) * 14f * effectScale
-        var ownedDilated: Bitmap? = null
-        val maskPadInt: Int
-        val activeMask: Bitmap
-        if (spreadPx > 0.6f) {
-            maskPadInt = ceil(spreadPx).toInt().coerceIn(1, 64)
-            val dw = contentW + maskPadInt * 2
-            val dh = contentH + maskPadInt * 2
-            val dilated = Bitmap.createBitmap(dw, dh, Bitmap.Config.ALPHA_8)
-            val dc = Canvas(dilated)
-            val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val ringSteps = 16
-            for (i in 0 until ringSteps) {
-                val a = (2.0 * PI * i) / ringSteps
-                dc.drawBitmap(
-                    alphaMask,
-                    maskPadInt + (cos(a) * spreadPx).toFloat(),
-                    maskPadInt + (sin(a) * spreadPx).toFloat(),
-                    stampPaint
-                )
-            }
-            if (spreadPx > 4f) {
-                val midR = spreadPx * 0.55f
-                for (i in 0 until 8) {
-                    val a = (2.0 * PI * i) / 8.0
-                    dc.drawBitmap(
-                        alphaMask,
-                        maskPadInt + (cos(a) * midR).toFloat(),
-                        maskPadInt + (sin(a) * midR).toFloat(),
-                        stampPaint
-                    )
-                }
-            }
-            dc.drawBitmap(alphaMask, maskPadInt.toFloat(), maskPadInt.toFloat(), stampPaint)
-            ownedDilated = dilated
-            activeMask = dilated
-        } else {
-            maskPadInt = 0
-            activeMask = alphaMask
+        val shadowRgb = colorArgb.toInt() or (0xFF shl 24)
+        val colorAlphaFrac = Color.alpha(colorArgb.toInt()) / 255f
+        val effectiveMasterAlpha = (masterAlpha * colorAlphaFrac.coerceAtLeast(0.05f)).roundToInt().coerceIn(0, 255)
+
+        when (styleType) {
+            ShadowStyleType.DROP_SHADOW -> drawDropShadow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                intNorm = intNorm,
+                angleDeg = angleDeg,
+                shadowRgb = shadowRgb,
+                masterAlpha = effectiveMasterAlpha,
+                effectScale = effectScale,
+                drawLeft = drawLeft,
+                drawTop = drawTop
+            )
+            ShadowStyleType.LONG_SHADOW -> drawLongShadow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                contentW = contentW,
+                contentH = contentH,
+                intNorm = intNorm,
+                angleDeg = angleDeg,
+                shadowRgb = shadowRgb,
+                masterAlpha = effectiveMasterAlpha,
+                effectScale = effectScale,
+                drawLeft = drawLeft,
+                drawTop = drawTop
+            )
+            ShadowStyleType.PERSPECTIVE_SHADOW -> drawPerspectiveShadow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                contentW = contentW,
+                contentH = contentH,
+                intNorm = intNorm,
+                angleDeg = angleDeg,
+                shadowRgb = shadowRgb,
+                masterAlpha = effectiveMasterAlpha,
+                effectScale = effectScale,
+                drawLeft = drawLeft,
+                drawTop = drawTop
+            )
+            ShadowStyleType.SOFT_SHADOW -> drawSoftShadow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                intNorm = intNorm,
+                angleDeg = angleDeg,
+                shadowRgb = shadowRgb,
+                masterAlpha = effectiveMasterAlpha,
+                effectScale = effectScale,
+                drawLeft = drawLeft,
+                drawTop = drawTop
+            )
         }
+    }
 
-        val maskDrawLeft = drawLeft - maskPadInt
-        val maskDrawTop = drawTop - maskPadInt
-        val rad = Math.toRadians(directionDeg.toDouble())
+    /**
+     * 1. DROP SHADOW:
+     * Standard shadow around the object's outer edge.
+     * Intensity controls shadow strength & crisp edge contrast; Angle controls shadow direction.
+     */
+    private fun drawDropShadow(
+        canvas: Canvas,
+        alphaMask: Bitmap,
+        intNorm: Float,
+        angleDeg: Float,
+        shadowRgb: Int,
+        masterAlpha: Int,
+        effectScale: Float,
+        drawLeft: Float,
+        drawTop: Float
+    ) {
+        val rad = Math.toRadians(angleDeg.toDouble())
         val dxUnit = cos(rad).toFloat()
         val dyUnit = sin(rad).toFloat()
-        val distNorm = (distance.coerceIn(0f, 150f) / 100f)
-        val blurPx = (blur.coerceIn(0f, 100f) * effectScale)
 
-        val c1 = when (colorMode) {
-            ShadowColorMode.AUTO -> ColorUtils.blendARGB(foregroundSeedRgb or (0xFF shl 24), Color.BLACK, 0.80f)
-            ShadowColorMode.SOLID, ShadowColorMode.GRADIENT -> primaryColorArgb.toInt() or (0xFF shl 24)
+        val distPx = (3.0f + intNorm * 13.0f) * effectScale
+        val blurPx = ((2.0f + intNorm * 7.0f) * effectScale).coerceIn(1f, 72f)
+
+        val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            color = shadowRgb
+            alpha = (masterAlpha * (0.52f + 0.44f * intNorm)).roundToInt().coerceIn(0, 255)
+            maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
         }
-        val c2 = secondaryColorArgb.toInt() or (0xFF shl 24)
+        canvas.drawBitmap(
+            alphaMask,
+            drawLeft + dxUnit * distPx,
+            drawTop + dyUnit * distPx,
+            dropPaint
+        )
 
-        try {
-            when (styleType) {
-                ShadowStyleType.CAST_SHADOW -> {
-                    val distPx = distNorm * 28f * effectScale
-                    val castScaleY = (0.36f + distNorm * 0.44f + abs(dyUnit) * 0.16f).coerceIn(0.28f, 1.05f)
-                    val skewX = (-dxUnit * (0.55f + distNorm * 0.95f)).coerceIn(-2.0f, 2.0f)
-                    val castBlur = (blurPx * 0.7f + 2.2f * effectScale).coerceIn(1f, 80f)
-                    val centerX = drawLeft + contentW * 0.5f
-                    val castUp = dyUnit < -0.15f
-                    val groundY = if (castUp) drawTop + contentH * 0.08f else drawTop + contentH * 0.92f
-                    val flipY = if (castUp) -castScaleY else -castScaleY
-
-                    // Draw cast shadow inside an offscreen layer so opacity & gradient fade stay silky smooth
-                    val sc = canvas.saveLayerAlpha(null, baseAlpha)
-                    canvas.save()
-                    canvas.translate(dxUnit * distPx * 0.22f, if (castUp) -distPx * 0.12f else distPx * 0.10f)
-                    canvas.scale(1f, flipY, centerX, groundY)
-                    canvas.skew(skewX, 0f)
-
-                    val castPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        color = c1
-                        maskFilter = BlurMaskFilter(castBlur, BlurMaskFilter.Blur.NORMAL)
-                        if (colorMode == ShadowColorMode.GRADIENT) {
-                            shader = LinearGradient(
-                                drawLeft, drawTop + contentH,
-                                drawLeft, drawTop,
-                                c1, c2,
-                                Shader.TileMode.CLAMP
-                            )
-                        } else {
-                            // Subtle distance fade from grounded contact toward far tip
-                            val tipColor = Color.argb(
-                                (255 * 0.28f).roundToInt(),
-                                Color.red(c1), Color.green(c1), Color.blue(c1)
-                            )
-                            shader = LinearGradient(
-                                drawLeft, if (castUp) drawTop else drawTop + contentH,
-                                drawLeft, if (castUp) drawTop + contentH else drawTop,
-                                c1, tipColor,
-                                Shader.TileMode.CLAMP
-                            )
-                        }
-                    }
-                    canvas.drawBitmap(activeMask, maskDrawLeft, maskDrawTop, castPaint)
-                    canvas.restore()
-
-                    // Crisp subtle floor contact shadow strip right along the baseline
-                    val contactPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        color = c1
-                        alpha = 185
-                        maskFilter = BlurMaskFilter((1.6f * effectScale).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
-                    }
-                    canvas.save()
-                    canvas.scale(1f, -0.14f, centerX, groundY)
-                    canvas.skew(skewX * 0.25f, 0f)
-                    canvas.drawBitmap(activeMask, maskDrawLeft, maskDrawTop, contactPaint)
-                    canvas.restore()
-                    canvas.restoreToCount(sc)
-                }
-
-                ShadowStyleType.FLAT_LONG_SHADOW -> {
-                    val longDist = distNorm * 62f * effectScale
-                    val steps = ceil(longDist / (0.85f * effectScale.coerceAtLeast(0.5f)))
-                        .toInt()
-                        .coerceIn(1, 140)
-                    val sc = canvas.saveLayerAlpha(null, baseAlpha)
-                    val stepPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        if (blurPx > 0.6f) {
-                            maskFilter = BlurMaskFilter((blurPx * 0.45f).coerceIn(0.6f, 36f), BlurMaskFilter.Blur.NORMAL)
-                        }
-                    }
-                    for (i in steps downTo 1) {
-                        val t = i.toFloat() / steps.toFloat()
-                        val col = if (colorMode == ShadowColorMode.GRADIENT) {
-                            ColorUtils.blendARGB(c1, c2, t)
-                        } else {
-                            c1
-                        }
-                        stepPaint.colorFilter = PorterDuffColorFilter(col, PorterDuff.Mode.SRC_IN)
-                        canvas.drawBitmap(
-                            activeMask,
-                            maskDrawLeft + dxUnit * longDist * t,
-                            maskDrawTop + dyUnit * longDist * t,
-                            stepPaint
-                        )
-                    }
-                    canvas.restoreToCount(sc)
-                }
-
-                ShadowStyleType.SOFT_LONG_SHADOW -> {
-                    val longDist = distNorm * 68f * effectScale
-                    val steps = ceil(longDist / (1.8f * effectScale.coerceAtLeast(0.5f)))
-                        .toInt()
-                        .coerceIn(8, 64)
-                    val softBlur = (blurPx * 0.85f + 4f * effectScale).coerceIn(1.5f, 90f)
-                    val stepPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        maskFilter = BlurMaskFilter(softBlur, BlurMaskFilter.Blur.NORMAL)
-                    }
-                    for (i in steps downTo 1) {
-                        val t = i.toFloat() / steps.toFloat()
-                        val falloff = (1f - t).pow(1.45f)
-                        val col = if (colorMode == ShadowColorMode.GRADIENT) {
-                            ColorUtils.blendARGB(c1, c2, t)
-                        } else {
-                            c1
-                        }
-                        stepPaint.color = col
-                        stepPaint.alpha = (baseAlpha * 0.42f * falloff + baseAlpha * 0.14f * (1f - t))
-                            .roundToInt()
-                            .coerceIn(0, 255)
-                        canvas.drawBitmap(
-                            activeMask,
-                            maskDrawLeft + dxUnit * longDist * t,
-                            maskDrawTop + dyUnit * longDist * t,
-                            stepPaint
-                        )
-                    }
-                }
-
-                ShadowStyleType.EXTRUDED_3D_SHADOW -> {
-                    val extDist = distNorm * 34f * effectScale
-                    val steps = ceil(extDist / (0.95f * effectScale.coerceAtLeast(0.5f)))
-                        .toInt()
-                        .coerceIn(2, 96)
-
-                    // Outer ambient drop shadow right behind the extruded block
-                    val outerBlur = (blurPx * 0.7f + 3f * effectScale).coerceIn(1.2f, 70f)
-                    val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        color = ColorUtils.blendARGB(c1, Color.BLACK, 0.5f)
-                        alpha = (baseAlpha * 0.48f).roundToInt().coerceIn(0, 255)
-                        maskFilter = BlurMaskFilter(outerBlur, BlurMaskFilter.Blur.NORMAL)
-                    }
-                    canvas.drawBitmap(
-                        activeMask,
-                        maskDrawLeft + dxUnit * (extDist + 3.5f * effectScale),
-                        maskDrawTop + dyUnit * (extDist + 3.5f * effectScale),
-                        dropPaint
-                    )
-
-                    // Solid 3D extruded wall
-                    val sc = canvas.saveLayerAlpha(null, baseAlpha)
-                    val wallPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                    for (i in steps downTo 1) {
-                        val t = i.toFloat() / steps.toFloat()
-                        val baseCol = if (colorMode == ShadowColorMode.GRADIENT) {
-                            ColorUtils.blendARGB(c1, c2, t)
-                        } else {
-                            c1
-                        }
-                        val shade = (0.12f + 0.42f * t).coerceIn(0f, 0.75f)
-                        val shaded = ColorUtils.blendARGB(baseCol, Color.BLACK, shade)
-                        wallPaint.colorFilter = PorterDuffColorFilter(shaded, PorterDuff.Mode.SRC_IN)
-                        canvas.drawBitmap(
-                            activeMask,
-                            maskDrawLeft + dxUnit * extDist * t,
-                            maskDrawTop + dyUnit * extDist * t,
-                            wallPaint
-                        )
-                    }
-                    canvas.restoreToCount(sc)
-                }
-
-                ShadowStyleType.CLASSIC_DROP_SHADOW -> {
-                    val distPx = distNorm * 32f * effectScale
-                    val dropBlur = blurPx.coerceAtLeast(0.8f * effectScale).coerceIn(0.8f, 110f)
-                    val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        color = c1
-                        alpha = baseAlpha
-                        maskFilter = BlurMaskFilter(dropBlur, BlurMaskFilter.Blur.NORMAL)
-                        if (colorMode == ShadowColorMode.GRADIENT) {
-                            shader = LinearGradient(
-                                drawLeft, drawTop,
-                                drawLeft + contentW, drawTop + contentH,
-                                c1, c2,
-                                Shader.TileMode.CLAMP
-                            )
-                        }
-                    }
-                    canvas.drawBitmap(
-                        activeMask,
-                        maskDrawLeft + dxUnit * distPx,
-                        maskDrawTop + dyUnit * distPx,
-                        dropPaint
-                    )
-                }
-            }
-        } finally {
-            ownedDilated?.recycle()
+        // Tight contact rim around the outer edge for clean Drop Shadow definition
+        val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            color = shadowRgb
+            alpha = (masterAlpha * 0.35f * intNorm).roundToInt().coerceIn(0, 255)
+            maskFilter = BlurMaskFilter((1.4f * effectScale).coerceAtLeast(0.8f), BlurMaskFilter.Blur.NORMAL)
         }
+        canvas.drawBitmap(
+            alphaMask,
+            drawLeft + dxUnit * (distPx * 0.35f),
+            drawTop + dyUnit * (distPx * 0.35f),
+            edgePaint
+        )
+    }
+
+    /**
+     * 2. LONG SHADOW:
+     * Extended directional shadow with adjustable length and 3D perspective taper.
+     * Intensity controls shadow strength and extension length; Angle controls direction and 3D perspective.
+     */
+    private fun drawLongShadow(
+        canvas: Canvas,
+        alphaMask: Bitmap,
+        contentW: Int,
+        contentH: Int,
+        intNorm: Float,
+        angleDeg: Float,
+        shadowRgb: Int,
+        masterAlpha: Int,
+        effectScale: Float,
+        drawLeft: Float,
+        drawTop: Float
+    ) {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val dxUnit = cos(rad).toFloat()
+        val dyUnit = sin(rad).toFloat()
+
+        val longDist = (6.0f + intNorm * 64.0f) * effectScale
+        val steps = ceil(longDist / (0.9f * effectScale.coerceAtLeast(0.5f)))
+            .toInt()
+            .coerceIn(6, 130)
+
+        val pivotX = drawLeft + contentW * 0.5f
+        val pivotY = drawTop + contentH * 0.5f
+        val deepTipColor = ColorUtils.blendARGB(shadowRgb, Color.BLACK, 0.25f)
+
+        val sc = canvas.saveLayerAlpha(null, (masterAlpha * (0.65f + 0.30f * intNorm)).roundToInt().coerceIn(0, 255))
+        val stepPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        for (i in steps downTo 1) {
+            val t = i.toFloat() / steps.toFloat()
+            // Subtle 3D perspective convergence toward vanishing point along direction
+            val perspScale = (1f - t * (0.14f + 0.10f * intNorm)).coerceIn(0.68f, 1f)
+            val stepColor = ColorUtils.blendARGB(shadowRgb, deepTipColor, t * 0.55f)
+            val stepAlpha = ((1f - t * 0.42f) * 255f).roundToInt().coerceIn(30, 255)
+            stepPaint.colorFilter = PorterDuffColorFilter(stepColor, PorterDuff.Mode.SRC_IN)
+            stepPaint.alpha = stepAlpha
+
+            canvas.save()
+            canvas.translate(dxUnit * longDist * t, dyUnit * longDist * t)
+            canvas.scale(perspScale, perspScale, pivotX, pivotY)
+            canvas.drawBitmap(alphaMask, drawLeft, drawTop, stepPaint)
+            canvas.restore()
+        }
+        canvas.restoreToCount(sc)
+    }
+
+    /**
+     * 3. PERSPECTIVE SHADOW:
+     * Angled, distorted 3D projective shadow.
+     * Intensity controls depth and shadow strength; Angle controls 3D shadow direction and projective distortion.
+     */
+    private fun drawPerspectiveShadow(
+        canvas: Canvas,
+        alphaMask: Bitmap,
+        contentW: Int,
+        contentH: Int,
+        intNorm: Float,
+        angleDeg: Float,
+        shadowRgb: Int,
+        masterAlpha: Int,
+        effectScale: Float,
+        drawLeft: Float,
+        drawTop: Float
+    ) {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val dxUnit = cos(rad).toFloat()
+        val dyUnit = sin(rad).toFloat()
+
+        val wF = contentW.toFloat()
+        val hF = contentH.toFloat()
+        val castUp = dyUnit < -0.10f
+        val baseLineY = if (castUp) drawTop + hF * 0.08f else drawTop + hF * 0.92f
+
+        val depthScale = 0.36f + intNorm * 0.58f
+        val projLength = hF * depthScale + intNorm * 14f * effectScale
+        val skewShiftX = dxUnit * (wF * (0.28f + intNorm * 0.55f) + projLength * 0.45f)
+        val tipY = if (castUp) baseLineY - projLength else baseLineY + projLength
+        val tipExpandX = wF * (0.14f + intNorm * 0.22f)
+
+        val srcPoly = floatArrayOf(
+            drawLeft, drawTop,
+            drawLeft + wF, drawTop,
+            drawLeft + wF, drawTop + hF,
+            drawLeft, drawTop + hF
+        )
+
+        val dstPoly = if (castUp) {
+            // Top edge stays pinned at baseline; bottom-mapped edge projects upward with 3D trapezoid flare
+            floatArrayOf(
+                drawLeft + skewShiftX - tipExpandX, tipY,
+                drawLeft + wF + skewShiftX + tipExpandX, tipY,
+                drawLeft + wF, baseLineY,
+                drawLeft, baseLineY
+            )
+        } else {
+            // Bottom edge stays pinned at baseline; top-mapped edge projects downward with 3D trapezoid flare
+            floatArrayOf(
+                drawLeft + skewShiftX - tipExpandX, tipY,
+                drawLeft + wF + skewShiftX + tipExpandX, tipY,
+                drawLeft + wF, baseLineY,
+                drawLeft, baseLineY
+            )
+        }
+
+        val perspMatrix = Matrix()
+        perspMatrix.setPolyToPoly(srcPoly, 0, dstPoly, 0, 4)
+
+        val blurPx = ((2.2f + intNorm * 6.5f) * effectScale).coerceIn(1f, 64f)
+        val sc = canvas.saveLayerAlpha(null, (masterAlpha * (0.58f + 0.36f * intNorm)).roundToInt().coerceIn(0, 255))
+
+        val tipTransparent = Color.argb(
+            (255 * 0.16f).roundToInt(),
+            Color.red(shadowRgb), Color.green(shadowRgb), Color.blue(shadowRgb)
+        )
+        val castPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+            shader = LinearGradient(
+                drawLeft, baseLineY,
+                drawLeft + skewShiftX * 0.6f, tipY,
+                shadowRgb, tipTransparent,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.save()
+        canvas.concat(perspMatrix)
+        canvas.translate(-drawLeft, -drawTop)
+        canvas.drawBitmap(alphaMask, drawLeft, drawTop, castPaint)
+        canvas.restore()
+
+        // Grounded contact anchor strip along the baseline
+        val contactPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            color = shadowRgb
+            alpha = 190
+            maskFilter = BlurMaskFilter((1.6f * effectScale).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.save()
+        canvas.scale(1f, if (castUp) -0.14f else 0.14f, drawLeft + wF * 0.5f, baseLineY)
+        canvas.skew(-dxUnit * 0.22f, 0f)
+        canvas.drawBitmap(alphaMask, drawLeft, drawTop, contactPaint)
+        canvas.restore()
+
+        canvas.restoreToCount(sc)
+    }
+
+    /**
+     * 4. SOFT SHADOW:
+     * Smooth, naturally blurred outer shadow.
+     * Intensity controls shadow opacity and softness; Angle controls its directional offset.
+     */
+    private fun drawSoftShadow(
+        canvas: Canvas,
+        alphaMask: Bitmap,
+        intNorm: Float,
+        angleDeg: Float,
+        shadowRgb: Int,
+        masterAlpha: Int,
+        effectScale: Float,
+        drawLeft: Float,
+        drawTop: Float
+    ) {
+        val rad = Math.toRadians(angleDeg.toDouble())
+        val dxUnit = cos(rad).toFloat()
+        val dyUnit = sin(rad).toFloat()
+
+        val offsetPx = (2.0f + intNorm * 11.5f) * effectScale
+        val wideBlur = ((6.0f + intNorm * 26.0f) * effectScale).coerceIn(2f, 110f)
+        val coreBlur = ((2.8f + intNorm * 11.0f) * effectScale).coerceIn(1.2f, 65f)
+
+        // Wide natural atmospheric penumbra
+        val penumbraPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            color = shadowRgb
+            alpha = (masterAlpha * (0.28f + 0.36f * intNorm)).roundToInt().coerceIn(0, 255)
+            maskFilter = BlurMaskFilter(wideBlur, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawBitmap(
+            alphaMask,
+            drawLeft + dxUnit * (offsetPx * 1.1f),
+            drawTop + dyUnit * (offsetPx * 1.1f),
+            penumbraPaint
+        )
+
+        // Smooth inner umbra
+        val umbraPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            color = shadowRgb
+            alpha = (masterAlpha * (0.36f + 0.44f * intNorm)).roundToInt().coerceIn(0, 255)
+            maskFilter = BlurMaskFilter(coreBlur, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawBitmap(
+            alphaMask,
+            drawLeft + dxUnit * (offsetPx * 0.65f),
+            drawTop + dyUnit * (offsetPx * 0.65f),
+            umbraPaint
+        )
     }
 }

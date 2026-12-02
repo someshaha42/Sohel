@@ -487,23 +487,23 @@ class FontRenderEngine(private val context: Context) {
                 LayerAccentMode.SHADOW -> {
                     val sp = ShadowRenderer.computeDirectionalPadding(
                         styleType = accent.shadowStyleType,
-                        distance = accent.shadowDistance,
-                        blur = accent.shadowBlur,
-                        spread = accent.shadowSpread,
-                        directionDeg = accent.shadowAngleDeg,
+                        intensity = accent.shadowIntensity,
+                        angleDeg = accent.shadowAngleDeg,
                         contentHeightPx = inkH,
                         effectScale = scaleRatio
                     )
                     maxOf(sp.left, sp.right) * 2f
                 }
-                LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(accent.embossDepth, scaleRatio) * 2f
+                LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(
+                    embossType = accent.embossType,
+                    intensity = accent.embossDepth,
+                    effectScale = scaleRatio
+                ) * 2f
                 LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
                     styleType = accent.glowStyleType,
                     intensity = accent.glowTabIntensity,
-                    blur = accent.glowTabBlur,
-                    spread = accent.glowTabSpread,
                     effectScale = scaleRatio
-                )
+                ) * 2f
                 LayerAccentMode.THREE_D ->
                     abs(cos(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.NONE -> 0f
@@ -516,23 +516,23 @@ class FontRenderEngine(private val context: Context) {
                 LayerAccentMode.SHADOW -> {
                     val sp = ShadowRenderer.computeDirectionalPadding(
                         styleType = accent.shadowStyleType,
-                        distance = accent.shadowDistance,
-                        blur = accent.shadowBlur,
-                        spread = accent.shadowSpread,
-                        directionDeg = accent.shadowAngleDeg,
+                        intensity = accent.shadowIntensity,
+                        angleDeg = accent.shadowAngleDeg,
                         contentHeightPx = inkH,
                         effectScale = scaleRatio
                     )
                     maxOf(sp.top, sp.bottom) * 2f
                 }
-                LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(accent.embossDepth, scaleRatio) * 2f
+                LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(
+                    embossType = accent.embossType,
+                    intensity = accent.embossDepth,
+                    effectScale = scaleRatio
+                ) * 2f
                 LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
                     styleType = accent.glowStyleType,
                     intensity = accent.glowTabIntensity,
-                    blur = accent.glowTabBlur,
-                    spread = accent.glowTabSpread,
                     effectScale = scaleRatio
-                )
+                ) * 2f
                 LayerAccentMode.THREE_D ->
                     abs(sin(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.NONE -> 0f
@@ -776,8 +776,8 @@ class FontRenderEngine(private val context: Context) {
             )
         }
 
-        // 2. Outer Glow (directly behind shadows, 3D, and glyphs)
-        if (LayerAccentMode.GLOW in activeEffects && accent.glowStyleType != GlowStyleType.INNER_GLOW) {
+        // 2. Soft Glow (directly behind shadows, 3D, and glyphs)
+        if (LayerAccentMode.GLOW in activeEffects) {
             drawOuterGlowTabAccent(
                 canvas = canvas,
                 layer = layer,
@@ -927,14 +927,12 @@ class FontRenderEngine(private val context: Context) {
                 presetPadPx = presetPad + strokeAllow,
                 hasActiveFill = hasActiveFill
             )
-            val embossed = Emboss3DRenderer.applyGlossyBeveledEmboss(
+            val embossed = Emboss3DRenderer.applyEmboss(
                 sourceBmp = rawBmp,
-                depth = accent.embossDepth,
-                bevel = accent.embossBevel,
-                highlight = accent.embossHighlightIntensity,
-                shadow = accent.embossShadowIntensity,
-                gloss = accent.embossGloss,
                 embossType = accent.embossType,
+                intensity = accent.embossDepth,
+                angleDeg = accent.embossAngleDeg,
+                colorArgb = accent.embossHighlightColorArgb,
                 effectScale = scaleRatio
             )
             rawBmp.recycle()
@@ -980,24 +978,6 @@ class FontRenderEngine(private val context: Context) {
                 fillMediaBmp = fillMediaBmp,
                 presetPadPx = presetPad,
                 hasActiveFill = hasActiveFill
-            )
-        }
-
-        // 7. Inner Glow pass clipped inside foreground glyphs
-        if (isAccentActiveForInnerPass(accent)) {
-            drawInnerGlowTabAccent(
-                canvas = canvas,
-                layer = layer,
-                accent = accent,
-                baseTextPaint = textPaint,
-                layoutWidth = layoutWidth,
-                alignment = alignment,
-                safeLineMult = safeLineMult,
-                metrics = metrics,
-                scaleRatio = scaleRatio,
-                emojiSourceMode = emojiSourceMode,
-                appEmojiFontId = appEmojiFontId,
-                layerAlpha = layerAlpha
             )
         }
         canvas.restore()
@@ -1406,11 +1386,6 @@ class FontRenderEngine(private val context: Context) {
         }
     }
 
-    private fun isAccentActiveForInnerPass(accent: LayerAccentStyle): Boolean {
-        val activeEffects = accent.effectiveEnabledEffects()
-        return LayerAccentMode.GLOW in activeEffects && accent.glowStyleType == GlowStyleType.INNER_GLOW
-    }
-
     private fun drawUnifiedShadowAccent(
         canvas: Canvas,
         layer: TextLayer,
@@ -1425,8 +1400,8 @@ class FontRenderEngine(private val context: Context) {
         appEmojiFontId: String?,
         layerAlpha: Int
     ) {
-        val effOpacity = (accent.shadowOpacity.coerceIn(0f, 1f) * layer.opacity.coerceIn(0f, 1f)).coerceIn(0f, 1f)
-        if (effOpacity <= 0.004f) return
+        val effOpacity = layer.opacity.coerceIn(0f, 1f)
+        if (effOpacity <= 0.004f || accent.shadowIntensity <= 0.1f) return
 
         val rawText = layer.text.ifEmpty { " " }
         val maskText = buildStyledSpannable(
@@ -1473,15 +1448,10 @@ class FontRenderEngine(private val context: Context) {
                 contentW = maskW,
                 contentH = maskH,
                 styleType = accent.shadowStyleType,
-                directionDeg = accent.shadowAngleDeg,
-                distance = accent.shadowDistance,
-                blur = accent.shadowBlur,
-                opacity = effOpacity,
-                spread = accent.shadowSpread,
-                colorMode = accent.shadowColorMode,
-                primaryColorArgb = accent.shadowColorArgb,
-                secondaryColorArgb = accent.shadowGradientEndArgb,
-                foregroundSeedRgb = layer.colorArgb.toInt(),
+                intensity = accent.shadowIntensity,
+                angleDeg = accent.shadowAngleDeg,
+                colorArgb = accent.shadowColorArgb,
+                opacityMultiplier = effOpacity,
                 effectScale = scaleRatio,
                 drawLeft = drawOriginLeft,
                 drawTop = drawOriginTop
@@ -1559,8 +1529,8 @@ class FontRenderEngine(private val context: Context) {
         appEmojiFontId: String?,
         layerAlpha: Int
     ) {
-        val effOpacity = (accent.glowTabOpacity.coerceIn(0f, 1f) * layer.opacity.coerceIn(0f, 1f)).coerceIn(0f, 1f)
-        if (effOpacity <= 0.004f) return
+        val effOpacity = layer.opacity.coerceIn(0f, 1f)
+        if (effOpacity <= 0.004f || accent.glowTabIntensity <= 0.1f) return
         val metrics = computeTextInkMetrics(
             layer = layer,
             effectiveFontSizePx = baseTextPaint.textSize,
@@ -1585,74 +1555,15 @@ class FontRenderEngine(private val context: Context) {
         ) ?: return
         val (alphaMask, maskW, maskH) = maskTriple
         try {
-            GlowRenderer.drawOuterGlow(
-                canvas = canvas,
-                alphaMask = alphaMask,
-                contentW = maskW,
-                contentH = maskH,
-                styleType = accent.glowStyleType,
-                intensity = accent.glowTabIntensity,
-                blur = accent.glowTabBlur,
-                spread = accent.glowTabSpread,
-                opacity = effOpacity,
-                colorMode = accent.glowTabColorMode,
-                primaryColorArgb = accent.glowTabColorArgb,
-                secondaryColorArgb = accent.glowTabGradientEndArgb,
-                autoSeedRgb = layer.colorArgb.toInt(),
-                effectScale = scaleRatio,
-                drawLeft = drawOriginLeft,
-                drawTop = drawOriginTop
-            )
-        } finally {
-            alphaMask.recycle()
-        }
-    }
-
-    private fun drawInnerGlowTabAccent(
-        canvas: Canvas,
-        layer: TextLayer,
-        accent: LayerAccentStyle,
-        baseTextPaint: TextPaint,
-        layoutWidth: Int,
-        alignment: Layout.Alignment,
-        safeLineMult: Float,
-        metrics: TextInkMetrics,
-        scaleRatio: Float,
-        emojiSourceMode: EmojiSourceMode,
-        appEmojiFontId: String?,
-        layerAlpha: Int
-    ) {
-        val effOpacity = (accent.glowTabOpacity.coerceIn(0f, 1f) * layer.opacity.coerceIn(0f, 1f)).coerceIn(0f, 1f)
-        if (effOpacity <= 0.004f) return
-        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
-        val drawOriginLeft = metrics.minInkLeft - maskMargin
-        val drawOriginTop = metrics.minInkTop - maskMargin
-        val maskTriple = extractGlyphAlphaMask(
-            layer = layer,
-            baseTextPaint = baseTextPaint,
-            layoutWidth = layoutWidth,
-            alignment = alignment,
-            safeLineMult = safeLineMult,
-            metrics = metrics,
-            scaleRatio = scaleRatio,
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId
-        ) ?: return
-        val (alphaMask, maskW, maskH) = maskTriple
-        try {
-            GlowRenderer.drawInnerGlow(
+            GlowRenderer.drawSoftGlow(
                 canvas = canvas,
                 alphaMask = alphaMask,
                 contentW = maskW,
                 contentH = maskH,
                 intensity = accent.glowTabIntensity,
-                blur = accent.glowTabBlur,
-                spread = accent.glowTabSpread,
-                opacity = effOpacity,
-                colorMode = accent.glowTabColorMode,
-                primaryColorArgb = accent.glowTabColorArgb,
-                secondaryColorArgb = accent.glowTabGradientEndArgb,
-                autoSeedRgb = layer.colorArgb.toInt(),
+                angleDeg = accent.glowAngleDeg,
+                colorArgb = accent.glowTabColorArgb,
+                opacityMultiplier = effOpacity,
                 effectScale = scaleRatio,
                 drawLeft = drawOriginLeft,
                 drawTop = drawOriginTop

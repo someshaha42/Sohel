@@ -2219,7 +2219,19 @@ class PixelForgeEngineTest {
                 return count
             }
 
-            // 1. All 3 Emboss types (Type 1, Type 2, Type 3) render cleanly on TextLayer
+            fun bitmapHash(bmp: android.graphics.Bitmap): Long {
+                var h = 1125899906842597L
+                for (y in 0 until bmp.height step 2) {
+                    for (x in 0 until bmp.width step 2) {
+                        h = h * 31L + bmp.getPixel(x, y).toLong()
+                    }
+                }
+                return h
+            }
+
+            // 1. All 3 Outer Emboss styles render cleanly with independent pixel output and angle responsiveness
+            assertEquals(3, EmbossType.entries.size)
+            val embossHashes = mutableSetOf<Long>()
             EmbossType.entries.forEach { embossType ->
                 val layer = TextLayer(
                     text = "Aa",
@@ -2230,11 +2242,9 @@ class PixelForgeEngineTest {
                         mode = LayerAccentMode.EMBOSS,
                         embossEnabled = true,
                         embossType = embossType,
-                        embossDepth = 65f,
-                        embossBevel = 60f,
-                        embossHighlightIntensity = 0.85f,
-                        embossShadowIntensity = 0.78f,
-                        embossGloss = 0.75f
+                        embossDepth = 75f,
+                        embossAngleDeg = 135f,
+                        embossHighlightColorArgb = 0xFFFAF6F0L
                     )
                 )
                 val bmp = android.graphics.Bitmap.createBitmap(240, 160, android.graphics.Bitmap.Config.ARGB_8888)
@@ -2245,75 +2255,69 @@ class PixelForgeEngineTest {
                     "Emboss $embossType must render pixels",
                     countOpaqueAndColored(bmp) > 40
                 )
+                embossHashes += bitmapHash(bmp)
                 bmp.recycle()
             }
+            assertEquals("Each Outer Emboss style must use distinct rendering", 3, embossHashes.size)
 
-            // 2. All 5 Shadow styles render cleanly including Spread & 2-Color Mix
+            // 2. All 4 Shadow styles render cleanly with independent pixel output
+            assertEquals(4, ShadowStyleType.entries.size)
+            val shadowHashes = mutableSetOf<Long>()
             ShadowStyleType.entries.forEach { shadowStyle ->
-                ShadowColorMode.entries.forEach { colorMode ->
-                    val layer = TextLayer(
-                        text = "Aa",
-                        fontId = repo.selectedFontId.value,
-                        fontSizeSp = 44f,
-                        colorArgb = 0xFFFFFFFFL,
-                        accent = LayerAccentStyle(
-                            mode = LayerAccentMode.SHADOW,
-                            shadowEnabled = true,
-                            shadowStyleType = shadowStyle,
-                            shadowColorMode = colorMode,
-                            shadowDistance = 65f,
-                            shadowAngleDeg = 45f,
-                            shadowBlur = 10f,
-                            shadowOpacity = 0.85f,
-                            shadowSpread = 4f,
-                            shadowColorArgb = 0xFF1E6BFFL,
-                            shadowGradientEndArgb = 0xFFFF0088L
-                        )
+                val layer = TextLayer(
+                    text = "Aa",
+                    fontId = repo.selectedFontId.value,
+                    fontSizeSp = 44f,
+                    colorArgb = 0xFFFFFFFFL,
+                    accent = LayerAccentStyle(
+                        mode = LayerAccentMode.SHADOW,
+                        shadowEnabled = true,
+                        shadowStyleType = shadowStyle,
+                        shadowIntensity = 75f,
+                        shadowAngleDeg = 135f,
+                        shadowColorArgb = 0xFF1E6BFFL
                     )
-                    val bmp = android.graphics.Bitmap.createBitmap(280, 200, android.graphics.Bitmap.Config.ARGB_8888)
-                    val canvas = android.graphics.Canvas(bmp)
-                    canvas.translate(140f, 100f)
-                    renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
-                    assertTrue(
-                        "Shadow $shadowStyle ($colorMode) must render pixels",
-                        countOpaqueAndColored(bmp) > 40
-                    )
-                    bmp.recycle()
-                }
+                )
+                val bmp = android.graphics.Bitmap.createBitmap(280, 200, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                canvas.translate(140f, 100f)
+                renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
+                assertTrue(
+                    "Shadow $shadowStyle must render pixels",
+                    countOpaqueAndColored(bmp) > 40
+                )
+                shadowHashes += bitmapHash(bmp)
+                bmp.recycle()
             }
+            assertEquals("Each Shadow style must produce distinct rendering", 4, shadowHashes.size)
 
-            // 3. All 5 Glow styles render cleanly including Shine Rays, 2-Color Mix & Inner Glow
-            GlowStyleType.entries.forEach { glowStyle ->
-                ShadowColorMode.entries.forEach { colorMode ->
-                    val layer = TextLayer(
-                        text = "Aa",
-                        fontId = repo.selectedFontId.value,
-                        fontSizeSp = 44f,
-                        colorArgb = 0xFFFFFFFFL,
-                        accent = LayerAccentStyle(
-                            mode = LayerAccentMode.GLOW,
-                            glowTabEnabled = true,
-                            glowStyleType = glowStyle,
-                            glowTabColorMode = colorMode,
-                            glowTabIntensity = 80f,
-                            glowTabBlur = 18f,
-                            glowTabSpread = 35f,
-                            glowTabOpacity = 0.9f,
-                            glowTabColorArgb = 0xFF1E6BFFL,
-                            glowTabGradientEndArgb = 0xFF00E5FFL
-                        )
+            // 3. Glow provides only Soft Glow and responds to Intensity, Angle, and Color
+            assertEquals(listOf(GlowStyleType.SOFT_GLOW), GlowStyleType.entries)
+            val glowAngles = listOf(45f, 225f).map { ang ->
+                val layer = TextLayer(
+                    text = "Aa",
+                    fontId = repo.selectedFontId.value,
+                    fontSizeSp = 44f,
+                    colorArgb = 0xFFFFFFFFL,
+                    accent = LayerAccentStyle(
+                        mode = LayerAccentMode.GLOW,
+                        glowTabEnabled = true,
+                        glowStyleType = GlowStyleType.SOFT_GLOW,
+                        glowTabIntensity = 80f,
+                        glowAngleDeg = ang,
+                        glowTabColorArgb = 0xFF1E6BFFL
                     )
-                    val bmp = android.graphics.Bitmap.createBitmap(260, 180, android.graphics.Bitmap.Config.ARGB_8888)
-                    val canvas = android.graphics.Canvas(bmp)
-                    canvas.translate(130f, 90f)
-                    renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
-                    assertTrue(
-                        "Glow $glowStyle ($colorMode) must render pixels",
-                        countOpaqueAndColored(bmp) > 40
-                    )
-                    bmp.recycle()
-                }
+                )
+                val bmp = android.graphics.Bitmap.createBitmap(260, 180, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                canvas.translate(130f, 90f)
+                renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
+                assertTrue("Soft Glow at $ang° must render pixels", countOpaqueAndColored(bmp) > 40)
+                val h = bitmapHash(bmp)
+                bmp.recycle()
+                h
             }
+            assertTrue("Soft Glow angle must shift directional outer light distribution", glowAngles[0] != glowAngles[1])
 
             // 4. Simultaneous multi-effect rendering (Outline + Shadow + Emboss)
             val combinedLayer = TextLayer(
@@ -2332,11 +2336,13 @@ class PixelForgeEngineTest {
                     outlineWidth = 4f,
                     accentColorArgb = 0xFFFFFFFFL,
                     shadowEnabled = true,
-                    shadowStyleType = ShadowStyleType.CAST_SHADOW,
-                    shadowDistance = 50f,
+                    shadowStyleType = ShadowStyleType.DROP_SHADOW,
+                    shadowIntensity = 70f,
+                    shadowAngleDeg = 135f,
                     shadowColorArgb = 0xFF000000L,
                     embossEnabled = true,
-                    embossType = EmbossType.TYPE_2
+                    embossType = EmbossType.OUTER_EMBOSS_SOFT,
+                    embossDepth = 70f
                 )
             )
             val combinedBmp = android.graphics.Bitmap.createBitmap(280, 200, android.graphics.Bitmap.Config.ARGB_8888)
@@ -2346,14 +2352,14 @@ class PixelForgeEngineTest {
             assertTrue("Simultaneous multi-effect layer must render pixels", countOpaqueAndColored(combinedBmp) > 60)
             combinedBmp.recycle()
 
-            // 5. Raster LayerEffectsHelper applies Emboss / Shadow / Glow without error
+            // 5. Raster LayerEffectsHelper applies Emboss / Shadow / Soft Glow without error
             val src = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.WHITE)
             }
             listOf(
-                LayerAccentStyle(mode = LayerAccentMode.EMBOSS, embossEnabled = true, embossType = EmbossType.TYPE_3),
-                LayerAccentStyle(mode = LayerAccentMode.SHADOW, shadowEnabled = true, shadowStyleType = ShadowStyleType.FLAT_LONG_SHADOW),
-                LayerAccentStyle(mode = LayerAccentMode.GLOW, glowTabEnabled = true, glowStyleType = GlowStyleType.INNER_GLOW)
+                LayerAccentStyle(mode = LayerAccentMode.EMBOSS, embossEnabled = true, embossType = EmbossType.OUTER_EMBOSS_CLASSIC, embossDepth = 70f),
+                LayerAccentStyle(mode = LayerAccentMode.SHADOW, shadowEnabled = true, shadowStyleType = ShadowStyleType.LONG_SHADOW, shadowIntensity = 75f),
+                LayerAccentStyle(mode = LayerAccentMode.GLOW, glowTabEnabled = true, glowStyleType = GlowStyleType.SOFT_GLOW, glowTabIntensity = 75f)
             ).forEach { accent ->
                 val res = LayerEffectsHelper.applyFillAndOuterEffects(
                     sourceBmp = src,

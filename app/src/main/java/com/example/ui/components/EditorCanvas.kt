@@ -1764,22 +1764,22 @@ private fun RenderCanvasLayerNode(
                                         com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                                         com.example.model.LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
                                             styleType = layer.accent.shadowStyleType,
-                                            distance = layer.accent.shadowDistance,
-                                            blur = layer.accent.shadowBlur,
-                                            spread = layer.accent.shadowSpread,
-                                            directionDeg = layer.accent.shadowAngleDeg,
+                                            intensity = layer.accent.shadowIntensity,
+                                            angleDeg = layer.accent.shadowAngleDeg,
                                             contentHeightPx = 56f,
                                             effectScale = 1f
                                         )
                                         com.example.model.LayerAccentMode.EMBOSS -> {
-                                            com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
+                                            com.example.data.Emboss3DRenderer.computePadPx(
+                                                embossType = layer.accent.embossType,
+                                                intensity = layer.accent.embossDepth,
+                                                effectScale = 1f
+                                            )
                                         }
                                         com.example.model.LayerAccentMode.GLOW -> {
                                             com.example.data.GlowRenderer.computeGlowPadPx(
                                                 styleType = layer.accent.glowStyleType,
                                                 intensity = layer.accent.glowTabIntensity,
-                                                blur = layer.accent.glowTabBlur,
-                                                spread = layer.accent.glowTabSpread,
                                                 effectScale = 1f
                                             )
                                         }
@@ -2655,22 +2655,22 @@ private fun renderGroupChildToAndroidCanvas(
                                 com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
                                 com.example.model.LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
                                     styleType = layer.accent.shadowStyleType,
-                                    distance = layer.accent.shadowDistance,
-                                    blur = layer.accent.shadowBlur,
-                                    spread = layer.accent.shadowSpread,
-                                    directionDeg = layer.accent.shadowAngleDeg,
+                                    intensity = layer.accent.shadowIntensity,
+                                    angleDeg = layer.accent.shadowAngleDeg,
                                     contentHeightPx = 56f,
                                     effectScale = 1f
                                 )
                                 com.example.model.LayerAccentMode.EMBOSS -> {
-                                    com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
+                                    com.example.data.Emboss3DRenderer.computePadPx(
+                                        embossType = layer.accent.embossType,
+                                        intensity = layer.accent.embossDepth,
+                                        effectScale = 1f
+                                    )
                                 }
                                 com.example.model.LayerAccentMode.GLOW -> {
                                     com.example.data.GlowRenderer.computeGlowPadPx(
                                         styleType = layer.accent.glowStyleType,
                                         intensity = layer.accent.glowTabIntensity,
-                                        blur = layer.accent.glowTabBlur,
-                                        spread = layer.accent.glowTabSpread,
                                         effectScale = 1f
                                     )
                                 }

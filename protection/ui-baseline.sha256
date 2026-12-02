@@ -11,7 +11,7 @@ e2a1dcc12511b651d82f27b41c51b43043dea5cb24e32c7c65b73b1fb13d99ec  app/src/main/j
 2213806a7e729511db342d3770a7f3ecdc445b4038f83feb531e6543c10e1adb  app/src/main/java/com/example/ui/components/BackgroundSettingsPanel.kt
 4bf25bba17efc2ea69036e3d2c0fad3558811c973634ee097aed485d73389d1f  app/src/main/java/com/example/ui/components/CanvasSettingsPanel.kt
 dbdc7f9a4eba9ca077b7e163556c9b976fa0d5886e601ee870c28372267b4254  app/src/main/java/com/example/ui/components/CornerPinAnd3DPanels.kt
-90412e0be1617a9bb141ad0b93d94c0f9d331774fad5c0a4ed65c437ff344686  app/src/main/java/com/example/ui/components/EditorCanvas.kt
+67778a3e71e9e583f40dd4aafe7a96152c2e516b01d9602c5b6491d4ae5f2d71  app/src/main/java/com/example/ui/components/EditorCanvas.kt
 bd5becbab6e1ef515acb5c9add1ef3fc921950b76a23d2e7fd0ffab069e7d33a  app/src/main/java/com/example/ui/components/EditorColorAndFontPanels.kt
 5015ace5db05f781435b06182be7bb1ca66695cace1fed598dc45754cac90443  app/src/main/java/com/example/ui/components/EditorToolPanels.kt
 1233ab458197d1d6f7175b648b7903289480fe78dbf14f64b93e206216f42b26  app/src/main/java/com/example/ui/components/FilterToolPanel.kt
@@ -19,7 +19,7 @@ bd5becbab6e1ef515acb5c9add1ef3fc921950b76a23d2e7fd0ffab069e7d33a  app/src/main/j
 e3701bbbe031df1c713fa4b4d3e17853976de92276e98a8ac1027e539d111e99  app/src/main/java/com/example/ui/components/FloatingPanelContainer.kt
 e3b8d42183f84d885f31089de5245ff4856a9607d8ed86179f834a66439935e0  app/src/main/java/com/example/ui/components/FontLibrarySheet.kt
 4bf4c4e6bcbe8434456a12564d631bd44e2e668a166f232fffa92abe019b7554  app/src/main/java/com/example/ui/components/FormatToolPanel.kt
-1ea484078b3efa453e8214a9fdbbcf503382d32bc46cdc2db022e344cfa37abf  app/src/main/java/com/example/ui/components/OutlineToolPanel.kt
+c56a64a1e2f3f7d3e9cf933d5a47595df0fe2dd0c6c28e6b596275e6fdf86286  app/src/main/java/com/example/ui/components/OutlineToolPanel.kt
 75c0c1446d714f3a71651c5b8d10a3fbc25877474102b889fc404772ee937eef  app/src/main/java/com/example/ui/components/PendingPhotoCropOverlay.kt
 ff268d5c5bc1878c2a678319298c63f995ab3e995b5ba1986f56844ef91a909f  app/src/main/java/com/example/ui/components/PixelLabPanels.kt
 5df6c0fb80b8ed51b21092039eac2f7722ffc9571967a6d312dd14f5034b0696  app/src/main/java/com/example/ui/components/SettingsDialog.kt

@@ -330,9 +330,9 @@ enum class ThreeDColorMode(val label: String) {
 
 @Serializable
 enum class EmbossType(val label: String) {
-    TYPE_1("Type 1"),
-    TYPE_2("Type 2"),
-    TYPE_3("Type 3")
+    OUTER_EMBOSS_3D("Outer Emboss (3D)"),
+    OUTER_EMBOSS_SOFT("Outer Emboss (Soft)"),
+    OUTER_EMBOSS_CLASSIC("Outer Emboss (Classic)")
 }
 
 @Serializable
@@ -345,20 +345,15 @@ enum class EmbossStyleType(val label: String) {
 
 @Serializable
 enum class ShadowStyleType(val label: String) {
-    CAST_SHADOW("Cast Shadow"),
-    FLAT_LONG_SHADOW("Flat Long"),
-    SOFT_LONG_SHADOW("Soft Long"),
-    EXTRUDED_3D_SHADOW("3D Extruded"),
-    CLASSIC_DROP_SHADOW("Classic Drop")
+    DROP_SHADOW("Drop Shadow"),
+    LONG_SHADOW("Long Shadow"),
+    PERSPECTIVE_SHADOW("Perspective Shadow"),
+    SOFT_SHADOW("Soft Shadow")
 }
 
 @Serializable
 enum class GlowStyleType(val label: String) {
-    OUTER_GLOW("Outer Glow"),
-    NEON_BLOOM("Neon Bloom"),
-    EDGE_RIM("Edge Rim"),
-    SHINE_RAYS("Shine Rays"),
-    INNER_GLOW("Inner Glow")
+    SOFT_GLOW("Soft Glow")
 }
 
 @Serializable
@@ -399,9 +394,10 @@ data class LayerAccentStyle(
     val shadowBlur: Float = 12f,
     val shadowDistance: Float = 55f,
     val shadowSpread: Float = 0f,
-    val shadowStyleType: ShadowStyleType = ShadowStyleType.CAST_SHADOW,
+    val shadowStyleType: ShadowStyleType = ShadowStyleType.DROP_SHADOW,
     val shadowColorMode: ShadowColorMode = ShadowColorMode.SOLID,
-    val shadowAngleDeg: Float = 45f,
+    val shadowAngleDeg: Float = 135f,
+    val shadowIntensity: Float = 70f,
     val shadowOpacity: Float = 0.85f,
     val shadowColorArgb: Long = 0xFF000000L,
     val shadowGradientEndArgb: Long = 0xFF00E5FFL,
@@ -424,24 +420,25 @@ data class LayerAccentStyle(
     val threeDPerspective: Float = 0.40f,
     val threeDRimWidth: Float = 0f,
     val threeDRimColorArgb: Long = 0xFF000000L,
-    val embossType: EmbossType = EmbossType.TYPE_1,
+    val embossType: EmbossType = EmbossType.OUTER_EMBOSS_3D,
     val embossStyleType: EmbossStyleType = EmbossStyleType.OUTER_EMBOSS,
     val embossColorMode: ShadowColorMode = ShadowColorMode.SOLID,
     val embossAngleDeg: Float = 135f,
-    val embossDepth: Float = 55f,
+    val embossDepth: Float = 70f,
     val embossBevel: Float = 55f,
     val embossSmoothness: Float = 4f,
-    val embossHighlightColorArgb: Long = 0xFFFFFFFFL,
+    val embossHighlightColorArgb: Long = 0xFFFAF6F0L,
     val embossHighlightIntensity: Float = 0.78f,
     val embossShadowColorArgb: Long = 0xFF000000L,
     val embossShadowIntensity: Float = 0.72f,
     val embossGloss: Float = 0.68f,
     val embossContrast: Float = 0.80f,
-    val glowStyleType: GlowStyleType = GlowStyleType.OUTER_GLOW,
+    val glowStyleType: GlowStyleType = GlowStyleType.SOFT_GLOW,
     val glowTabColorMode: ShadowColorMode = ShadowColorMode.SOLID,
     val glowTabColorArgb: Long = 0xFF1E6BFFL,
     val glowTabGradientEndArgb: Long = 0xFF00E5FFL,
     val glowTabIntensity: Float = 70f,
+    val glowAngleDeg: Float = 180f,
     val glowTabBlur: Float = 18f,
     val glowTabSpread: Float = 25f,
     val glowTabOpacity: Float = 1f
@@ -609,6 +606,7 @@ data class LayerAccentStyle(
                 shadowStyleType = source.shadowStyleType,
                 shadowColorMode = source.shadowColorMode,
                 shadowAngleDeg = source.shadowAngleDeg,
+                shadowIntensity = source.shadowIntensity,
                 shadowOpacity = source.shadowOpacity,
                 shadowColorArgb = source.shadowColorArgb,
                 shadowGradientEndArgb = source.shadowGradientEndArgb,
@@ -626,6 +624,7 @@ data class LayerAccentStyle(
                 glowTabColorArgb = source.glowTabColorArgb,
                 glowTabGradientEndArgb = source.glowTabGradientEndArgb,
                 glowTabIntensity = source.glowTabIntensity,
+                glowAngleDeg = source.glowAngleDeg,
                 glowTabBlur = source.glowTabBlur,
                 glowTabSpread = source.glowTabSpread,
                 glowTabOpacity = source.glowTabOpacity

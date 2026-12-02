@@ -985,22 +985,22 @@ class KotlinExportEngine(private val context: Context) {
                                             layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
                                         LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
                                             styleType = layer.accent.shadowStyleType,
-                                            distance = layer.accent.shadowDistance,
-                                            blur = layer.accent.shadowBlur,
-                                            spread = layer.accent.shadowSpread,
-                                            directionDeg = layer.accent.shadowAngleDeg,
+                                            intensity = layer.accent.shadowIntensity,
+                                            angleDeg = layer.accent.shadowAngleDeg,
                                             contentHeightPx = 56f,
                                             effectScale = 1f
                                         )
                                         LayerAccentMode.EMBOSS -> {
-                                            com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
+                                            com.example.data.Emboss3DRenderer.computePadPx(
+                                                embossType = layer.accent.embossType,
+                                                intensity = layer.accent.embossDepth,
+                                                effectScale = 1f
+                                            )
                                         }
                                         LayerAccentMode.GLOW -> {
                                             com.example.data.GlowRenderer.computeGlowPadPx(
                                                 styleType = layer.accent.glowStyleType,
                                                 intensity = layer.accent.glowTabIntensity,
-                                                blur = layer.accent.glowTabBlur,
-                                                spread = layer.accent.glowTabSpread,
                                                 effectScale = 1f
                                             )
                                         }

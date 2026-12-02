@@ -8,7 +8,6 @@ import com.example.data.LayerTransformMatrix
 import com.example.data.ShadowRenderer
 import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
-import com.example.model.GlowStyleType
 import com.example.model.GroupLayer
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
@@ -400,10 +399,8 @@ object CombinedBoundsCalculator {
                 LayerAccentMode.SHADOW -> {
                     val sp = ShadowRenderer.computeDirectionalPadding(
                         styleType = accent.shadowStyleType,
-                        distance = accent.shadowDistance,
-                        blur = accent.shadowBlur,
-                        spread = accent.shadowSpread,
-                        directionDeg = accent.shadowAngleDeg,
+                        intensity = accent.shadowIntensity,
+                        angleDeg = accent.shadowAngleDeg,
                         contentHeightPx = 72f * s,
                         effectScale = s
                     )
@@ -413,20 +410,20 @@ object CombinedBoundsCalculator {
                     b = max(b, sp.bottom)
                 }
                 LayerAccentMode.EMBOSS -> {
-                    val p = com.example.data.Emboss3DRenderer.computePadPx(accent.embossDepth, s)
+                    val p = com.example.data.Emboss3DRenderer.computePadPx(
+                        embossType = accent.embossType,
+                        intensity = accent.embossDepth,
+                        effectScale = s
+                    )
                     l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
                 LayerAccentMode.GLOW -> {
-                    if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
-                        val p = com.example.data.GlowRenderer.computeGlowPadPx(
-                            styleType = accent.glowStyleType,
-                            intensity = accent.glowTabIntensity,
-                            blur = accent.glowTabBlur,
-                            spread = accent.glowTabSpread,
-                            effectScale = s
-                        )
-                        l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
-                    }
+                    val p = com.example.data.GlowRenderer.computeGlowPadPx(
+                        styleType = accent.glowStyleType,
+                        intensity = accent.glowTabIntensity,
+                        effectScale = s
+                    )
+                    l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceAtLeast(0f) * s
@@ -469,10 +466,8 @@ object CombinedBoundsCalculator {
                 LayerAccentMode.SHADOW -> {
                     val sp = ShadowRenderer.computeDirectionalPadding(
                         styleType = accent.shadowStyleType,
-                        distance = accent.shadowDistance,
-                        blur = accent.shadowBlur,
-                        spread = accent.shadowSpread,
-                        directionDeg = accent.shadowAngleDeg,
+                        intensity = accent.shadowIntensity,
+                        angleDeg = accent.shadowAngleDeg,
                         contentHeightPx = effectiveFontSizePx * 1.25f,
                         effectScale = scaleRatio
                     )
@@ -482,19 +477,15 @@ object CombinedBoundsCalculator {
                     b = max(b, sp.bottom)
                 }
                 LayerAccentMode.GLOW -> {
-                    if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
-                        val extraSym = com.example.data.GlowRenderer.computeGlowPadPx(
-                            styleType = accent.glowStyleType,
-                            intensity = accent.glowTabIntensity,
-                            blur = accent.glowTabBlur,
-                            spread = accent.glowTabSpread,
-                            effectScale = scaleRatio
-                        )
-                        l = max(l, extraSym)
-                        r = max(r, extraSym)
-                        t = max(t, extraSym)
-                        b = max(b, extraSym)
-                    }
+                    val extraSym = com.example.data.GlowRenderer.computeGlowPadPx(
+                        styleType = accent.glowStyleType,
+                        intensity = accent.glowTabIntensity,
+                        effectScale = scaleRatio
+                    )
+                    l = max(l, extraSym)
+                    r = max(r, extraSym)
+                    t = max(t, extraSym)
+                    b = max(b, extraSym)
                 }
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceIn(0f, 160f) * scaleRatio
