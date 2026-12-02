@@ -993,9 +993,7 @@ class KotlinExportEngine(private val context: Context) {
                                     dist + blur * 1.5f + extra + 8f
                                 }
                                 LayerAccentMode.EMBOSS -> {
-                                    val isInner = layer.accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
-                                        layer.accent.embossStyleType == EmbossStyleType.INNER_DEBOSS
-                                    if (isInner) 0f else (layer.accent.embossDepth / 100f) * 18f + layer.accent.embossSmoothness * 1.5f + 8f
+                                    com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                 }
                                 LayerAccentMode.GLOW -> {
                                     if (layer.accent.glowStyleType == GlowStyleType.INNER_GLOW) {

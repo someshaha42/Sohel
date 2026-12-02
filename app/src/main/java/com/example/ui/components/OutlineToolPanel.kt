@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.EmbossStyleType
 import com.example.model.GlowStyleType
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
@@ -85,10 +84,11 @@ import kotlin.math.sin
 private const val DEFAULT_OUTLINE_BG_SIZE = 12f
 private const val DEFAULT_OUTLINE_BG_CORNER = 14f
 
-private val OUTLINE_TOP_ROW_MODES = listOf(
+private val OUTLINE_CARD_GRID_MODES = listOf(
     LayerAccentMode.OUTLINE,
     LayerAccentMode.BACKGROUND,
-    LayerAccentMode.THREE_D
+    LayerAccentMode.THREE_D,
+    LayerAccentMode.EMBOSS
 )
 
 private val QUICK_ANGLE_PRESETS = listOf(45f, 90f, 135f, 225f, 315f)
@@ -98,8 +98,6 @@ private enum class OutlinePaletteTarget {
     THREE_D_COLOR_1,
     THREE_D_COLOR_2,
     THREE_D_RIM,
-    EMBOSS_HIGHLIGHT,
-    EMBOSS_SHADOW,
     SHADOW_COLOR_1,
     SHADOW_COLOR_2,
     GLOW_COLOR_1,
@@ -153,114 +151,47 @@ fun OutlineToolPanel(
             activeUiMode == LayerAccentMode.GLOW
 
         if (!isEditingDetail || !isSupportedOutlineTabMode) {
-            // Top Row: Outline, Background, 3D
-            Row(
+            // 3-per-row OutlineModeCard Grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .testTag("outline_mode_card_grid"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OUTLINE_TOP_ROW_MODES.forEach { mode ->
-                    val isSelected = activeUiMode == mode
-                    OutlineModeCard(
-                        mode = mode,
-                        selected = isSelected,
-                        onClick = {
-                            if (!isSelected) {
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = defaultOutlineTabAccent(mode))
-                                }
-                                onEndTransaction()
-                            }
-                            isEditingDetail = true
-                        },
-                        modifier = Modifier.width(108.dp)
-                    )
+                OUTLINE_CARD_GRID_MODES.chunked(3).forEach { rowModes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowModes.forEach { mode ->
+                            val isSelected = activeUiMode == mode
+                            OutlineModeCard(
+                                mode = mode,
+                                selected = isSelected,
+                                onClick = {
+                                    if (!isSelected) {
+                                        onUpdateEffectStyleTransient { prev ->
+                                            prev.copy(accent = defaultOutlineTabAccent(mode))
+                                        }
+                                        onEndTransaction()
+                                    }
+                                    isEditingDetail = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - rowModes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
-            // Vertically stacked 3 rows below: Emboss, Shadow, Glow (matching reference design)
+            // Vertically stacked rows below: Shadow, Glow
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 1. Emboss Stacked Row
-                val embossSelected = activeUiMode == LayerAccentMode.EMBOSS
-                val embossActive = embossSelected && currentAccent.embossEnabled
-                StackedEffectTabCard(
-                    title = "Emboss",
-                    subtitle = "Raised 3D effect",
-                    selected = embossSelected,
-                    enabled = embossActive,
-                    cardTag = "outline_stacked_tab_emboss",
-                    toggleTag = "outline_stacked_emboss_toggle",
-                    onToggle = {
-                        onUpdateEffectStyleTransient { prev ->
-                            val nextAccent = if (prev.accent.mode == LayerAccentMode.EMBOSS) {
-                                prev.accent.copy(embossEnabled = !prev.accent.embossEnabled)
-                            } else {
-                                defaultOutlineTabAccent(LayerAccentMode.EMBOSS).copy(embossEnabled = true)
-                            }
-                            prev.copy(accent = nextAccent)
-                        }
-                        onEndTransaction()
-                    },
-                    onOpenDetail = {
-                        if (!embossSelected) {
-                            onUpdateEffectStyleTransient { prev ->
-                                prev.copy(accent = defaultOutlineTabAccent(LayerAccentMode.EMBOSS))
-                            }
-                            onEndTransaction()
-                        }
-                        isEditingDetail = true
-                    },
-                    presetsContent = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            EmbossStyleType.entries.forEach { styleType ->
-                                val presetSelected = embossSelected && currentAccent.embossStyleType == styleType
-                                VisualAaPresetCard(
-                                    label = styleType.label,
-                                    selected = presetSelected,
-                                    tag = "outline_landing_emboss_${styleType.name.lowercase()}",
-                                    previewType = PresetAaKind.Emboss(styleType),
-                                    onClick = {
-                                        onUpdateEffectStyleTransient { prev ->
-                                            val base = if (prev.accent.mode == LayerAccentMode.EMBOSS) {
-                                                prev.accent
-                                            } else {
-                                                defaultOutlineTabAccent(LayerAccentMode.EMBOSS)
-                                            }
-                                            prev.copy(
-                                                accent = base.copy(
-                                                    mode = LayerAccentMode.EMBOSS,
-                                                    embossEnabled = true,
-                                                    embossStyleType = styleType
-                                                )
-                                            )
-                                        }
-                                        onEndTransaction()
-                                        isEditingDetail = true
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    },
-                    footerContent = {
-                        StackedCardMetricsRow(
-                            metrics = listOf(
-                                MetricItem("Depth", "${currentAccent.embossDepth.roundToInt()}%"),
-                                MetricItem("Angle", "${currentAccent.embossAngleDeg.roundToInt()}°", angleDeg = currentAccent.embossAngleDeg)
-                            ),
-                            colorLabel = "Light Color",
-                            colorArgb = currentAccent.embossHighlightColorArgb,
-                            gradientEndArgb = if (currentAccent.embossColorMode == ShadowColorMode.GRADIENT) currentAccent.embossShadowColorArgb else null
-                        )
-                    }
-                )
 
                 // 2. Shadow Stacked Row
                 val shadowSelected = activeUiMode == LayerAccentMode.SHADOW
@@ -424,7 +355,7 @@ fun OutlineToolPanel(
             val modeTitle = when (activeUiMode) {
                 LayerAccentMode.BACKGROUND -> "Background"
                 LayerAccentMode.THREE_D -> "3D"
-                LayerAccentMode.EMBOSS -> "Emboss"
+                LayerAccentMode.EMBOSS -> "3D Emboss"
                 LayerAccentMode.SHADOW -> "Shadow"
                 LayerAccentMode.GLOW -> "Glow"
                 else -> "Outline"
@@ -649,9 +580,7 @@ fun OutlineToolPanel(
                                     prev.copy(accent = updater(prev.accent).copy(mode = LayerAccentMode.EMBOSS))
                                 }
                             },
-                            onCommit = onEndTransaction,
-                            onOpenPalette = { target -> activePaletteTarget = target },
-                            onLaunchEyedropper = onLaunchEyedropper
+                            onCommit = onEndTransaction
                         )
                     }
 
@@ -696,8 +625,6 @@ fun OutlineToolPanel(
             OutlinePaletteTarget.THREE_D_COLOR_1 -> currentAccent.threeDColorArgb
             OutlinePaletteTarget.THREE_D_COLOR_2 -> currentAccent.threeDGradientEndArgb
             OutlinePaletteTarget.THREE_D_RIM -> currentAccent.threeDRimColorArgb
-            OutlinePaletteTarget.EMBOSS_HIGHLIGHT -> currentAccent.embossHighlightColorArgb
-            OutlinePaletteTarget.EMBOSS_SHADOW -> currentAccent.embossShadowColorArgb
             OutlinePaletteTarget.SHADOW_COLOR_1 -> currentAccent.shadowColorArgb
             OutlinePaletteTarget.SHADOW_COLOR_2 -> currentAccent.shadowGradientEndArgb
             OutlinePaletteTarget.GLOW_COLOR_1 -> currentAccent.glowTabColorArgb
@@ -712,8 +639,6 @@ fun OutlineToolPanel(
                         OutlinePaletteTarget.THREE_D_COLOR_1 -> prev.accent.copy(threeDColorArgb = chosenArgb)
                         OutlinePaletteTarget.THREE_D_COLOR_2 -> prev.accent.copy(threeDGradientEndArgb = chosenArgb)
                         OutlinePaletteTarget.THREE_D_RIM -> prev.accent.copy(threeDRimColorArgb = chosenArgb)
-                        OutlinePaletteTarget.EMBOSS_HIGHLIGHT -> prev.accent.copy(embossHighlightColorArgb = chosenArgb)
-                        OutlinePaletteTarget.EMBOSS_SHADOW -> prev.accent.copy(embossShadowColorArgb = chosenArgb)
                         OutlinePaletteTarget.SHADOW_COLOR_1 -> prev.accent.copy(shadowColorArgb = chosenArgb)
                         OutlinePaletteTarget.SHADOW_COLOR_2 -> prev.accent.copy(shadowGradientEndArgb = chosenArgb)
                         OutlinePaletteTarget.GLOW_COLOR_1 -> prev.accent.copy(glowTabColorArgb = chosenArgb)
@@ -730,7 +655,6 @@ fun OutlineToolPanel(
 }
 
 private sealed class PresetAaKind {
-    data class Emboss(val style: EmbossStyleType) : PresetAaKind()
     data class Shadow(val style: ShadowStyleType) : PresetAaKind()
     data class Glow(val style: GlowStyleType) : PresetAaKind()
 }
@@ -962,7 +886,6 @@ private fun VisualAaPresetCard(
             contentAlignment = Alignment.Center
         ) {
             when (previewType) {
-                is PresetAaKind.Emboss -> EmbossAaPreview(previewType.style, style.isDark)
                 is PresetAaKind.Shadow -> ShadowAaPreview(previewType.style, style.isDark)
                 is PresetAaKind.Glow -> GlowAaPreview(previewType.style)
             }
@@ -976,37 +899,6 @@ private fun VisualAaPresetCard(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
-    }
-}
-
-@Composable
-private fun EmbossAaPreview(styleType: EmbossStyleType, isDark: Boolean) {
-    val faceColor = if (isDark) Color(0xFFD5DDF0) else Color(0xFFE6ECF7)
-    val highColor = Color.White.copy(alpha = 0.92f)
-    val darkColor = Color(0xFF1C2338).copy(alpha = 0.72f)
-    Box(contentAlignment = Alignment.Center) {
-        when (styleType) {
-            EmbossStyleType.OUTER_EMBOSS -> {
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.offset(1.5.dp, 1.5.dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = highColor, modifier = Modifier.offset((-1.2).dp, (-1.2).dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = faceColor)
-            }
-            EmbossStyleType.INNER_EMBOSS -> {
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = highColor, modifier = Modifier.offset(0.9.dp, 0.9.dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.offset((-0.8).dp, (-0.8).dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = faceColor.copy(alpha = 0.9f))
-            }
-            EmbossStyleType.OUTER_DEBOSS -> {
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = highColor, modifier = Modifier.offset(1.5.dp, 1.5.dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.offset((-1.3).dp, (-1.3).dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = if (isDark) Color(0xFF8C97B5) else Color(0xFFB3BED6))
-            }
-            EmbossStyleType.INNER_DEBOSS -> {
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.offset((-1.1).dp, (-1.1).dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = highColor, modifier = Modifier.offset(1.dp, 1.dp))
-                Text("Aa", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = if (isDark) Color(0xFF7D88A6) else Color(0xFFA7B3CC))
-            }
-        }
     }
 }
 
@@ -1225,140 +1117,65 @@ private fun ThreeDStyleColorModeSection(
 private fun EmbossControlsSection(
     accent: LayerAccentStyle,
     onUpdateAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit,
-    onCommit: () -> Unit,
-    onOpenPalette: (OutlinePaletteTarget) -> Unit,
-    onLaunchEyedropper: (EyedropperTarget) -> Unit
+    onCommit: () -> Unit
 ) {
-    // 1. 4 Visual Emboss / Deboss Presets
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        EmbossStyleType.entries.forEach { styleType ->
-            val selected = accent.embossStyleType == styleType
-            VisualAaPresetCard(
-                label = styleType.label,
-                selected = selected,
-                tag = "outline_emboss_style_${styleType.name.lowercase()}",
-                previewType = PresetAaKind.Emboss(styleType),
-                onClick = {
-                    onUpdateAccent { it.copy(embossStyleType = styleType) }
-                    onCommit()
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-
-    // 2. Depth (%)
+    // 5 essential mobile-friendly sliders for 3D Glossy Beveled Emboss
     InfiniteSliderRow(
         label = "Depth",
-        value = accent.embossDepth,
-        onValueChange = { d -> onUpdateAccent { it.copy(embossDepth = d) } },
+        value = accent.embossDepth.coerceIn(0f, 100f),
+        onValueChange = { d -> onUpdateAccent { it.copy(embossDepth = d.coerceIn(0f, 100f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 100f,
         sliderTag = "outline_emboss_depth_slider",
         sensitivityPerFullSwipe = 100f,
         formatValue = { "${it.roundToInt()}%" }
     )
 
-    // 3. Angle + quick presets
     InfiniteSliderRow(
-        label = "Angle",
-        value = accent.embossAngleDeg,
-        onValueChange = { a -> onUpdateAccent { it.copy(embossAngleDeg = a) } },
+        label = "Bevel",
+        value = accent.embossBevel.coerceIn(0f, 100f),
+        onValueChange = { b -> onUpdateAccent { it.copy(embossBevel = b.coerceIn(0f, 100f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = 360f,
-        wrapPeriod = 360f,
-        sliderTag = "outline_emboss_angle_slider",
-        sensitivityPerFullSwipe = 360f,
-        formatValue = { "${it.roundToInt()}°" }
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        QUICK_ANGLE_PRESETS.forEach { presetDeg ->
-            val selected = abs(accent.embossAngleDeg - presetDeg) < 3f
-            ThreeDPillChip(
-                label = "${presetDeg.roundToInt()}°",
-                selected = selected,
-                tag = "outline_emboss_angle_preset_${presetDeg.roundToInt()}",
-                onClick = {
-                    onUpdateAccent { it.copy(embossAngleDeg = presetDeg) }
-                    onCommit()
-                }
-            )
-        }
-    }
-
-    // 4. Smoothness
-    InfiniteSliderRow(
-        label = "Smoothness",
-        value = accent.embossSmoothness,
-        onValueChange = { s -> onUpdateAccent { it.copy(embossSmoothness = s) } },
-        onValueChangeFinished = onCommit,
-        minValue = 0f,
-        maxValue = null,
-        sliderTag = "outline_emboss_smoothness_slider",
-        sensitivityPerFullSwipe = 40f,
-        formatValue = { "${it.roundToInt()}" }
-    )
-
-    // 5. Light Color (Auto / Color / 2-Color Mix)
-    ThreeDStyleColorModeSection(
-        title = "Light Color",
-        colorMode = accent.embossColorMode,
-        primaryArgb = accent.embossHighlightColorArgb,
-        secondaryArgb = accent.embossShadowColorArgb,
-        autoHint = "Auto-balances highlight and shadow bevel contrast.",
-        color1Label = "Highlight Color",
-        color2Label = "Shadow Color",
-        tagPrefix = "outline_emboss",
-        eyedropperTarget1 = EyedropperTarget.EMBOSS_HIGHLIGHT,
-        eyedropperTarget2 = EyedropperTarget.EMBOSS_SHADOW,
-        paletteTarget1 = OutlinePaletteTarget.EMBOSS_HIGHLIGHT,
-        paletteTarget2 = OutlinePaletteTarget.EMBOSS_SHADOW,
-        onSelectColorMode = { mode ->
-            onUpdateAccent { it.copy(embossColorMode = mode) }
-            onCommit()
-        },
-        onSelectPrimaryColor = { c ->
-            onUpdateAccent { it.copy(embossHighlightColorArgb = c) }
-            onCommit()
-        },
-        onSelectSecondaryColor = { c ->
-            onUpdateAccent { it.copy(embossShadowColorArgb = c) }
-            onCommit()
-        },
-        onOpenPalette = onOpenPalette,
-        onLaunchEyedropper = onLaunchEyedropper
+        maxValue = 100f,
+        sliderTag = "outline_emboss_bevel_slider",
+        sensitivityPerFullSwipe = 100f,
+        formatValue = { "${it.roundToInt()}%" }
     )
 
     InfiniteSliderRow(
-        label = "Highlight Intensity",
-        value = accent.embossHighlightIntensity,
-        onValueChange = { i -> onUpdateAccent { it.copy(embossHighlightIntensity = i) } },
+        label = "Highlight",
+        value = accent.embossHighlightIntensity.coerceIn(0f, 1f),
+        onValueChange = { h -> onUpdateAccent { it.copy(embossHighlightIntensity = h.coerceIn(0f, 1f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
         maxValue = 1f,
-        sliderTag = "outline_emboss_highlight_intensity_slider",
+        sliderTag = "outline_emboss_highlight_slider",
         sensitivityPerFullSwipe = 1f,
         formatValue = { "${(it * 100f).roundToInt()}%" }
     )
 
     InfiniteSliderRow(
-        label = "Shadow Intensity",
-        value = accent.embossShadowIntensity,
-        onValueChange = { i -> onUpdateAccent { it.copy(embossShadowIntensity = i) } },
+        label = "Shadow",
+        value = accent.embossShadowIntensity.coerceIn(0f, 1f),
+        onValueChange = { s -> onUpdateAccent { it.copy(embossShadowIntensity = s.coerceIn(0f, 1f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
         maxValue = 1f,
-        sliderTag = "outline_emboss_shadow_intensity_slider",
+        sliderTag = "outline_emboss_shadow_slider",
+        sensitivityPerFullSwipe = 1f,
+        formatValue = { "${(it * 100f).roundToInt()}%" }
+    )
+
+    InfiniteSliderRow(
+        label = "Gloss",
+        value = accent.embossGloss.coerceIn(0f, 1f),
+        onValueChange = { g -> onUpdateAccent { it.copy(embossGloss = g.coerceIn(0f, 1f)) } },
+        onValueChangeFinished = onCommit,
+        minValue = 0f,
+        maxValue = 1f,
+        sliderTag = "outline_emboss_gloss_slider",
         sensitivityPerFullSwipe = 1f,
         formatValue = { "${(it * 100f).roundToInt()}%" }
     )
@@ -1942,15 +1759,11 @@ private fun defaultOutlineTabAccent(mode: LayerAccentMode): LayerAccentStyle {
         )
         LayerAccentMode.EMBOSS -> LayerAccentStyle(
             mode = LayerAccentMode.EMBOSS,
-            embossStyleType = EmbossStyleType.OUTER_EMBOSS,
-            embossColorMode = ShadowColorMode.SOLID,
-            embossAngleDeg = 135f,
-            embossDepth = 60f,
-            embossSmoothness = 4f,
-            embossHighlightColorArgb = 0xFFFFFFFFL,
-            embossHighlightIntensity = 0.85f,
-            embossShadowColorArgb = 0xFF000000L,
-            embossShadowIntensity = 0.78f,
+            embossDepth = 55f,
+            embossBevel = 55f,
+            embossHighlightIntensity = 0.78f,
+            embossShadowIntensity = 0.72f,
+            embossGloss = 0.68f,
             embossEnabled = true
         )
         LayerAccentMode.SHADOW -> LayerAccentStyle(
@@ -2277,6 +2090,56 @@ private fun OutlineModeCard(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFFF6D1F)
+                    )
+                }
+            }
+            LayerAccentMode.EMBOSS -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        for (step in 4 downTo 1) {
+                            Text(
+                                text = "3D",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF042D5C),
+                                modifier = Modifier.offset(
+                                    x = (step * 0.65f).dp,
+                                    y = (step * 0.75f).dp
+                                )
+                            )
+                        }
+                        Text(
+                            text = "3D",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.offset(x = (-0.9).dp, y = (-0.9).dp)
+                        )
+                        Text(
+                            text = "3D",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF7CE8FF),
+                                        Color(0xFF159CF8),
+                                        Color(0xFF0861BD)
+                                    )
+                                )
+                            )
+                        )
+                    }
+                    Text(
+                        text = "3D Emboss",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

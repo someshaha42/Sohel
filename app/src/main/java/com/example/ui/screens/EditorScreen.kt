@@ -232,6 +232,7 @@ fun EditorScreen(
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
 
+    var showTopAddMenu by remember { mutableStateOf(false) }
     var showThreeDotMenu by remember { mutableStateOf(false) }
     var activeThreeDotSection by remember { mutableStateOf(ThreeDotSheetSection.NONE) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -271,6 +272,7 @@ fun EditorScreen(
             activeThreeDotSection != ThreeDotSheetSection.NONE -> {
                 activeThreeDotSection = ThreeDotSheetSection.NONE
             }
+            showTopAddMenu -> showTopAddMenu = false
             showThreeDotMenu -> showThreeDotMenu = false
             showProjectsDrawer -> {
                 viewModel.setShowProjectsDrawer(false)
@@ -366,7 +368,7 @@ fun EditorScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                 ) {
-                    // Row 1: (Optional In-App Back for Auto/TV/XR) | Undo | Redo | Save | 3-Dot Menu (⋮)
+                    // Row 1: (Optional In-App Back for Auto/TV/XR) | Add | Undo | Redo | Save | 3-Dot Menu (⋮)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -384,6 +386,39 @@ fun EditorScreen(
                                     onNavigateBack()
                                 }
                             )
+                        }
+
+                        Box {
+                            TopActionItem(
+                                icon = Icons.Rounded.Add,
+                                label = "Add",
+                                tag = "top_add_button",
+                                onClick = { showTopAddMenu = true }
+                            )
+                            DropdownMenu(
+                                expanded = showTopAddMenu,
+                                onDismissRequest = { showTopAddMenu = false },
+                                modifier = Modifier.testTag("top_add_menu")
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Text") },
+                                    leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
+                                    modifier = Modifier.testTag("top_add_text_option"),
+                                    onClick = {
+                                        showTopAddMenu = false
+                                        viewModel.startNewTextDraft()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Image") },
+                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                    modifier = Modifier.testTag("top_add_image_option"),
+                                    onClick = {
+                                        showTopAddMenu = false
+                                        onPickPhotosDirect()
+                                    }
+                                )
+                            }
                         }
 
                         TopActionItem(
@@ -577,7 +612,7 @@ fun EditorScreen(
             val dockedPanelHeight = when (activeToolDrawer) {
                 ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
                 ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
-                ToolDrawerTab.OUTLINE -> (availH * 0.36f).coerceIn(218.dp, 260.dp)
+                ToolDrawerTab.OUTLINE -> (availH * 0.39f).coerceIn(232.dp, 300.dp)
                 else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
             }.coerceAtMost(maxSafeDrawerHeight)
 

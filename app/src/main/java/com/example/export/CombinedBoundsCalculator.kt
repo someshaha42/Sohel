@@ -419,13 +419,8 @@ object CombinedBoundsCalculator {
                     b = max(b, dy.coerceAtLeast(0f) + blurPad)
                 }
                 LayerAccentMode.EMBOSS -> {
-                    val isInner = accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
-                        accent.embossStyleType == EmbossStyleType.INNER_DEBOSS
-                    if (!isInner) {
-                        val depth = (accent.embossDepth.coerceIn(0f, 200f) / 100f) * 14f * s
-                        val p = depth * 1.5f + accent.embossSmoothness.coerceIn(0f, 50f) * s * 1.5f + 6f
-                        l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
-                    }
+                    val p = com.example.data.Emboss3DRenderer.computePadPx(accent.embossDepth, s)
+                    l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
                 LayerAccentMode.GLOW -> {
                     if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {

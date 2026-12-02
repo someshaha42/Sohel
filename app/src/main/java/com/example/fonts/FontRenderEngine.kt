@@ -18,6 +18,7 @@ import android.text.TextPaint
 import android.text.style.MetricAffectingSpan
 import android.util.LruCache
 import androidx.core.graphics.ColorUtils
+import com.example.data.Emboss3DRenderer
 import com.example.model.EmojiSourceMode
 import com.example.model.EmbossStyleType
 import com.example.model.GlowStyleType
@@ -489,12 +490,7 @@ class FontRenderEngine(private val context: Context) {
                 shDist + shBlur * 2f + longExtra
             }
             LayerAccentMode.EMBOSS -> {
-                if (accent.embossStyleType == EmbossStyleType.INNER_EMBOSS || accent.embossStyleType == EmbossStyleType.INNER_DEBOSS) {
-                    2f * scaleRatio
-                } else {
-                    val embDepth = (accent.embossDepth.coerceIn(0f, 150f) / 100f * 10f) * scaleRatio
-                    embDepth * 2f + 6f * scaleRatio
-                }
+                Emboss3DRenderer.computePadPx(accent.embossDepth, scaleRatio) * 2f
             }
             LayerAccentMode.GLOW -> {
                 if (accent.glowStyleType == GlowStyleType.INNER_GLOW) {
@@ -528,12 +524,7 @@ class FontRenderEngine(private val context: Context) {
                 shDist + shBlur * 2f + extraV
             }
             LayerAccentMode.EMBOSS -> {
-                if (accent.embossStyleType == EmbossStyleType.INNER_EMBOSS || accent.embossStyleType == EmbossStyleType.INNER_DEBOSS) {
-                    2f * scaleRatio
-                } else {
-                    val embDepth = (accent.embossDepth.coerceIn(0f, 150f) / 100f * 10f) * scaleRatio
-                    embDepth * 2f + 6f * scaleRatio
-                }
+                Emboss3DRenderer.computePadPx(accent.embossDepth, scaleRatio) * 2f
             }
             LayerAccentMode.GLOW -> {
                 if (accent.glowStyleType == GlowStyleType.INNER_GLOW) {
@@ -865,26 +856,52 @@ class FontRenderEngine(private val context: Context) {
                     )
                 }
                 LayerAccentMode.EMBOSS -> {
-                    if (accent.embossStyleType == EmbossStyleType.OUTER_EMBOSS ||
-                        accent.embossStyleType == EmbossStyleType.OUTER_DEBOSS
-                    ) {
-                        drawOuterEmbossAccent(
-                            canvas = canvas,
-                            layer = layer,
-                            accent = accent,
-                            baseTextPaint = textPaint,
-                            layoutWidth = layoutWidth,
-                            alignment = alignment,
-                            safeLineMult = safeLineMult,
-                            inkW = metrics.inkWidth,
-                            inkH = metrics.inkHeight,
-                            inkCenterX = inkCenterX,
-                            inkCenterY = inkCenterY,
-                            scaleRatio = scaleRatio,
-                            emojiSourceMode = emojiSourceMode,
-                            appEmojiFontId = appEmojiFontId,
-                            layerAlpha = layerAlpha
+                    if (!layer.fillStyle.hasFill()) {
+                        drawNormalForeground = false
+                        val strokeAllow = if (layer.strokeWidth > 0f && !isPureColorEmojiFont) {
+                            (layer.strokeWidth * scaleRatio).coerceAtMost(24f * scaleRatio)
+                        } else 0f
+                        val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
+                        val rawW = ceil(metrics.inkWidth + strokeAllow * 2f + presetPad * 2f + 16f * scaleRatio)
+                            .toInt().coerceIn(8, 2048)
+                        val rawH = ceil(metrics.inkHeight + strokeAllow * 2f + presetPad * 2f + 16f * scaleRatio)
+                            .toInt().coerceIn(8, 2048)
+                        val rawBmp = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888)
+                        val rawCanvas = Canvas(rawBmp)
+                        rawCanvas.translate(rawW * 0.5f - inkCenterX, rawH * 0.5f - inkCenterY)
+                        if (layer.preset != TextStylePreset.NONE && !isPureColorEmojiFont) {
+                            PresetStyleRenderer.drawStyledText(
+                                canvas = rawCanvas,
+                                rawText = layer.text,
+                                styledText = styledText,
+                                basePaint = textPaint,
+                                layoutWidth = layoutWidth,
+                                alignment = alignment,
+                                fontSizePx = effectiveFontSizePx,
+                                layerAlpha = layerAlpha,
+                                preset = layer.preset,
+                                lineSpacingMultiplier = safeLineMult
+                            )
+                        } else {
+                            staticLayout.draw(rawCanvas)
+                        }
+                        val embossed = Emboss3DRenderer.applyGlossyBeveledEmboss(
+                            sourceBmp = rawBmp,
+                            depth = accent.embossDepth,
+                            bevel = accent.embossBevel,
+                            highlight = accent.embossHighlightIntensity,
+                            shadow = accent.embossShadowIntensity,
+                            gloss = accent.embossGloss,
+                            effectScale = scaleRatio
                         )
+                        rawBmp.recycle()
+                        canvas.drawBitmap(
+                            embossed.bitmap,
+                            inkCenterX - embossed.bitmap.width * 0.5f,
+                            inkCenterY - embossed.bitmap.height * 0.5f,
+                            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        )
+                        embossed.bitmap.recycle()
                     }
                 }
                 LayerAccentMode.GLOW -> {
@@ -1292,9 +1309,7 @@ class FontRenderEngine(private val context: Context) {
 
     private fun isAccentActiveForInnerPass(accent: LayerAccentStyle): Boolean {
         if (!accent.isEnabled()) return false
-        return (accent.mode == LayerAccentMode.EMBOSS &&
-            (accent.embossStyleType == EmbossStyleType.INNER_EMBOSS || accent.embossStyleType == EmbossStyleType.INNER_DEBOSS)) ||
-            (accent.mode == LayerAccentMode.GLOW && accent.glowStyleType == GlowStyleType.INNER_GLOW)
+        return accent.mode == LayerAccentMode.GLOW && accent.glowStyleType == GlowStyleType.INNER_GLOW
     }
 
     private fun drawShadowAccent(

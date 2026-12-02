@@ -1521,7 +1521,53 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun outlineTabDisplaysThreeVerticallyStackedEffectTabsAndDetailControlsWithColorMix() {
+    fun topBarAddButtonIsFirstAndShowsStackedTextAndImageOptions() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        var photoPickedCount = 0
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = { photoPickedCount++ },
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val addNode = composeRule.onNodeWithTag("top_add_button").assertIsDisplayed().fetchSemanticsNode()
+        val undoNode = composeRule.onNodeWithTag("undo_button").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(
+            "Add button (${addNode.positionInRoot.x}) must appear before Undo (${undoNode.positionInRoot.x})",
+            addNode.positionInRoot.x < undoNode.positionInRoot.x
+        )
+
+        composeRule.onNodeWithTag("top_add_button").performClick()
+        composeRule.waitForIdle()
+
+        val textOption = composeRule.onNodeWithTag("top_add_text_option").assertIsDisplayed().fetchSemanticsNode()
+        val imageOption = composeRule.onNodeWithTag("top_add_image_option").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(
+            "Text option must be stacked vertically above Image option",
+            textOption.positionInRoot.y + textOption.size.height <= imageOption.positionInRoot.y + 2f
+        )
+
+        composeRule.onNodeWithTag("top_add_image_option").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, photoPickedCount)
+
+        composeRule.onNodeWithTag("top_add_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("top_add_text_option").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.isInlineTextEditing.value)
+    }
+
+    @Test
+    fun outlineTabDisplaysThreePerRowGridWith3DEmbossAndFiveSlidersWithoutColorControls() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         val textId = vm.addTextLayer("STACKED")!!
@@ -1539,54 +1585,55 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Top row preserves Outline, Background, 3D (no None/old Shadow card)
-        composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed()
+        // 1. 3-per-row card grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss
+        val outlineNode = composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().fetchSemanticsNode()
+        val bgNode = composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed().fetchSemanticsNode()
+        val threeDNode = composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().fetchSemanticsNode()
+        val embossCardNode = composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_stacked_tab_emboss").assertDoesNotExist()
 
-        // 2. Vertically stacked Emboss -> Shadow -> Glow cards (top-to-bottom, NOT side-by-side)
-        composeRule.onNodeWithTag("outline_stacked_tab_emboss").performScrollTo().assertIsDisplayed()
+        assertTrue(
+            "3D Emboss card must wrap to the second row below Row 1",
+            outlineNode.positionInRoot.y + outlineNode.size.height <= embossCardNode.positionInRoot.y + 2f
+        )
+        assertTrue(
+            "Row 1 cards must share the first row",
+            kotlin.math.abs(outlineNode.positionInRoot.y - bgNode.positionInRoot.y) < 4f &&
+                kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
+        )
+
+        // 2. Vertically stacked Shadow -> Glow cards below the 3-column grid
         composeRule.onNodeWithTag("outline_stacked_tab_shadow").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().assertIsDisplayed()
-        // Capture all 3 layout positions at the exact same scroll position to avoid scroll shift
-        val embossNode = composeRule.onNodeWithTag("outline_stacked_tab_emboss").fetchSemanticsNode()
         val shadowNode = composeRule.onNodeWithTag("outline_stacked_tab_shadow").fetchSemanticsNode()
         val glowNode = composeRule.onNodeWithTag("outline_stacked_tab_glow").fetchSemanticsNode()
-        val embossBottom = embossNode.positionInRoot.y + embossNode.size.height
-        val shadowTop = shadowNode.positionInRoot.y
-        val shadowBottom = shadowTop + shadowNode.size.height
+        val shadowBottom = shadowNode.positionInRoot.y + shadowNode.size.height
         val glowTop = glowNode.positionInRoot.y
-        assertTrue(
-            "Emboss bottom ($embossBottom) must sit strictly above Shadow top ($shadowTop)",
-            embossBottom <= shadowTop + 2f
-        )
         assertTrue(
             "Shadow bottom ($shadowBottom) must sit strictly above Glow top ($glowTop)",
             shadowBottom <= glowTop + 2f
         )
 
-        // 3. Emboss detail: ON/OFF toggle, Reset, Done tick, 4 Aa presets, Auto/Color/2-Color Mix
-        composeRule.onNodeWithTag("outline_stacked_tab_emboss").performScrollTo().performClick()
+        // 3. 3D Emboss detail: only ON/OFF toggle, Reset, Done tick + 5 essential sliders (no color controls or presets)
+        composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_style_outer_emboss").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_style_inner_emboss").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_style_outer_deboss").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_style_inner_deboss").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(
-            com.example.model.EmbossStyleType.INNER_DEBOSS,
-            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossStyleType
-        )
-        composeRule.onNodeWithTag("outline_emboss_colormode_auto").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_colormode_solid").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_colormode_gradient").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_emboss_gradient_preview").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_depth_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_bevel_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_highlight_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_shadow_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_emboss_gloss_slider").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("outline_emboss_style_outer_emboss").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_style_inner_emboss").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_angle_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_smoothness_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_colormode_auto").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_colormode_solid").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_colormode_gradient").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 

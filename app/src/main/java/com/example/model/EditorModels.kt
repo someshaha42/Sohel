@@ -309,7 +309,7 @@ enum class LayerAccentMode(val label: String) {
     REVERSE_BACKGROUND("Reverse Background"),
     SHADOW("Shadow"),
     THREE_D("3D"),
-    EMBOSS("Emboss"),
+    EMBOSS("3D Emboss"),
     GLOW("Glow")
 }
 
@@ -416,13 +416,14 @@ data class LayerAccentStyle(
     val embossStyleType: EmbossStyleType = EmbossStyleType.OUTER_EMBOSS,
     val embossColorMode: ShadowColorMode = ShadowColorMode.SOLID,
     val embossAngleDeg: Float = 135f,
-    val embossDepth: Float = 60f,
+    val embossDepth: Float = 55f,
+    val embossBevel: Float = 55f,
     val embossSmoothness: Float = 4f,
     val embossHighlightColorArgb: Long = 0xFFFFFFFFL,
-    val embossHighlightIntensity: Float = 0.85f,
+    val embossHighlightIntensity: Float = 0.78f,
     val embossShadowColorArgb: Long = 0xFF000000L,
-    val embossShadowIntensity: Float = 0.78f,
-    val embossGloss: Float = 0.45f,
+    val embossShadowIntensity: Float = 0.72f,
+    val embossGloss: Float = 0.68f,
     val embossContrast: Float = 0.80f,
     val glowStyleType: GlowStyleType = GlowStyleType.OUTER_GLOW,
     val glowTabColorMode: ShadowColorMode = ShadowColorMode.SOLID,

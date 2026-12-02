@@ -167,7 +167,11 @@ object LayerEffectsHelper {
             effectStyle.glowEnabled &&
             android.graphics.Color.alpha(effectStyle.glowColorArgb.toInt()) > 0
         val accent = effectStyle.accent
-        val hasAccent = applyOuterStrokeAndShadow && accent.isEnabled()
+        val isUnifiedEmbossForFilledText = !applyOuterStrokeAndShadow &&
+            hasFill &&
+            accent.mode == LayerAccentMode.EMBOSS &&
+            accent.isEnabled()
+        val hasAccent = (applyOuterStrokeAndShadow && accent.isEnabled()) || isUnifiedEmbossForFilledText
 
         if (!hasFill && !hasStroke && !hasGlow && !hasAccent) {
             return EffectBitmapResult(sourceBmp, padPx = 0f, recycledSource = false)
@@ -214,15 +218,7 @@ object LayerEffectsHelper {
                 dist + blur * 1.5f + extraDist + 8f
             }
             accent.mode == LayerAccentMode.EMBOSS -> {
-                if (accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
-                    accent.embossStyleType == EmbossStyleType.INNER_DEBOSS
-                ) {
-                    0f
-                } else {
-                    val embDepth = (accent.embossDepth.coerceIn(0f, 200f) / 100f) * 14f * effectScale
-                    val embSmooth = (accent.embossSmoothness * effectScale).coerceIn(0f, 30f)
-                    embDepth * 1.5f + embSmooth * 2f + 8f
-                }
+                Emboss3DRenderer.computePadPx(accent.embossDepth, effectScale)
             }
             accent.mode == LayerAccentMode.GLOW -> {
                 if (accent.glowStyleType == GlowStyleType.INNER_GLOW) {
@@ -523,42 +519,24 @@ object LayerEffectsHelper {
                     }
                 }
                 LayerAccentMode.EMBOSS -> {
-                    val isOuter = accent.embossStyleType == EmbossStyleType.OUTER_EMBOSS ||
-                        accent.embossStyleType == EmbossStyleType.OUTER_DEBOSS
-                    if (isOuter) {
-                        val depthPx = ((accent.embossDepth.coerceIn(0f, 200f) / 100f) * 14f * effectScale).coerceAtLeast(0.75f)
-                        val smoothPx = (accent.embossSmoothness.coerceIn(0f, 50f) * effectScale).coerceAtLeast(0.4f)
-                        val rad = Math.toRadians(accent.embossAngleDeg.toDouble())
-                        val polaritySign = if (accent.embossStyleType == EmbossStyleType.OUTER_EMBOSS) 1f else -1f
-                        val lightDx = (Math.cos(rad) * polaritySign).toFloat()
-                        val lightDy = (Math.sin(rad) * polaritySign).toFloat()
-
-                        val hlColor = when (accent.embossColorMode) {
-                            ShadowColorMode.AUTO -> Color.WHITE
-                            else -> accent.embossHighlightColorArgb.toInt()
-                        }
-                        val shColor = when (accent.embossColorMode) {
-                            ShadowColorMode.AUTO -> Color.BLACK
-                            ShadowColorMode.SOLID -> contrastingFillForAccent(hlColor)
-                            ShadowColorMode.GRADIENT -> accent.embossShadowColorArgb.toInt()
-                        }
-                        val shAlpha = (accent.embossShadowIntensity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-                        val hlAlpha = (accent.embossHighlightIntensity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-
-                        val shPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            color = shColor
-                            alpha = shAlpha
-                            maskFilter = BlurMaskFilter(smoothPx * 1.2f, BlurMaskFilter.Blur.NORMAL)
-                        }
-                        canvas.drawBitmap(alphaMask, nomLeft - lightDx * depthPx, nomTop - lightDy * depthPx, shPaint)
-
-                        val hlPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            color = hlColor
-                            alpha = hlAlpha
-                            maskFilter = BlurMaskFilter(smoothPx * 1.1f, BlurMaskFilter.Blur.NORMAL)
-                        }
-                        canvas.drawBitmap(alphaMask, nomLeft + lightDx * depthPx * 0.85f, nomTop + lightDy * depthPx * 0.85f, hlPaint)
-                    }
+                    hideForegroundForReverseAccent = true
+                    val embossed = Emboss3DRenderer.applyGlossyBeveledEmboss(
+                        sourceBmp = filledSrc,
+                        depth = accent.embossDepth,
+                        bevel = accent.embossBevel,
+                        highlight = accent.embossHighlightIntensity,
+                        shadow = accent.embossShadowIntensity,
+                        gloss = accent.embossGloss,
+                        effectScale = effectScale,
+                        maxOutputDim = safeMaxDim
+                    )
+                    canvas.drawBitmap(
+                        embossed.bitmap,
+                        nomLeft - embossed.padPx,
+                        nomTop - embossed.padPx,
+                        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    )
+                    embossed.bitmap.recycle()
                 }
                 LayerAccentMode.GLOW -> {
                     if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
@@ -668,47 +646,7 @@ object LayerEffectsHelper {
 
             // 4b. Inner Emboss/Deboss & Inner Glow overlay clipped inside foreground alpha
             if (hasAccent && alphaMask != null) {
-                if (accent.mode == LayerAccentMode.EMBOSS &&
-                    (accent.embossStyleType == EmbossStyleType.INNER_EMBOSS ||
-                        accent.embossStyleType == EmbossStyleType.INNER_DEBOSS)
-                ) {
-                    val depthPx = ((accent.embossDepth.coerceIn(0f, 200f) / 100f) * 10f * effectScale).coerceAtLeast(0.75f)
-                    val smoothPx = (accent.embossSmoothness.coerceIn(0f, 50f) * effectScale).coerceAtLeast(0.6f)
-                    val rad = Math.toRadians(accent.embossAngleDeg.toDouble())
-                    val polaritySign = if (accent.embossStyleType == EmbossStyleType.INNER_EMBOSS) 1f else -1f
-                    val ldx = (Math.cos(rad) * polaritySign).toFloat()
-                    val ldy = (Math.sin(rad) * polaritySign).toFloat()
-                    val hlColor = if (accent.embossColorMode == ShadowColorMode.AUTO) Color.WHITE else accent.embossHighlightColorArgb.toInt()
-                    val shColor = when (accent.embossColorMode) {
-                        ShadowColorMode.AUTO -> Color.BLACK
-                        ShadowColorMode.SOLID -> contrastingFillForAccent(hlColor)
-                        ShadowColorMode.GRADIENT -> accent.embossShadowColorArgb.toInt()
-                    }
-                    val nomRect = RectF(nomLeft, nomTop, nomLeft + w, nomTop + h)
-
-                    fun drawInnerEdgeBevel(tintColor: Int, alphaFrac: Float, dx: Float, dy: Float) {
-                        val edgeBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        val ec = Canvas(edgeBmp)
-                        ec.drawColor(tintColor)
-                        val erasePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                            maskFilter = BlurMaskFilter(smoothPx, BlurMaskFilter.Blur.NORMAL)
-                        }
-                        ec.drawBitmap(alphaMask, dx, dy, erasePaint)
-                        val clipLayer = canvas.saveLayer(nomRect, null)
-                        canvas.drawBitmap(alphaMask, nomLeft, nomTop, Paint(Paint.ANTI_ALIAS_FLAG))
-                        val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            alpha = (alphaFrac.coerceIn(0f, 1f) * 230f).roundToInt().coerceIn(0, 255)
-                            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-                        }
-                        canvas.drawBitmap(edgeBmp, nomLeft, nomTop, overlayPaint)
-                        canvas.restoreToCount(clipLayer)
-                        edgeBmp.recycle()
-                    }
-
-                    drawInnerEdgeBevel(shColor, accent.embossShadowIntensity, -ldx * depthPx, -ldy * depthPx)
-                    drawInnerEdgeBevel(hlColor, accent.embossHighlightIntensity, ldx * depthPx * 0.85f, ldy * depthPx * 0.85f)
-                } else if (accent.mode == LayerAccentMode.GLOW && accent.glowStyleType == GlowStyleType.INNER_GLOW) {
+                if (accent.mode == LayerAccentMode.GLOW && accent.glowStyleType == GlowStyleType.INNER_GLOW) {
                     val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f).coerceIn(0f, 2f)
                     val blurPx = (accent.glowTabBlur.coerceIn(1f, 100f) * effectScale).coerceIn(1.5f, 90f)
                     val c1 = if (accent.glowTabColorMode == ShadowColorMode.AUTO) Color.argb(255, 30, 107, 255) else accent.glowTabColorArgb.toInt()
