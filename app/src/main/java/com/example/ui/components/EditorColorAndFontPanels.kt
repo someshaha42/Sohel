@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,12 +37,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +63,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,9 +77,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,15 +95,20 @@ import com.example.fonts.FontSource
 import com.example.model.EditorLayer
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
+import com.example.model.LayerFillStyle
 import com.example.model.TextLayer
 import com.example.ui.theme.MinimalistRoyalBlue
+import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
+import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioPurple
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.neumorphicRecessed
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -871,4 +884,290 @@ fun ColorPalettePickerDialog(
             }
         }
     )
+}
+
+@Composable
+fun TextureToolPanel(
+    selectedLayer: EditorLayer?,
+    imageBitmaps: Map<String, Bitmap>,
+    isEditingFillMedia: Boolean,
+    onPickTexture: () -> Unit,
+    onToggleTextureEnabled: () -> Unit,
+    onClearTexture: () -> Unit,
+    onSetEditingFillMedia: (Boolean) -> Unit,
+    onUpdateFillStyleTransient: ((LayerFillStyle) -> LayerFillStyle) -> Unit,
+    onResetTextureTransform: () -> Unit,
+    onEndTransaction: () -> Unit
+) {
+    val style = StudioStyleTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .testTag("texture_tool_panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (selectedLayer == null || selectedLayer is GroupLayer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Select a Text or Photo layer to add a texture.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            return
+        }
+
+        val fillStyle = selectedLayer.fillStyle
+        val hasTexture = !fillStyle.fillMediaUri.isNullOrBlank()
+        val textureBmp = fillStyle.fillMediaUri?.let { imageBitmaps[it] }
+
+        // Top WA0009-style Texture Selector Bar: [Status/Thumbnail Box] + [Royal Blue Gallery Picker]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .neumorphicRecessed(cornerRadius = 12.dp, surfaceOverride = style.neuRecessed)
+                    .clickable(onClick = onPickTexture)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("texture_status_box"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!hasTexture) {
+                    Text(
+                        text = "No texture selected",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, style.glassBorderSubtle, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (textureBmp != null) {
+                            Image(
+                                bitmap = textureBmp.asImageBitmap(),
+                                contentDescription = "Texture thumbnail",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = "Texture",
+                                tint = StudioAzure,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Texture",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (fillStyle.fillMediaEnabled) "Masked inside layer" else "Disabled",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (fillStyle.fillMediaEnabled) StudioTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    EffectTogglePill(
+                        enabled = fillStyle.fillMediaEnabled,
+                        tag = "texture_enable_toggle",
+                        onToggle = onToggleTextureEnabled
+                    )
+
+                    IconButton(
+                        onClick = onClearTexture,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("texture_clear_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove Texture",
+                            tint = StudioCoral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = onPickTexture,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MinimalistRoyalBlue,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("texture_pick_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = "Import Texture from Gallery",
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (hasTexture) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = isEditingFillMedia,
+                    onClick = { onSetEditingFillMedia(!isEditingFillMedia) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (isEditingFillMedia) "Done Canvas Adjust" else "Adjust on Canvas",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("texture_adjust_canvas_toggle")
+                )
+
+                OutlinedButton(
+                    onClick = onResetTextureTransform,
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("texture_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = "Reset Texture",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Text(
+                text = if (isEditingFillMedia) {
+                    "Drag, pinch-zoom, or rotate directly on the canvas to adjust the masked texture."
+                } else {
+                    "Use sliders below or tap Adjust on Canvas to zoom and position your texture."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isEditingFillMedia) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // 1. Zoom (0.2x..8x)
+            InfiniteSliderRow(
+                label = "Zoom",
+                value = fillStyle.fillMediaScale.coerceIn(0.2f, 8f),
+                onValueChange = { z ->
+                    onUpdateFillStyleTransient { it.copy(fillMediaScale = z.coerceIn(0.2f, 8f)) }
+                },
+                onValueChangeFinished = onEndTransaction,
+                minValue = 0.2f,
+                maxValue = 8f,
+                sliderTag = "texture_zoom_slider",
+                sensitivityPerFullSwipe = 4f,
+                formatValue = { String.format(Locale.US, "%.2fx", it) }
+            )
+
+            // 2. Move X (-150%..150%)
+            InfiniteSliderRow(
+                label = "Move X",
+                value = fillStyle.fillMediaOffsetX.coerceIn(-1.5f, 1.5f),
+                onValueChange = { ox ->
+                    onUpdateFillStyleTransient { it.copy(fillMediaOffsetX = ox.coerceIn(-1.5f, 1.5f)) }
+                },
+                onValueChangeFinished = onEndTransaction,
+                minValue = -1.5f,
+                maxValue = 1.5f,
+                sliderTag = "texture_offset_x_slider",
+                sensitivityPerFullSwipe = 1.5f,
+                formatValue = { "${(it * 100f).roundToInt()}%" }
+            )
+
+            // 3. Move Y (-150%..150%)
+            InfiniteSliderRow(
+                label = "Move Y",
+                value = fillStyle.fillMediaOffsetY.coerceIn(-1.5f, 1.5f),
+                onValueChange = { oy ->
+                    onUpdateFillStyleTransient { it.copy(fillMediaOffsetY = oy.coerceIn(-1.5f, 1.5f)) }
+                },
+                onValueChangeFinished = onEndTransaction,
+                minValue = -1.5f,
+                maxValue = 1.5f,
+                sliderTag = "texture_offset_y_slider",
+                sensitivityPerFullSwipe = 1.5f,
+                formatValue = { "${(it * 100f).roundToInt()}%" }
+            )
+
+            // 4. Rotate (-180..180 deg)
+            InfiniteSliderRow(
+                label = "Rotate",
+                value = fillStyle.fillMediaRotationDeg.coerceIn(-180f, 180f),
+                onValueChange = { rot ->
+                    onUpdateFillStyleTransient { it.copy(fillMediaRotationDeg = rot.coerceIn(-180f, 180f)) }
+                },
+                onValueChangeFinished = onEndTransaction,
+                minValue = -180f,
+                maxValue = 180f,
+                sliderTag = "texture_rotation_slider",
+                sensitivityPerFullSwipe = 180f,
+                formatValue = { "${it.roundToInt()}°" }
+            )
+
+            // 5. Opacity (0%..100%)
+            InfiniteSliderRow(
+                label = "Opacity",
+                value = fillStyle.fillMediaOpacity.coerceIn(0f, 1f),
+                onValueChange = { op ->
+                    onUpdateFillStyleTransient { it.copy(fillMediaOpacity = op.coerceIn(0f, 1f)) }
+                },
+                onValueChangeFinished = onEndTransaction,
+                minValue = 0f,
+                maxValue = 1f,
+                sliderTag = "texture_opacity_slider",
+                sensitivityPerFullSwipe = 1f,
+                formatValue = { "${(it * 100f).roundToInt()}%" }
+            )
+        }
+    }
 }

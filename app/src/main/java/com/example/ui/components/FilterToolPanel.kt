@@ -97,7 +97,7 @@ import kotlin.math.roundToInt
 
 private enum class FilterSubTab(val label: String) {
     BLEND("Blend"),
-    GLOW("Glow"),
+    STROKE("Stroke"),
     FILL("Fill"),
     ACCENT("Accent"),
     PRESET("Preset")
@@ -111,7 +111,6 @@ private enum class PresetCollectionTab {
 
 private enum class FilterPaletteTarget {
     STROKE,
-    GLOW,
     FILL,
     ACCENT
 }
@@ -160,7 +159,7 @@ fun FilterToolPanel(
             return
         }
 
-        // Sub-tabs: Blend | Glow | Fill | Accent | Preset
+        // Sub-tabs: Blend | Stroke | Fill | Accent | Preset
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -233,165 +232,14 @@ fun FilterToolPanel(
                 }
             }
 
-            FilterSubTab.GLOW -> {
+            FilterSubTab.STROKE -> {
                 val eff = selectedLayer.effectStyle
                 val textLayer = selectedLayer as? TextLayer
-                val glowOn = textLayer?.glowEnabled ?: eff.glowEnabled
-                val glowCol = textLayer?.glowColorArgb ?: eff.glowColorArgb
-                val glowSpread = textLayer?.glowSpread ?: eff.glowSpread
-                val glowSize = textLayer?.glowSize ?: eff.glowSize
                 val strokeOn = if (textLayer != null) textLayer.strokeWidth > 0.01f else eff.strokeWidth > 0.01f
                 val strokeW = if (textLayer != null) textLayer.strokeWidth else eff.strokeWidth
                 val strokeCol = if (textLayer != null) textLayer.strokeColorArgb else eff.strokeColorArgb
 
-                // 1. KineMaster-style Glow section (Enable + Color Box/HEX/RGBA + Spread + Size)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Enable",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Switch(
-                        checked = glowOn,
-                        onCheckedChange = { checked ->
-                            onUpdateEffectStyleTransient { prev ->
-                                prev.copy(glowEnabled = checked)
-                            }
-                            onEndTransaction()
-                        },
-                        modifier = Modifier.testTag("filter_glow_toggle")
-                    )
-                }
-
-                if (glowOn) {
-                    val glowColorInt = glowCol.toInt()
-                    val rVal = android.graphics.Color.red(glowColorInt)
-                    val gVal = android.graphics.Color.green(glowColorInt)
-                    val bVal = android.graphics.Color.blue(glowColorInt)
-                    val aVal = android.graphics.Color.alpha(glowColorInt)
-                    val hexRgb = String.format("#%02X%02X%02X", rVal, gVal, bVal)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(glowColorInt))
-                                .border(
-                                    width = 1.5.dp,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .clickable { activePaletteTarget = FilterPaletteTarget.GLOW }
-                                .testTag("filter_glow_color_box")
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { activePaletteTarget = FilterPaletteTarget.GLOW },
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Text(
-                                text = hexRgb,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "R:$rVal G:$gVal B:$bVal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "A:$aVal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        FilterEyedropperButton(
-                            tag = "filter_glow_color_eyedropper",
-                            onClick = { onLaunchEyedropper(EyedropperTarget.FILTER_GLOW) }
-                        )
-                        FilterPaletteButton(
-                            tag = "filter_glow_color_palette",
-                            onClick = { activePaletteTarget = FilterPaletteTarget.GLOW }
-                        )
-                    }
-
-                    FilterColorSwatchesRow(
-                        selectedArgb = glowCol,
-                        tagPrefix = "filter_glow_color",
-                        showUtilityButtons = false,
-                        extraPresetColors = listOf(0xFFFDFF57L),
-                        onOpenPalette = { activePaletteTarget = FilterPaletteTarget.GLOW },
-                        onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.FILTER_GLOW) },
-                        onSelectColor = { c ->
-                            onUpdateEffectStyleTransient { it.copy(glowEnabled = true, glowColorArgb = c) }
-                            onEndTransaction()
-                        }
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Spread",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "+${glowSpread.roundToInt()}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    InfiniteSlider(
-                        value = glowSpread.coerceIn(0f, 100f),
-                        onValueChange = { s ->
-                            onUpdateEffectStyleTransient { it.copy(glowEnabled = true, glowSpread = s) }
-                        },
-                        onValueChangeFinished = onEndTransaction,
-                        label = "Spread",
-                        minValue = 0f,
-                        maxValue = 100f,
-                        sensitivityPerFullSwipe = 100f,
-                        modifier = Modifier.testTag("filter_glow_spread_slider")
-                    )
-
-                    InfiniteSlider(
-                        value = glowSize.coerceIn(0f, 100f),
-                        onValueChange = { sz ->
-                            onUpdateEffectStyleTransient { it.copy(glowEnabled = true, glowSize = sz) }
-                        },
-                        onValueChangeFinished = onEndTransaction,
-                        label = "Size",
-                        minValue = 0f,
-                        maxValue = 100f,
-                        sensitivityPerFullSwipe = 100f,
-                        modifier = Modifier.testTag("filter_glow_size_slider")
-                    )
-                }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                    modifier = Modifier.padding(vertical = 2.dp)
-                )
-
-                // 2. Stroke
+                // 1. Stroke
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -838,7 +686,6 @@ fun FilterToolPanel(
         val eff = selectedLayer.effectStyle
         val seedColor = when (paletteTarget) {
             FilterPaletteTarget.STROKE -> textLayer?.strokeColorArgb ?: eff.strokeColorArgb
-            FilterPaletteTarget.GLOW -> textLayer?.glowColorArgb ?: eff.glowColorArgb
             FilterPaletteTarget.FILL -> selectedLayer.fillStyle.fillColorArgb ?: 0xFFFF4D4FL
             FilterPaletteTarget.ACCENT -> textLayer?.accent?.accentColorArgb ?: eff.accent.accentColorArgb
         }
@@ -851,15 +698,6 @@ fun FilterToolPanel(
                             prev.copy(
                                 strokeWidth = if (prev.strokeWidth <= 0.5f) 4f else prev.strokeWidth,
                                 strokeColorArgb = chosenArgb
-                            )
-                        }
-                        onEndTransaction()
-                    }
-                    FilterPaletteTarget.GLOW -> {
-                        onUpdateEffectStyleTransient { prev ->
-                            prev.copy(
-                                glowEnabled = true,
-                                glowColorArgb = chosenArgb
                             )
                         }
                         onEndTransaction()

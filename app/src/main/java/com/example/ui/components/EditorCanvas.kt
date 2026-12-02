@@ -354,11 +354,18 @@ fun EditorCanvasViewport(
 
                                         val targetId = liveSelectedId
                                         val targetLayer = liveSelectedLayer
+                                        val isViewportTexturePan = allowViewportTransform &&
+                                            targetId != null &&
+                                            targetLayer != null &&
+                                            !targetLayer.locked &&
+                                            liveEditingFillMedia &&
+                                            targetLayer.fillStyle.hasActiveTexture() &&
+                                            !liveLocks.positionLocked
                                         val canDragSelectedFromViewport = allowViewportTransform &&
                                             targetId != null &&
                                             targetLayer != null &&
                                             !targetLayer.locked &&
-                                            !(liveEditingFillMedia && !targetLayer.fillStyle.fillMediaUri.isNullOrBlank()) &&
+                                            !liveEditingFillMedia &&
                                             !liveLocks.positionLocked
 
                                         if (!pastDragSlop) {
@@ -369,7 +376,20 @@ fun EditorCanvasViewport(
                                             }
                                             if (dist >= initialDragSlopPx) {
                                                 pastDragSlop = true
-                                                if (canDragSelectedFromViewport) {
+                                                if (isViewportTexturePan) {
+                                                    gestureStarted = true
+                                                    onBeginTransformTransaction()
+                                                    val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
+                                                        .coerceAtLeast(48f) * targetLayer!!.scale.coerceAtLeast(0.2f)
+                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                    onTransformFillMedia(
+                                                        (totalPan.x / safeCanvasZ) / span,
+                                                        (totalPan.y / safeCanvasZ) / span,
+                                                        1f,
+                                                        0f
+                                                    )
+                                                    active.consume()
+                                                } else if (canDragSelectedFromViewport) {
                                                     gestureStarted = true
                                                     onBeginTransformTransaction()
                                                     val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
@@ -392,7 +412,18 @@ fun EditorCanvasViewport(
                                             if (totalPan.getDistance() >= viewConfiguration.touchSlop) {
                                                 pastTapSlop = true
                                             }
-                                            if (gestureStarted && canDragSelectedFromViewport) {
+                                            if (gestureStarted && isViewportTexturePan) {
+                                                active.consume()
+                                                val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
+                                                    .coerceAtLeast(48f) * targetLayer!!.scale.coerceAtLeast(0.2f)
+                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                onTransformFillMedia(
+                                                    (delta.x / safeCanvasZ) / span,
+                                                    (delta.y / safeCanvasZ) / span,
+                                                    1f,
+                                                    0f
+                                                )
+                                            } else if (gestureStarted && canDragSelectedFromViewport) {
                                                 active.consume()
                                                 val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
                                                 val safeW = canvasBoxWpx.coerceAtLeast(1f)
@@ -773,7 +804,7 @@ private fun RenderCanvasLayerNode(
     // Gesture-only interaction:
     // - 1 finger: smooth 1:1 movement strictly locked to one cardinal axis at a time
     // - 2 fingers: uniform zoom ONLY (no rotation, no diagonal drift)
-    val bodyGestureModifier = if (!isPreviewMirror && !isZoomMode && !isEyedropperActive && !isCornerPinMode) {
+    val bodyGestureModifier = if (!isPreviewMirror && !isZoomMode && !isEyedropperActive && !isCornerPinMode && !effectiveLocked) {
         if ((layer is GroupLayer && layer.isExpanded && parentGroup == null) || isBeingCropped) {
             Modifier
         } else if (isFillMediaEditActive) {
@@ -1697,18 +1728,13 @@ private fun RenderCanvasLayerNode(
                                             com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                         }
                                         com.example.model.LayerAccentMode.GLOW -> {
-                                            if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
-                                                0f
-                                            } else {
-                                                val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                                                val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
-                                                val mult = when (layer.accent.glowStyleType) {
-                                                    com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
-                                                    com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
-                                                    else -> 1f
-                                                }
-                                                blurBase * mult * 1.6f + 10f
-                                            }
+                                            com.example.data.GlowRenderer.computeGlowPadPx(
+                                                styleType = layer.accent.glowStyleType,
+                                                intensity = layer.accent.glowTabIntensity,
+                                                blur = layer.accent.glowTabBlur,
+                                                spread = layer.accent.glowTabSpread,
+                                                effectScale = 1f
+                                            )
                                         }
                                         com.example.model.LayerAccentMode.THREE_D ->
                                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
@@ -1732,7 +1758,9 @@ private fun RenderCanvasLayerNode(
                                 maxWidthPx = maxBoxW * texScale,
                                 emojiSourceMode = document.emojiSourceMode,
                                 appEmojiFontId = document.appEmojiFontId,
-                                exactWrapWidthPx = exactWrapPx?.let { it * texScale }
+                                exactWrapWidthPx = exactWrapPx?.let { it * texScale },
+                                fillStyle = layer.fillStyle,
+                                fillMediaBmp = fillMediaBmp
                             )
                         }
                         val eff = LayerEffectsHelper.applyFillAndOuterEffects(
@@ -1741,7 +1769,8 @@ private fun RenderCanvasLayerNode(
                             fillMediaBmp = fillMediaBmp,
                             effectStyle = layer.effectStyle,
                             applyOuterStrokeAndShadow = false,
-                            effectScale = texScale
+                            effectScale = texScale,
+                            applyFill = false
                         )
                         if (eff.bitmap !== rawTxtBmp) {
                             rawTxtBmp.recycle()
@@ -1928,6 +1957,7 @@ private fun RenderCanvasLayerNode(
                                     if (renderScale > 1.01f) {
                                         nc.scale(1f / renderScale, 1f / renderScale)
                                     }
+                                    val directFillBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
                                     fontRenderEngine.drawTextLayerOnCanvas(
                                         canvas = nc,
                                         layer = layer,
@@ -1935,7 +1965,9 @@ private fun RenderCanvasLayerNode(
                                         maxWidthPx = maxBoxW * renderScale,
                                         emojiSourceMode = document.emojiSourceMode,
                                         appEmojiFontId = document.appEmojiFontId,
-                                        exactWrapWidthPx = exactWrapPx?.let { it * renderScale }
+                                        exactWrapWidthPx = exactWrapPx?.let { it * renderScale },
+                                        fillStyle = layer.fillStyle,
+                                        fillMediaBmp = directFillBmp
                                     )
                                     nc.restore()
                                 }
@@ -2536,6 +2568,7 @@ private fun renderGroupChildToAndroidCanvas(
                 layer.fillStyle.hasFill() ||
                 !layer.liveCrop.isFull()
 
+            val childFillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
             if (!useOffscreenChildText) {
                 fontRenderEngine.drawTextLayerOnCanvas(
                     canvas = canvas,
@@ -2544,7 +2577,9 @@ private fun renderGroupChildToAndroidCanvas(
                     maxWidthPx = maxBoxW,
                     emojiSourceMode = document.emojiSourceMode,
                     appEmojiFontId = document.appEmojiFontId,
-                    exactWrapWidthPx = exactWrapPx
+                    exactWrapWidthPx = exactWrapPx,
+                    fillStyle = layer.fillStyle,
+                    fillMediaBmp = childFillMediaBmp
                 )
             } else {
                 val bw = measured.widthPx.coerceAtLeast(48f)
@@ -2578,18 +2613,13 @@ private fun renderGroupChildToAndroidCanvas(
                                     com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                 }
                                 com.example.model.LayerAccentMode.GLOW -> {
-                                    if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
-                                        0f
-                                    } else {
-                                        val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                                        val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
-                                        val mult = when (layer.accent.glowStyleType) {
-                                            com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
-                                            com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
-                                            else -> 1f
-                                        }
-                                        blurBase * mult * 1.6f + 10f
-                                    }
+                                    com.example.data.GlowRenderer.computeGlowPadPx(
+                                        styleType = layer.accent.glowStyleType,
+                                        intensity = layer.accent.glowTabIntensity,
+                                        blur = layer.accent.glowTabBlur,
+                                        spread = layer.accent.glowTabSpread,
+                                        effectScale = 1f
+                                    )
                                 }
                                 com.example.model.LayerAccentMode.THREE_D ->
                                     layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
@@ -2613,16 +2643,18 @@ private fun renderGroupChildToAndroidCanvas(
                     maxWidthPx = (measured.widthPx + 4f).coerceAtMost(maxBoxW),
                     emojiSourceMode = document.emojiSourceMode,
                     appEmojiFontId = document.appEmojiFontId,
-                    exactWrapWidthPx = exactWrapPx
+                    exactWrapWidthPx = exactWrapPx,
+                    fillStyle = layer.fillStyle,
+                    fillMediaBmp = childFillMediaBmp
                 )
-                val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
                 val eff = LayerEffectsHelper.applyFillAndOuterEffects(
                     sourceBmp = tb,
                     fillStyle = layer.fillStyle,
-                    fillMediaBmp = fillMediaBmp,
+                    fillMediaBmp = childFillMediaBmp,
                     effectStyle = layer.effectStyle,
                     applyOuterStrokeAndShadow = false,
-                    effectScale = 1f
+                    effectScale = 1f,
+                    applyFill = false
                 )
                 val prX = eff.bitmap.width.toFloat() / tw.toFloat()
                 val prY = eff.bitmap.height.toFloat() / th.toFloat()

@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.Tune
@@ -164,6 +165,7 @@ import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
+import com.example.ui.components.TextureToolPanel
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
@@ -1030,6 +1032,22 @@ fun EditorScreen(
                                                 onEndTransaction = { viewModel.endTransformTransaction() }
                                             )
                                         }
+                                        ToolDrawerTab.TEXTURE -> {
+                                            TextureToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                imageBitmaps = imageBitmaps,
+                                                isEditingFillMedia = isEditingFillMedia,
+                                                onPickTexture = onPickFillMediaDirect,
+                                                onToggleTextureEnabled = { viewModel.toggleSelectedLayerTextureEnabled() },
+                                                onClearTexture = { viewModel.clearSelectedLayerFillMedia() },
+                                                onSetEditingFillMedia = { viewModel.setEditingFillMedia(it) },
+                                                onUpdateFillStyleTransient = { transform ->
+                                                    viewModel.updateSelectedLayerFillStyleTransient(transform)
+                                                },
+                                                onResetTextureTransform = { viewModel.resetSelectedLayerTextureTransform() },
+                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                            )
+                                        }
                                         ToolDrawerTab.LINE_SPACING, ToolDrawerTab.THREE_D, ToolDrawerTab.NONE -> Unit
                                     }
                                 }
@@ -1097,6 +1115,14 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.SPACING,
                                             tag = "bottom_tool_spacing",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.SPACING) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_texture",
+                                            icon = Icons.Rounded.Texture,
+                                            label = "Texture",
+                                            selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
+                                            tag = "bottom_tool_texture",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
                                         )
                                     )
                                     isPhotoSelected -> listOf(
@@ -1126,6 +1152,14 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.POSITION,
                                             tag = "bottom_tool_position",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_texture",
+                                            icon = Icons.Rounded.Texture,
+                                            label = "Texture",
+                                            selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
+                                            tag = "bottom_tool_texture",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
                                         )
                                     )
                                     selectedLayer is GroupLayer -> listOf(
@@ -1160,7 +1194,7 @@ fun EditorScreen(
 
                                 if (dockTools.isNotEmpty()) {
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        val cols = (maxWidth / 60.dp).toInt().coerceIn(2, 6)
+                                        val cols = (maxWidth / 50.dp).toInt().coerceIn(2, 6)
                                         val maxSpareRows = if (activeToolDrawer != ToolDrawerTab.NONE) {
                                             1
                                         } else {
@@ -1427,7 +1461,12 @@ fun EditorScreen(
                     onMergeLayersToGroup = { ids -> viewModel.mergeLayersToGroup(ids) },
                     onToggleGroupExpanded = { viewModel.toggleGroupExpanded(it) },
                     onUngroupLayer = { viewModel.ungroupLayer(it) },
-                    onClose = { viewModel.setShowLayersDrawer(false) }
+                    onClose = { viewModel.setShowLayersDrawer(false) },
+                    activeToolDrawer = activeToolDrawer,
+                    isEditingFillMedia = isEditingFillMedia,
+                    onSelectLayerTexture = { viewModel.openTextureEditorForLayer(it) },
+                    onToggleLayerTextureVisibility = { viewModel.toggleTextureEnabledForLayer(it) },
+                    onClearLayerTexture = { viewModel.clearTextureForLayer(it) }
                 )
             }
 

@@ -954,7 +954,9 @@ class KotlinExportEngine(private val context: Context) {
                         maxWidthPx = maxBoxW * renderScale,
                         emojiSourceMode = document.emojiSourceMode,
                         appEmojiFontId = document.appEmojiFontId,
-                        exactWrapWidthPx = exactWrapWpx?.times(renderScale)
+                        exactWrapWidthPx = exactWrapWpx?.times(renderScale),
+                        fillStyle = layer.fillStyle,
+                        fillMediaBmp = fillMediaBmp
                     )
                 } else {
                     val boxW = measured.widthPx.coerceAtLeast(24f)
@@ -994,18 +996,13 @@ class KotlinExportEngine(private val context: Context) {
                                             com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                         }
                                         LayerAccentMode.GLOW -> {
-                                            if (layer.accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-                                                0f
-                                            } else {
-                                                val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                                                val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
-                                                val mult = when (layer.accent.glowStyleType) {
-                                                    GlowStyleType.NEON_GLOW -> 1.45f
-                                                    GlowStyleType.SOFT_GLOW -> 1.25f
-                                                    else -> 1f
-                                                }
-                                                blurBase * mult * 1.6f + 10f
-                                            }
+                                            com.example.data.GlowRenderer.computeGlowPadPx(
+                                                styleType = layer.accent.glowStyleType,
+                                                intensity = layer.accent.glowTabIntensity,
+                                                blur = layer.accent.glowTabBlur,
+                                                spread = layer.accent.glowTabSpread,
+                                                effectScale = 1f
+                                            )
                                         }
                                         LayerAccentMode.THREE_D ->
                                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
@@ -1029,7 +1026,9 @@ class KotlinExportEngine(private val context: Context) {
                             maxWidthPx = maxBoxW * texScale,
                             emojiSourceMode = document.emojiSourceMode,
                             appEmojiFontId = document.appEmojiFontId,
-                            exactWrapWidthPx = exactWrapWpx?.times(texScale)
+                            exactWrapWidthPx = exactWrapWpx?.times(texScale),
+                            fillStyle = layer.fillStyle,
+                            fillMediaBmp = fillMediaBmp
                         )
                         val eff = LayerEffectsHelper.applyFillAndOuterEffects(
                             sourceBmp = textBmp,
@@ -1038,7 +1037,8 @@ class KotlinExportEngine(private val context: Context) {
                             effectStyle = layer.effectStyle,
                             applyOuterStrokeAndShadow = false,
                             effectScale = resolutionFactor.coerceIn(0.8f, 8f),
-                            maxOutputDim = MAX_EFFECT_TEX_DIM
+                            maxOutputDim = MAX_EFFECT_TEX_DIM,
+                            applyFill = false
                         )
                         if (eff.bitmap !== textBmp) textBmp.recycle()
                         val prX = (eff.bitmap.width.toFloat() / texW.toFloat()).coerceAtLeast(1f)

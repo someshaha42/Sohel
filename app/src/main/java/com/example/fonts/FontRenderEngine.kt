@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -19,11 +20,13 @@ import android.text.style.MetricAffectingSpan
 import android.util.LruCache
 import androidx.core.graphics.ColorUtils
 import com.example.data.Emboss3DRenderer
+import com.example.data.GlowRenderer
 import com.example.data.ShadowRenderer
 import com.example.model.EmojiSourceMode
 import com.example.model.GlowStyleType
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
+import com.example.model.LayerFillStyle
 import com.example.model.ShadowColorMode
 import com.example.model.TextAlignOption
 import com.example.model.TextLayer
@@ -494,19 +497,13 @@ class FontRenderEngine(private val context: Context) {
                     maxOf(sp.left, sp.right) * 2f
                 }
                 LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(accent.embossDepth, scaleRatio) * 2f
-                LayerAccentMode.GLOW -> {
-                    if (accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-                        2f * scaleRatio
-                    } else {
-                        val glBlur = accent.glowTabBlur.coerceIn(0f, 100f) * 0.85f * scaleRatio
-                        val extra = when (accent.glowStyleType) {
-                            GlowStyleType.SOFT_GLOW -> glBlur * 0.65f
-                            GlowStyleType.NEON_GLOW -> glBlur * 0.45f + 6f * scaleRatio
-                            else -> 4f * scaleRatio
-                        }
-                        glBlur * 2f + extra
-                    }
-                }
+                LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
+                    styleType = accent.glowStyleType,
+                    intensity = accent.glowTabIntensity,
+                    blur = accent.glowTabBlur,
+                    spread = accent.glowTabSpread,
+                    effectScale = scaleRatio
+                )
                 LayerAccentMode.THREE_D ->
                     abs(cos(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.NONE -> 0f
@@ -529,19 +526,13 @@ class FontRenderEngine(private val context: Context) {
                     maxOf(sp.top, sp.bottom) * 2f
                 }
                 LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(accent.embossDepth, scaleRatio) * 2f
-                LayerAccentMode.GLOW -> {
-                    if (accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-                        2f * scaleRatio
-                    } else {
-                        val glBlur = accent.glowTabBlur.coerceIn(0f, 100f) * 0.85f * scaleRatio
-                        val extra = when (accent.glowStyleType) {
-                            GlowStyleType.SOFT_GLOW -> glBlur * 0.65f
-                            GlowStyleType.NEON_GLOW -> glBlur * 0.45f + 6f * scaleRatio
-                            else -> 4f * scaleRatio
-                        }
-                        glBlur * 2f + extra
-                    }
-                }
+                LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
+                    styleType = accent.glowStyleType,
+                    intensity = accent.glowTabIntensity,
+                    blur = accent.glowTabBlur,
+                    spread = accent.glowTabSpread,
+                    effectScale = scaleRatio
+                )
                 LayerAccentMode.THREE_D ->
                     abs(sin(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.NONE -> 0f
@@ -607,7 +598,9 @@ class FontRenderEngine(private val context: Context) {
         maxWidthPx: Float,
         emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
         appEmojiFontId: String? = null,
-        exactWrapWidthPx: Float? = null
+        exactWrapWidthPx: Float? = null,
+        fillStyle: LayerFillStyle = layer.fillStyle,
+        fillMediaBmp: Bitmap? = null
     ) {
         val startNs = System.nanoTime()
         val meta = metadataIndex[layer.fontId]
@@ -873,8 +866,10 @@ class FontRenderEngine(private val context: Context) {
                 .draw(canvas)
         }
 
-        // 6. Foreground (or unified 3D Emboss surface when EMBOSS is active on unfilled text)
-        val drawEmbossSurface = LayerAccentMode.EMBOSS in activeEffects && !layer.fillStyle.hasFill()
+        // 6. Foreground (with optional Fill Color / Texture strictly masked to text glyphs + 3D Emboss)
+        val hasActiveFill = fillStyle.fillColorArgb != null ||
+            (fillStyle.hasActiveTexture() && fillMediaBmp != null && !fillMediaBmp.isRecycled)
+        val drawEmbossSurface = LayerAccentMode.EMBOSS in activeEffects
         if (drawEmbossSurface) {
             val strokeAllow = if (layer.strokeWidth > 0f && !isPureColorEmojiFont) {
                 (layer.strokeWidth * scaleRatio).coerceAtMost(24f * scaleRatio)
@@ -887,22 +882,24 @@ class FontRenderEngine(private val context: Context) {
             val rawBmp = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888)
             val rawCanvas = Canvas(rawBmp)
             rawCanvas.translate(rawW * 0.5f - inkCenterX, rawH * 0.5f - inkCenterY)
-            if (layer.preset != TextStylePreset.NONE && !isPureColorEmojiFont) {
-                PresetStyleRenderer.drawStyledText(
-                    canvas = rawCanvas,
-                    rawText = layer.text,
-                    styledText = styledText,
-                    basePaint = textPaint,
-                    layoutWidth = layoutWidth,
-                    alignment = alignment,
-                    fontSizePx = effectiveFontSizePx,
-                    layerAlpha = layerAlpha,
-                    preset = layer.preset,
-                    lineSpacingMultiplier = safeLineMult
-                )
-            } else {
-                staticLayout.draw(rawCanvas)
-            }
+            drawForegroundGlyphsWithFill(
+                canvas = rawCanvas,
+                layer = layer,
+                isPureColorEmojiFont = isPureColorEmojiFont,
+                styledText = styledText,
+                staticLayout = staticLayout,
+                textPaint = textPaint,
+                layoutWidth = layoutWidth,
+                alignment = alignment,
+                effectiveFontSizePx = effectiveFontSizePx,
+                layerAlpha = layerAlpha,
+                safeLineMult = safeLineMult,
+                metrics = metrics,
+                fillStyle = fillStyle,
+                fillMediaBmp = fillMediaBmp,
+                presetPadPx = presetPad + strokeAllow,
+                hasActiveFill = hasActiveFill
+            )
             val embossed = Emboss3DRenderer.applyGlossyBeveledEmboss(
                 sourceBmp = rawBmp,
                 depth = accent.embossDepth,
@@ -938,22 +935,25 @@ class FontRenderEngine(private val context: Context) {
                 .build()
                 .draw(canvas)
         } else if (drawNormalForeground) {
-            if (layer.preset != TextStylePreset.NONE && !isPureColorEmojiFont) {
-                PresetStyleRenderer.drawStyledText(
-                    canvas = canvas,
-                    rawText = layer.text,
-                    styledText = styledText,
-                    basePaint = textPaint,
-                    layoutWidth = layoutWidth,
-                    alignment = alignment,
-                    fontSizePx = effectiveFontSizePx,
-                    layerAlpha = layerAlpha,
-                    preset = layer.preset,
-                    lineSpacingMultiplier = safeLineMult
-                )
-            } else {
-                staticLayout.draw(canvas)
-            }
+            val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
+            drawForegroundGlyphsWithFill(
+                canvas = canvas,
+                layer = layer,
+                isPureColorEmojiFont = isPureColorEmojiFont,
+                styledText = styledText,
+                staticLayout = staticLayout,
+                textPaint = textPaint,
+                layoutWidth = layoutWidth,
+                alignment = alignment,
+                effectiveFontSizePx = effectiveFontSizePx,
+                layerAlpha = layerAlpha,
+                safeLineMult = safeLineMult,
+                metrics = metrics,
+                fillStyle = fillStyle,
+                fillMediaBmp = fillMediaBmp,
+                presetPadPx = presetPad,
+                hasActiveFill = hasActiveFill
+            )
         }
 
         // 7. Inner Glow pass clipped inside foreground glyphs
@@ -981,6 +981,103 @@ class FontRenderEngine(private val context: Context) {
         rasterCount++
         lastRequestedPx = effectiveFontSizePx.roundToInt()
         lastRenderedPx = effectiveFontSizePx.roundToInt()
+    }
+
+    private fun drawForegroundGlyphsWithFill(
+        canvas: Canvas,
+        layer: TextLayer,
+        isPureColorEmojiFont: Boolean,
+        styledText: SpannableStringBuilder,
+        staticLayout: StaticLayout,
+        textPaint: TextPaint,
+        layoutWidth: Int,
+        alignment: Layout.Alignment,
+        effectiveFontSizePx: Float,
+        layerAlpha: Int,
+        safeLineMult: Float,
+        metrics: TextInkMetrics,
+        fillStyle: LayerFillStyle,
+        fillMediaBmp: Bitmap?,
+        presetPadPx: Float,
+        hasActiveFill: Boolean
+    ) {
+        if (!hasActiveFill) {
+            if (layer.preset != TextStylePreset.NONE && !isPureColorEmojiFont) {
+                PresetStyleRenderer.drawStyledText(
+                    canvas = canvas,
+                    rawText = layer.text,
+                    styledText = styledText,
+                    basePaint = textPaint,
+                    layoutWidth = layoutWidth,
+                    alignment = alignment,
+                    fontSizePx = effectiveFontSizePx,
+                    layerAlpha = layerAlpha,
+                    preset = layer.preset,
+                    lineSpacingMultiplier = safeLineMult
+                )
+            } else {
+                staticLayout.draw(canvas)
+            }
+            return
+        }
+
+        val pad = presetPadPx + 12f
+        val rect = RectF(
+            metrics.minInkLeft - pad,
+            metrics.minInkTop - pad,
+            metrics.maxInkRight + pad,
+            metrics.maxInkBottom + pad
+        )
+        val sc = canvas.saveLayer(rect, null)
+        if (layer.preset != TextStylePreset.NONE && !isPureColorEmojiFont) {
+            PresetStyleRenderer.drawStyledText(
+                canvas = canvas,
+                rawText = layer.text,
+                styledText = styledText,
+                basePaint = textPaint,
+                layoutWidth = layoutWidth,
+                alignment = alignment,
+                fontSizePx = effectiveFontSizePx,
+                layerAlpha = layerAlpha,
+                preset = layer.preset,
+                lineSpacingMultiplier = safeLineMult
+            )
+        } else {
+            staticLayout.draw(canvas)
+        }
+
+        fillStyle.fillColorArgb?.let { colArgb ->
+            val cp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = colArgb.toInt()
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+            }
+            canvas.drawRect(rect, cp)
+        }
+
+        if (fillStyle.hasActiveTexture() && fillMediaBmp != null && !fillMediaBmp.isRecycled) {
+            val texAlpha = (fillStyle.fillMediaOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            if (texAlpha > 0) {
+                val mediaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    alpha = texAlpha
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                }
+                val mw = fillMediaBmp.width.coerceAtLeast(1).toFloat()
+                val mh = fillMediaBmp.height.coerceAtLeast(1).toFloat()
+                val targetW = metrics.inkWidth.coerceAtLeast(16f)
+                val targetH = metrics.inkHeight.coerceAtLeast(16f)
+                val coverScale = max(targetW / mw, targetH / mh)
+                val cx = metrics.minInkLeft + targetW * (0.5f + fillStyle.fillMediaOffsetX)
+                val cy = metrics.minInkTop + targetH * (0.5f + fillStyle.fillMediaOffsetY)
+                val m = Matrix().apply {
+                    postTranslate(-mw * 0.5f, -mh * 0.5f)
+                    postScale(coverScale * fillStyle.fillMediaScale, coverScale * fillStyle.fillMediaScale)
+                    postRotate(fillStyle.fillMediaRotationDeg)
+                    postTranslate(cx, cy)
+                }
+                canvas.drawBitmap(fillMediaBmp, m, mediaPaint)
+            }
+        }
+        canvas.restoreToCount(sc)
     }
 
     private fun drawTightPerLineContourBackground(
@@ -1367,6 +1464,57 @@ class FontRenderEngine(private val context: Context) {
         }
     }
 
+    private fun extractGlyphAlphaMask(
+        layer: TextLayer,
+        baseTextPaint: TextPaint,
+        layoutWidth: Int,
+        alignment: Layout.Alignment,
+        safeLineMult: Float,
+        metrics: TextInkMetrics,
+        scaleRatio: Float,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?
+    ): Triple<Bitmap, Int, Int>? {
+        val rawText = layer.text.ifEmpty { " " }
+        val maskText = buildStyledSpannable(
+            text = rawText,
+            layerFontId = layer.fontId,
+            layerAlpha = 255,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            forStrokePass = false,
+            overrideColorForMask = true
+        )
+        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
+        val maskW = ceil(metrics.inkWidth + maskMargin * 2f).toInt().coerceIn(8, 2048)
+        val maskH = ceil(metrics.inkHeight + maskMargin * 2f).toInt().coerceIn(8, 2048)
+        val maskSrc = Bitmap.createBitmap(maskW, maskH, Bitmap.Config.ARGB_8888)
+        val mc = Canvas(maskSrc)
+        val drawOriginLeft = metrics.minInkLeft - maskMargin
+        val drawOriginTop = metrics.minInkTop - maskMargin
+        mc.translate(-drawOriginLeft, -drawOriginTop)
+
+        val maskPaint = TextPaint(baseTextPaint).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.BLACK
+            alpha = 255
+            clearShadowLayer()
+        }
+        StaticLayout.Builder
+            .obtain(maskText, 0, maskText.length, maskPaint, layoutWidth)
+            .setAlignment(alignment)
+            .setLineSpacing(0f, safeLineMult)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
+            .draw(mc)
+
+        val alphaMask = maskSrc.extractAlpha()
+        maskSrc.recycle()
+        return Triple(alphaMask, maskW, maskH)
+    }
+
     private fun drawOuterGlowTabAccent(
         canvas: Canvas,
         layer: TextLayer,
@@ -1384,132 +1532,52 @@ class FontRenderEngine(private val context: Context) {
         appEmojiFontId: String?,
         layerAlpha: Int
     ) {
-        val intensity = (accent.glowTabIntensity.coerceIn(0f, 150f) / 100f)
-        val baseGlowAlpha = (intensity.coerceIn(0f, 1f) * layer.opacity * 255f).roundToInt().coerceIn(0, 255)
-        if (baseGlowAlpha <= 0) return
-
-        val rawText = layer.text.ifEmpty { " " }
-        val maskText = buildStyledSpannable(
-            text = rawText,
-            layerFontId = layer.fontId,
-            layerAlpha = layerAlpha,
+        val effOpacity = (accent.glowTabOpacity.coerceIn(0f, 1f) * layer.opacity.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (effOpacity <= 0.004f) return
+        val metrics = computeTextInkMetrics(
+            layer = layer,
+            effectiveFontSizePx = baseTextPaint.textSize,
+            maxWidthPx = layoutWidth.toFloat(),
             emojiSourceMode = emojiSourceMode,
             appEmojiFontId = appEmojiFontId,
-            forStrokePass = false,
-            overrideColorForMask = true
+            exactWrapWidthPx = layoutWidth.toFloat()
         )
-
-        val blurBase = (accent.glowTabBlur.coerceIn(0f, 100f) * 0.72f * scaleRatio + 2f * scaleRatio).coerceIn(1.5f, 130f)
-        val c1 = (accent.glowTabColorArgb.toInt() or (0xFF shl 24))
-        val c2 = (accent.glowTabGradientEndArgb.toInt() or (0xFF shl 24))
-        val autoRgb = (layer.colorArgb.toInt() or (0xFF shl 24))
-
-        fun applyGlowBrush(paint: TextPaint, radius: Float) {
-            when (accent.glowTabColorMode) {
-                ShadowColorMode.AUTO -> paint.color = autoRgb
-                ShadowColorMode.SOLID -> paint.color = c1
-                ShadowColorMode.GRADIENT -> {
-                    paint.shader = android.graphics.LinearGradient(
-                        inkCenterX - inkW * 0.5f - radius,
-                        inkCenterY - inkH * 0.5f - radius,
-                        inkCenterX + inkW * 0.5f + radius,
-                        inkCenterY + inkH * 0.5f + radius,
-                        c1,
-                        c2,
-                        android.graphics.Shader.TileMode.CLAMP
-                    )
-                }
-            }
-        }
-
-        val outerRadius = when (accent.glowStyleType) {
-            GlowStyleType.SOFT_GLOW -> (blurBase * 1.55f).coerceIn(2f, 140f)
-            GlowStyleType.NEON_GLOW -> (blurBase * 1.25f).coerceIn(2f, 130f)
-            else -> blurBase
-        }
-        val outerPaint = TextPaint(baseTextPaint).apply {
-            clearShadowLayer()
-            style = Paint.Style.FILL_AND_STROKE
-            strokeWidth = when (accent.glowStyleType) {
-                GlowStyleType.SOFT_GLOW -> (blurBase * 0.45f).coerceIn(1f, 36f)
-                GlowStyleType.NEON_GLOW -> (blurBase * 0.35f).coerceIn(1f, 28f)
-                else -> (blurBase * 0.25f).coerceIn(1f, 22f)
-            }
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-            maskFilter = BlurMaskFilter(outerRadius, BlurMaskFilter.Blur.NORMAL)
-            alpha = baseGlowAlpha
-            applyGlowBrush(this, outerRadius)
-        }
-        StaticLayout.Builder
-            .obtain(maskText, 0, maskText.length, outerPaint, layoutWidth)
-            .setAlignment(alignment)
-            .setLineSpacing(0f, safeLineMult)
-            .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-            .build()
-            .draw(canvas)
-
-        if (accent.glowStyleType == GlowStyleType.NEON_GLOW) {
-            val midPaint = TextPaint(baseTextPaint).apply {
-                clearShadowLayer()
-                style = Paint.Style.STROKE
-                strokeWidth = (3.5f * scaleRatio).coerceAtLeast(1.5f)
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-                maskFilter = BlurMaskFilter((blurBase * 0.32f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
-                alpha = (baseGlowAlpha * 0.95f).roundToInt().coerceIn(0, 255)
-                applyGlowBrush(this, blurBase * 0.32f)
-            }
-            StaticLayout.Builder
-                .obtain(maskText, 0, maskText.length, midPaint, layoutWidth)
-                .setAlignment(alignment)
-                .setLineSpacing(0f, safeLineMult)
-                .setIncludePad(false)
-                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                .build()
-                .draw(canvas)
-
-            val tubeCoreColor = when (accent.glowTabColorMode) {
-                ShadowColorMode.AUTO -> ColorUtils.blendARGB(autoRgb, android.graphics.Color.WHITE, 0.72f)
-                else -> ColorUtils.blendARGB(c1, android.graphics.Color.WHITE, 0.72f)
-            }
-            val tubePaint = TextPaint(baseTextPaint).apply {
-                clearShadowLayer()
-                style = Paint.Style.STROKE
-                strokeWidth = (1.6f * scaleRatio).coerceAtLeast(1f)
-                strokeJoin = Paint.Join.ROUND
-                color = tubeCoreColor
-                alpha = baseGlowAlpha
-            }
-            StaticLayout.Builder
-                .obtain(maskText, 0, maskText.length, tubePaint, layoutWidth)
-                .setAlignment(alignment)
-                .setLineSpacing(0f, safeLineMult)
-                .setIncludePad(false)
-                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                .build()
-                .draw(canvas)
-        } else if (accent.glowStyleType == GlowStyleType.SOFT_GLOW || intensity > 0.75f) {
-            val tightPaint = TextPaint(baseTextPaint).apply {
-                clearShadowLayer()
-                style = Paint.Style.FILL
-                maskFilter = BlurMaskFilter((blurBase * 0.42f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
-                alpha = (baseGlowAlpha * 0.65f).roundToInt().coerceIn(0, 255)
-                applyGlowBrush(this, blurBase * 0.42f)
-            }
-            StaticLayout.Builder
-                .obtain(maskText, 0, maskText.length, tightPaint, layoutWidth)
-                .setAlignment(alignment)
-                .setLineSpacing(0f, safeLineMult)
-                .setIncludePad(false)
-                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                .build()
-                .draw(canvas)
+        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
+        val drawOriginLeft = metrics.minInkLeft - maskMargin
+        val drawOriginTop = metrics.minInkTop - maskMargin
+        val maskTriple = extractGlyphAlphaMask(
+            layer = layer,
+            baseTextPaint = baseTextPaint,
+            layoutWidth = layoutWidth,
+            alignment = alignment,
+            safeLineMult = safeLineMult,
+            metrics = metrics,
+            scaleRatio = scaleRatio,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId
+        ) ?: return
+        val (alphaMask, maskW, maskH) = maskTriple
+        try {
+            GlowRenderer.drawOuterGlow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                contentW = maskW,
+                contentH = maskH,
+                styleType = accent.glowStyleType,
+                intensity = accent.glowTabIntensity,
+                blur = accent.glowTabBlur,
+                spread = accent.glowTabSpread,
+                opacity = effOpacity,
+                colorMode = accent.glowTabColorMode,
+                primaryColorArgb = accent.glowTabColorArgb,
+                secondaryColorArgb = accent.glowTabGradientEndArgb,
+                autoSeedRgb = layer.colorArgb.toInt(),
+                effectScale = scaleRatio,
+                drawLeft = drawOriginLeft,
+                drawTop = drawOriginTop
+            )
+        } finally {
+            alphaMask.recycle()
         }
     }
 
@@ -1527,84 +1595,44 @@ class FontRenderEngine(private val context: Context) {
         appEmojiFontId: String?,
         layerAlpha: Int
     ) {
-        val intensity = (accent.glowTabIntensity.coerceIn(0f, 150f) / 100f)
-        val innerAlpha = (intensity.coerceIn(0f, 1f) * layer.opacity * 255f).roundToInt().coerceIn(0, 255)
-        if (innerAlpha <= 0) return
-
-        val rawText = layer.text.ifEmpty { " " }
-        val maskText = buildStyledSpannable(
-            text = rawText,
-            layerFontId = layer.fontId,
-            layerAlpha = 255,
+        val effOpacity = (accent.glowTabOpacity.coerceIn(0f, 1f) * layer.opacity.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        if (effOpacity <= 0.004f) return
+        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
+        val drawOriginLeft = metrics.minInkLeft - maskMargin
+        val drawOriginTop = metrics.minInkTop - maskMargin
+        val maskTriple = extractGlyphAlphaMask(
+            layer = layer,
+            baseTextPaint = baseTextPaint,
+            layoutWidth = layoutWidth,
+            alignment = alignment,
+            safeLineMult = safeLineMult,
+            metrics = metrics,
+            scaleRatio = scaleRatio,
             emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId,
-            forStrokePass = false,
-            overrideColorForMask = true
-        )
-
-        val blurPx = (accent.glowTabBlur.coerceIn(1f, 100f) * 0.45f * scaleRatio + 1.5f * scaleRatio).coerceIn(1.5f, 64f)
-        val c1 = (accent.glowTabColorArgb.toInt() or (0xFF shl 24))
-        val c2 = (accent.glowTabGradientEndArgb.toInt() or (0xFF shl 24))
-        val autoRgb = (layer.colorArgb.toInt() or (0xFF shl 24))
-
-        val layerRect = RectF(
-            metrics.minInkLeft - 6f * scaleRatio,
-            metrics.minInkTop - 6f * scaleRatio,
-            metrics.maxInkRight + 6f * scaleRatio,
-            metrics.maxInkBottom + 6f * scaleRatio
-        )
-        val sc = canvas.saveLayer(layerRect, null)
-        val dstMaskPaint = TextPaint(baseTextPaint).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.BLACK
-            alpha = 255
-            clearShadowLayer()
+            appEmojiFontId = appEmojiFontId
+        ) ?: return
+        val (alphaMask, maskW, maskH) = maskTriple
+        try {
+            GlowRenderer.drawInnerGlow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                contentW = maskW,
+                contentH = maskH,
+                intensity = accent.glowTabIntensity,
+                blur = accent.glowTabBlur,
+                spread = accent.glowTabSpread,
+                opacity = effOpacity,
+                colorMode = accent.glowTabColorMode,
+                primaryColorArgb = accent.glowTabColorArgb,
+                secondaryColorArgb = accent.glowTabGradientEndArgb,
+                autoSeedRgb = layer.colorArgb.toInt(),
+                effectScale = scaleRatio,
+                drawLeft = drawOriginLeft,
+                drawTop = drawOriginTop
+            )
+        } finally {
+            alphaMask.recycle()
         }
-        StaticLayout.Builder
-            .obtain(maskText, 0, maskText.length, dstMaskPaint, layoutWidth)
-            .setAlignment(alignment)
-            .setLineSpacing(0f, safeLineMult)
-            .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-            .build()
-            .draw(canvas)
-
-        val innerStrokePaint = TextPaint(baseTextPaint).apply {
-            clearShadowLayer()
-            style = Paint.Style.STROKE
-            strokeWidth = (blurPx * 1.15f + 2f * scaleRatio).coerceAtLeast(2f)
-            strokeJoin = Paint.Join.ROUND
-            strokeCap = Paint.Cap.ROUND
-            maskFilter = BlurMaskFilter((blurPx * 0.65f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
-            alpha = innerAlpha
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            when (accent.glowTabColorMode) {
-                ShadowColorMode.AUTO -> color = ColorUtils.blendARGB(autoRgb, android.graphics.Color.WHITE, 0.45f)
-                ShadowColorMode.SOLID -> color = c1
-                ShadowColorMode.GRADIENT -> {
-                    shader = android.graphics.LinearGradient(
-                        metrics.minInkLeft,
-                        metrics.minInkTop,
-                        metrics.maxInkRight,
-                        metrics.maxInkBottom,
-                        c1,
-                        c2,
-                        android.graphics.Shader.TileMode.CLAMP
-                    )
-                }
-            }
-        }
-        StaticLayout.Builder
-            .obtain(maskText, 0, maskText.length, innerStrokePaint, layoutWidth)
-            .setAlignment(alignment)
-            .setLineSpacing(0f, safeLineMult)
-            .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-            .build()
-            .draw(canvas)
-        canvas.restoreToCount(sc)
     }
 
     private fun contrastingFillColor(accentColorInt: Int): Int {

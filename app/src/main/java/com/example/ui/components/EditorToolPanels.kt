@@ -160,6 +160,7 @@ import com.example.model.flipV
 import com.example.ui.CanvasAlignAction
 import com.example.ui.ExportFeedbackState
 import com.example.ui.ExportPreviewState
+import com.example.ui.ToolDrawerTab
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
@@ -293,6 +294,11 @@ fun LayersSideDrawer(
     onToggleGroupExpanded: (String) -> Unit,
     onUngroupLayer: (String) -> Unit,
     onClose: () -> Unit,
+    activeToolDrawer: ToolDrawerTab = ToolDrawerTab.NONE,
+    isEditingFillMedia: Boolean = false,
+    onSelectLayerTexture: (String) -> Unit = {},
+    onToggleLayerTextureVisibility: (String) -> Unit = {},
+    onClearLayerTexture: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val displayLayers = remember(layers) { layers.reversed() }
@@ -454,6 +460,30 @@ fun LayersSideDrawer(
                                 } else null
                             )
 
+                            val topTexUri = layer.fillStyle.fillMediaUri
+                            if (!isMergeCheckMode && !topTexUri.isNullOrBlank()) {
+                                DrawerTextureSubRow(
+                                    layer = layer,
+                                    textureUri = topTexUri,
+                                    isTextureSelected = selectedLayerId == layer.id &&
+                                        (isEditingFillMedia || activeToolDrawer == ToolDrawerTab.TEXTURE),
+                                    isTextureEditing = selectedLayerId == layer.id && isEditingFillMedia,
+                                    imageBitmaps = imageBitmaps,
+                                    onSelectTexture = {
+                                        popupLayerId = null
+                                        onSelectLayerTexture(layer.id)
+                                    },
+                                    onToggleTextureVisibility = {
+                                        onToggleLayerTextureVisibility(layer.id)
+                                    },
+                                    onClearTexture = {
+                                        popupLayerId = null
+                                        onClearLayerTexture(layer.id)
+                                    },
+                                    modifier = Modifier.padding(start = 16.dp, top = 3.dp)
+                                )
+                            }
+
                             if (!isMergeCheckMode && layer is GroupLayer && layer.isExpanded) {
                                 Column(
                                     modifier = Modifier
@@ -500,6 +530,29 @@ fun LayersSideDrawer(
                                             onToggleGroupExpand = null,
                                             onUngroup = null
                                         )
+                                        val childTexUri = child.fillStyle.fillMediaUri
+                                        if (!childTexUri.isNullOrBlank()) {
+                                            DrawerTextureSubRow(
+                                                layer = child,
+                                                textureUri = childTexUri,
+                                                isTextureSelected = selectedLayerId == child.id &&
+                                                    (isEditingFillMedia || activeToolDrawer == ToolDrawerTab.TEXTURE),
+                                                isTextureEditing = selectedLayerId == child.id && isEditingFillMedia,
+                                                imageBitmaps = imageBitmaps,
+                                                onSelectTexture = {
+                                                    popupLayerId = null
+                                                    onSelectLayerTexture(child.id)
+                                                },
+                                                onToggleTextureVisibility = {
+                                                    onToggleLayerTextureVisibility(child.id)
+                                                },
+                                                onClearTexture = {
+                                                    popupLayerId = null
+                                                    onClearLayerTexture(child.id)
+                                                },
+                                                modifier = Modifier.padding(start = 16.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -888,6 +941,121 @@ private fun DrawerLayerRow(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DrawerTextureSubRow(
+    layer: EditorLayer,
+    textureUri: String,
+    isTextureSelected: Boolean,
+    isTextureEditing: Boolean,
+    imageBitmaps: Map<String, Bitmap>,
+    onSelectTexture: () -> Unit,
+    onToggleTextureVisibility: () -> Unit,
+    onClearTexture: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val styleColors = StudioStyleTheme.colors
+    val texEnabled = layer.fillStyle.fillMediaEnabled
+    val texBmp = imageBitmaps[textureUri]
+    val bgColor = if (isTextureSelected) {
+        styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.24f else 0.14f)
+    } else {
+        styleColors.neuRecessed
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .neumorphicRaised(
+                cornerRadius = 10.dp,
+                surfaceOverride = bgColor,
+                selectedBorderColor = if (isTextureSelected) styleColors.minimalistPrimary else null,
+                borderWidth = if (isTextureSelected) 1.4.dp else 1.dp
+            )
+            .clickable(onClick = onSelectTexture)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .testTag("drawer_texture_row_${layer.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center
+        ) {
+            if (texBmp != null) {
+                Image(
+                    bitmap = texBmp.asImageBitmap(),
+                    contentDescription = "Layer Texture",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = "Layer Texture",
+                    tint = StudioAzure,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Texture",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isTextureSelected) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = when {
+                    !texEnabled -> "Hidden"
+                    isTextureEditing -> "Adjusting"
+                    else -> "Tap to adjust"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = when {
+                    !texEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                    isTextureEditing -> StudioAmber
+                    else -> StudioTeal
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        IconButton(
+            onClick = onToggleTextureVisibility,
+            modifier = Modifier
+                .size(28.dp)
+                .testTag("drawer_texture_hide_${layer.id}")
+        ) {
+            Icon(
+                imageVector = if (texEnabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                contentDescription = if (texEnabled) "Disable Texture" else "Enable Texture",
+                tint = if (!texEnabled) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onClearTexture,
+            modifier = Modifier
+                .size(28.dp)
+                .testTag("drawer_texture_delete_${layer.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = "Remove Texture",
+                tint = StudioCoral,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

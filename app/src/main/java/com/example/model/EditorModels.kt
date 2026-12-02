@@ -355,9 +355,10 @@ enum class ShadowStyleType(val label: String) {
 @Serializable
 enum class GlowStyleType(val label: String) {
     OUTER_GLOW("Outer Glow"),
-    INNER_GLOW("Inner Glow"),
-    SOFT_GLOW("Soft Glow"),
-    NEON_GLOW("Neon Glow")
+    NEON_BLOOM("Neon Bloom"),
+    EDGE_RIM("Edge Rim"),
+    SHINE_RAYS("Shine Rays"),
+    INNER_GLOW("Inner Glow")
 }
 
 @Serializable
@@ -441,7 +442,9 @@ data class LayerAccentStyle(
     val glowTabColorArgb: Long = 0xFF1E6BFFL,
     val glowTabGradientEndArgb: Long = 0xFF00E5FFL,
     val glowTabIntensity: Float = 70f,
-    val glowTabBlur: Float = 18f
+    val glowTabBlur: Float = 18f,
+    val glowTabSpread: Float = 25f,
+    val glowTabOpacity: Float = 1f
 ) {
     val effectiveBgPaddingLeft: Float get() = bgPaddingLeft ?: bgPadding
     val effectiveBgPaddingRight: Float get() = bgPaddingRight ?: bgPadding
@@ -576,9 +579,12 @@ data class LayerFillStyle(
     val fillMediaOffsetX: Float = 0f,
     val fillMediaOffsetY: Float = 0f,
     val fillMediaScale: Float = 1f,
-    val fillMediaRotationDeg: Float = 0f
+    val fillMediaRotationDeg: Float = 0f,
+    val fillMediaEnabled: Boolean = true,
+    val fillMediaOpacity: Float = 1f
 ) {
-    fun hasFill(): Boolean = fillColorArgb != null || !fillMediaUri.isNullOrBlank()
+    fun hasActiveTexture(): Boolean = fillMediaEnabled && !fillMediaUri.isNullOrBlank()
+    fun hasFill(): Boolean = fillColorArgb != null || hasActiveTexture()
 }
 
 @Serializable

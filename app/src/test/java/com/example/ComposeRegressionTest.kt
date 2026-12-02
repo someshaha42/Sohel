@@ -1,7 +1,9 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
@@ -38,10 +40,12 @@ import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.model.CanvasDimensions
 import com.example.model.EmbossType
+import com.example.model.GlowStyleType
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
 import com.example.model.LayerAccentMode
+import com.example.model.LayerFillStyle
 import com.example.model.ProjectDocument
 import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
@@ -1589,20 +1593,23 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 3-per-row card grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow
+        // 1. 3-per-row card grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow, Glow
         val outlineNode = composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().fetchSemanticsNode()
         val bgNode = composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed().fetchSemanticsNode()
         val threeDNode = composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().fetchSemanticsNode()
         val embossCardNode = composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         val shadowCardNode = composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val glowCardNode = composeRule.onNodeWithTag("outline_mode_card_glow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_stacked_tab_emboss").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_stacked_tab_shadow").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_stacked_tab_glow").assertDoesNotExist()
 
         assertTrue(
-            "3D Emboss & Shadow cards must wrap to the second row below Row 1",
+            "3D Emboss, Shadow & Glow cards must wrap to the second row below Row 1",
             outlineNode.positionInRoot.y + outlineNode.size.height <= embossCardNode.positionInRoot.y + 2f &&
-                kotlin.math.abs(embossCardNode.positionInRoot.y - shadowCardNode.positionInRoot.y) < 4f
+                kotlin.math.abs(embossCardNode.positionInRoot.y - shadowCardNode.positionInRoot.y) < 4f &&
+                kotlin.math.abs(embossCardNode.positionInRoot.y - glowCardNode.positionInRoot.y) < 4f
         )
         assertTrue(
             "Row 1 cards must share the first row",
@@ -1610,17 +1617,7 @@ class ComposeRegressionTest {
                 kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
         )
 
-        // 2. Vertically stacked Glow card sits below Row 2 of the 3-column grid
-        composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().assertIsDisplayed()
-        val glowNode = composeRule.onNodeWithTag("outline_stacked_tab_glow").fetchSemanticsNode()
-        val row2Bottom = shadowCardNode.positionInRoot.y + shadowCardNode.size.height
-        val glowTop = glowNode.positionInRoot.y
-        assertTrue(
-            "Row 2 Shadow card bottom ($row2Bottom) must sit strictly above Glow top ($glowTop)",
-            row2Bottom <= glowTop + 2f
-        )
-
-        // 3. 3D Emboss detail: ON/OFF, Reset, Done tick + 3 Types (Type 1..3 in 1 row of 3) + 5 essential sliders (no color controls)
+        // 2. 3D Emboss detail: ON/OFF, Reset, Done tick + 3 Types (Type 1..3 in 1 row of 3) + 5 essential sliders (no color controls)
         composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
@@ -1658,7 +1655,7 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 4. Shadow detail: ON/OFF, Reset, Done, 5 types (3-per-row), 6 common controls (Direction, Distance, Blur, Opacity, Spread, Color)
+        // 3. Shadow detail: ON/OFF, Reset, Done, 5 types (3-per-row), 6 common controls (Direction, Distance, Blur, Opacity, Spread, Color)
         composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
@@ -1693,26 +1690,39 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 5. Simultaneous multi-effect check: Emboss + Shadow must both stay active after configuring Shadow
+        // 4. Simultaneous multi-effect check: Emboss + Shadow must both stay active after configuring Shadow
         val combinedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
         assertTrue("3D Emboss must remain active when Shadow is also enabled", combinedAccent.isEffectActive(LayerAccentMode.EMBOSS))
         assertTrue("Shadow must remain active", combinedAccent.isEffectActive(LayerAccentMode.SHADOW))
 
-        // 6. Glow detail: ON/OFF, Reset, Done, 4 Aa presets, Auto/Color/2-Color Mix
-        composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().performClick()
+        // 5. Glow detail: ON/OFF, Reset, Done, 5 glow types (3-per-row), 4 controllers + Auto/Color/2-Color Mix
+        composeRule.onNodeWithTag("outline_mode_card_glow").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_glow_style_outer_glow").performScrollTo().assertIsDisplayed()
+
+        val gType1 = composeRule.onNodeWithTag("outline_glow_style_outer_glow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val gType2 = composeRule.onNodeWithTag("outline_glow_style_neon_bloom").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val gType3 = composeRule.onNodeWithTag("outline_glow_style_edge_rim").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val gType4 = composeRule.onNodeWithTag("outline_glow_style_shine_rays").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         composeRule.onNodeWithTag("outline_glow_style_inner_glow").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_glow_style_soft_glow").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_glow_style_neon_glow").performScrollTo().performClick()
+        assertTrue(
+            "Glow Row 1 (3 items) must share row and wrap Row 2 below",
+            kotlin.math.abs(gType1.positionInRoot.y - gType2.positionInRoot.y) < 4f &&
+                kotlin.math.abs(gType1.positionInRoot.y - gType3.positionInRoot.y) < 4f &&
+                gType1.positionInRoot.y + gType1.size.height <= gType4.positionInRoot.y + 2f
+        )
+        composeRule.onNodeWithTag("outline_glow_style_shine_rays").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(
-            com.example.model.GlowStyleType.NEON_GLOW,
+            GlowStyleType.SHINE_RAYS,
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.glowStyleType
         )
+        composeRule.onNodeWithTag("outline_glow_intensity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_blur_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_spread_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_glow_opacity_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_glow_colormode_auto").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_glow_colormode_solid").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_glow_colormode_gradient").performScrollTo().performClick()
@@ -1799,6 +1809,177 @@ class ComposeRegressionTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             vm.exportFeedback.value !is ExportFeedbackState.Idle
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun textureTabForTextAndImageWithLayerSubRowAndAdjustments() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val imgFile = java.io.File(ctx.cacheDir, "tex_sample_photo.png")
+        val texFile = java.io.File(ctx.cacheDir, "tex_mask_pattern.png")
+        Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.BLUE)
+            java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.YELLOW)
+            java.io.FileOutputStream(texFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        val textId = vm.addTextLayer("TEXTURE")!!
+        vm.addImagesFromPicker(listOf(Uri.fromFile(imgFile)))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.document.value.layers.any { it is ImageLayer }
+        }
+        val photoId = vm.document.value.layers.first { it is ImageLayer }.id
+
+        var pickTextureInvoked = 0
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onPickFillMediaDirect = { pickTextureInvoked++ },
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Photo selected -> bottom_tool_texture visible -> opens empty Texture state
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("texture_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_status_box").assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_pick_button").assertIsDisplayed().performClick()
+        assertEquals(1, pickTextureInvoked)
+
+        // Apply texture image to Photo layer via ViewModel helper
+        composeRule.runOnUiThread { vm.applyFillMediaFromUri(Uri.fromFile(texFile)) }
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)?.fillStyle?.fillMediaUri != null
+        }
+        composeRule.waitForIdle()
+
+        // Sliders & controls become visible
+        composeRule.onNodeWithTag("texture_enable_toggle").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_clear_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_adjust_canvas_toggle").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_reset_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_zoom_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_offset_x_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_offset_y_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_rotation_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("texture_opacity_slider").performScrollTo().assertIsDisplayed()
+
+        // Update zoom & opacity transiently and test Reset
+        composeRule.runOnUiThread {
+            vm.updateSelectedLayerFillStyleTransient {
+                it.copy(fillMediaScale = 2.5f, fillMediaOffsetX = 0.4f, fillMediaOpacity = 0.5f)
+            }
+        }
+        composeRule.waitForIdle()
+        val updatedPhoto = StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!
+        assertEquals(2.5f, updatedPhoto.fillStyle.fillMediaScale, 0.01f)
+        assertEquals(0.5f, updatedPhoto.fillStyle.fillMediaOpacity, 0.01f)
+        composeRule.onNodeWithTag("texture_reset_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1f, StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!.fillStyle.fillMediaScale, 0.01f)
+
+        // 2. Select Text layer -> bottom_tool_texture visible for Text too & applies texture
+        composeRule.runOnUiThread {
+            vm.closeToolDrawer()
+            vm.selectLayer(textId)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed().performClick()
+        composeRule.runOnUiThread { vm.applyFillMediaFromUri(Uri.fromFile(texFile)) }
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            StudioViewModel.findLayerRecursive(vm.document.value.layers, textId)?.fillStyle?.fillMediaUri != null
+        }
+
+        // 3. Layers Drawer shows Texture sub-row under both layers, toggleable & selectable
+        composeRule.onNodeWithTag("top_layers_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_texture_row_$photoId").assertExists()
+        composeRule.onNodeWithTag("drawer_texture_row_$textId").assertExists()
+
+        // Toggle photo texture off from drawer
+        composeRule.onNodeWithTag("drawer_texture_hide_$photoId").performClick()
+        composeRule.waitForIdle()
+        assertFalse(StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!.fillStyle.fillMediaEnabled)
+
+        // Tap text texture sub-row -> selects TextLayer, opens TEXTURE drawer & turns on Adjust on Canvas
+        composeRule.runOnUiThread { vm.closeToolDrawer() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_texture_row_$textId").performScrollTo().performTouchInput {
+            click(Offset(30f, 15f))
+        }
+        composeRule.waitForIdle()
+        assertEquals(textId, vm.document.value.selectedLayerId)
+        assertEquals(ToolDrawerTab.TEXTURE, vm.activeToolDrawer.value)
+        assertTrue(vm.isEditingFillMedia.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun lockedFullScreenPhotoPassesTapThroughToDeselectAndRevealBottomTools() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val imgFile = java.io.File(ctx.cacheDir, "fullscreen_locked_photo.png")
+        Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.GREEN)
+            java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        vm.addImagesFromPicker(listOf(Uri.fromFile(imgFile)))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.document.value.layers.any { it is ImageLayer }
+        }
+        val photoId = vm.document.value.layers.first { it is ImageLayer }.id
+        // Zoom photo full-screen and lock it via layer drawer toggle
+        vm.setSelectedLayerScale(6f)
+        vm.endTransformTransaction()
+        vm.toggleLayerLock(photoId)
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap directly over the center of the locked full-screen photo on the canvas
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            click(center)
+        }
+        composeRule.waitForIdle()
+
+        // Locked full-screen layer must NOT intercept the tap; selection must clear so Photo & Text+ appear
+        assertEquals(null, vm.document.value.selectedLayerId)
+        composeRule.onNodeWithTag("bottom_tool_photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_text_plus").assertIsDisplayed()
+
+        // Tapping canvas again via direct layer tap API on locked layer must also keep it unselected
+        composeRule.runOnUiThread { vm.onCanvasLayerTapped(photoId) }
+        composeRule.waitForIdle()
+        assertEquals(null, vm.document.value.selectedLayerId)
     }
 }
 

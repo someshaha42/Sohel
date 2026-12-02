@@ -157,9 +157,10 @@ object LayerEffectsHelper {
         effectStyle: LayerEffectStyle,
         applyOuterStrokeAndShadow: Boolean,
         effectScale: Float = 1f,
-        maxOutputDim: Int = 2400
+        maxOutputDim: Int = 2400,
+        applyFill: Boolean = true
     ): EffectBitmapResult {
-        val hasFill = fillStyle.hasFill()
+        val hasFill = applyFill && fillStyle.hasFill()
         val hasStroke = applyOuterStrokeAndShadow && effectStyle.strokeWidth > 0.05f
         val hasGlow = applyOuterStrokeAndShadow &&
             effectStyle.glowEnabled &&
@@ -224,20 +225,13 @@ object LayerEffectsHelper {
                     )
                     LayerAccentMode.EMBOSS ->
                         Emboss3DRenderer.computePadPx(accent.embossDepth, effectScale)
-                    LayerAccentMode.GLOW -> {
-                        if (accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-                            0f
-                        } else {
-                            val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                            val blurBase = accent.glowTabBlur.coerceIn(1f, 100f) * effectScale * (0.65f + intensity * 0.6f)
-                            val styleMult = when (accent.glowStyleType) {
-                                GlowStyleType.NEON_GLOW -> 1.45f
-                                GlowStyleType.SOFT_GLOW -> 1.25f
-                                else -> 1.0f
-                            }
-                            blurBase * styleMult * 1.6f + 10f
-                        }
-                    }
+                    LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
+                        styleType = accent.glowStyleType,
+                        intensity = accent.glowTabIntensity,
+                        blur = accent.glowTabBlur,
+                        spread = accent.glowTabSpread,
+                        effectScale = effectScale
+                    )
                     LayerAccentMode.THREE_D ->
                         (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
                     LayerAccentMode.NONE -> 0f
@@ -272,23 +266,27 @@ object LayerEffectsHelper {
                 fc.drawRect(rect, cp)
             }
 
-            if (fillMediaBmp != null && !fillMediaBmp.isRecycled) {
-                val mediaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+            if (fillStyle.hasActiveTexture() && fillMediaBmp != null && !fillMediaBmp.isRecycled) {
+                val texAlpha = (fillStyle.fillMediaOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                if (texAlpha > 0) {
+                    val mediaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        alpha = texAlpha
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                    }
+                    val mw = fillMediaBmp.width.coerceAtLeast(1).toFloat()
+                    val mh = fillMediaBmp.height.coerceAtLeast(1).toFloat()
+                    val coverScale = max(w / mw, h / mh)
+                    val m = Matrix().apply {
+                        postTranslate(-mw * 0.5f, -mh * 0.5f)
+                        postScale(coverScale * fillStyle.fillMediaScale, coverScale * fillStyle.fillMediaScale)
+                        postRotate(fillStyle.fillMediaRotationDeg)
+                        postTranslate(
+                            w * (0.5f + fillStyle.fillMediaOffsetX),
+                            h * (0.5f + fillStyle.fillMediaOffsetY)
+                        )
+                    }
+                    fc.drawBitmap(fillMediaBmp, m, mediaPaint)
                 }
-                val mw = fillMediaBmp.width.coerceAtLeast(1).toFloat()
-                val mh = fillMediaBmp.height.coerceAtLeast(1).toFloat()
-                val coverScale = max(w / mw, h / mh)
-                val m = Matrix().apply {
-                    postTranslate(-mw * 0.5f, -mh * 0.5f)
-                    postScale(coverScale * fillStyle.fillMediaScale, coverScale * fillStyle.fillMediaScale)
-                    postRotate(fillStyle.fillMediaRotationDeg)
-                    postTranslate(
-                        w * (0.5f + fillStyle.fillMediaOffsetX),
-                        h * (0.5f + fillStyle.fillMediaOffsetY)
-                    )
-                }
-                fc.drawBitmap(fillMediaBmp, m, mediaPaint)
             }
             fc.restoreToCount(sc)
             tmp
@@ -416,44 +414,26 @@ object LayerEffectsHelper {
                     canvas.drawRoundRect(bgRect, corner, corner, bgPaint)
                 }
 
-                // 2) Outer Glow
+                // 2) Outer Glow (via unified GlowRenderer)
                 if (LayerAccentMode.GLOW in activeEffects && accent.glowStyleType != GlowStyleType.INNER_GLOW) {
-                    val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f).coerceIn(0f, 2f)
-                    val baseBlur = (accent.glowTabBlur.coerceIn(1f, 100f) * effectScale).coerceIn(1.5f, 110f)
-                    val primaryGlow = if (accent.glowTabColorMode == ShadowColorMode.AUTO) {
-                        Color.argb(255, 30, 107, 255)
-                    } else {
-                        accent.glowTabColorArgb.toInt()
-                    }
-                    val secondaryGlow = accent.glowTabGradientEndArgb.toInt()
-                    val haloAlpha = (intensity.coerceAtMost(1f) * 235f + 20f).roundToInt().coerceIn(0, 255)
-
-                    val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        color = primaryGlow
-                        alpha = haloAlpha
-                        val radBlur = when (accent.glowStyleType) {
-                            GlowStyleType.SOFT_GLOW -> (baseBlur * 1.35f + 4f).coerceIn(2f, 110f)
-                            GlowStyleType.NEON_GLOW -> (baseBlur * 1.55f + 5f).coerceIn(2f, 110f)
-                            else -> baseBlur
-                        }
-                        maskFilter = BlurMaskFilter(radBlur, BlurMaskFilter.Blur.NORMAL)
-                        if (accent.glowTabColorMode == ShadowColorMode.GRADIENT) {
-                            shader = LinearGradient(
-                                nomLeft, nomTop, nomLeft + w, nomTop + h,
-                                primaryGlow, secondaryGlow,
-                                Shader.TileMode.CLAMP
-                            )
-                        }
-                    }
-                    canvas.drawBitmap(alphaMask, nomLeft, nomTop, glowPaint)
-                    if (accent.glowStyleType == GlowStyleType.NEON_GLOW) {
-                        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            color = Color.WHITE
-                            alpha = (haloAlpha * 0.72f).roundToInt().coerceIn(0, 255)
-                            maskFilter = BlurMaskFilter((baseBlur * 0.35f).coerceIn(1.5f, 36f), BlurMaskFilter.Blur.NORMAL)
-                        }
-                        canvas.drawBitmap(alphaMask, nomLeft, nomTop, corePaint)
-                    }
+                    GlowRenderer.drawOuterGlow(
+                        canvas = canvas,
+                        alphaMask = alphaMask,
+                        contentW = w,
+                        contentH = h,
+                        styleType = accent.glowStyleType,
+                        intensity = accent.glowTabIntensity,
+                        blur = accent.glowTabBlur,
+                        spread = accent.glowTabSpread,
+                        opacity = accent.glowTabOpacity,
+                        colorMode = accent.glowTabColorMode,
+                        primaryColorArgb = accent.glowTabColorArgb,
+                        secondaryColorArgb = accent.glowTabGradientEndArgb,
+                        autoSeedRgb = Color.rgb(30, 107, 255),
+                        effectScale = effectScale,
+                        drawLeft = nomLeft,
+                        drawTop = nomTop
+                    )
                 }
 
                 // 3) Shadow (rendered strictly from foreground alpha mask via unified ShadowRenderer)
@@ -619,35 +599,23 @@ object LayerEffectsHelper {
 
         // 4b. Inner Glow overlay clipped inside foreground alpha
         if (applyOuterStrokeAndShadow && alphaMask != null && LayerAccentMode.GLOW in activeEffects && accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-            val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f).coerceIn(0f, 2f)
-            val blurPx = (accent.glowTabBlur.coerceIn(1f, 100f) * effectScale).coerceIn(1.5f, 90f)
-            val c1 = if (accent.glowTabColorMode == ShadowColorMode.AUTO) Color.argb(255, 30, 107, 255) else accent.glowTabColorArgb.toInt()
-            val c2 = accent.glowTabGradientEndArgb.toInt()
-            val glowBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val gc = Canvas(glowBmp)
-            if (accent.glowTabColorMode == ShadowColorMode.GRADIENT) {
-                val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), c1, c2, Shader.TileMode.CLAMP)
-                }
-                gc.drawRect(0f, 0f, w.toFloat(), h.toFloat(), gradPaint)
-            } else {
-                gc.drawColor(c1)
-            }
-            val erasePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-            }
-            gc.drawBitmap(alphaMask, 0f, 0f, erasePaint)
-            val nomRect = RectF(nomLeft, nomTop, nomLeft + w, nomTop + h)
-            val clipLayer = canvas.saveLayer(nomRect, null)
-            canvas.drawBitmap(alphaMask, nomLeft, nomTop, Paint(Paint.ANTI_ALIAS_FLAG))
-            val inPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                alpha = (intensity.coerceAtMost(1f) * 235f + 20f).roundToInt().coerceIn(0, 255)
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            }
-            canvas.drawBitmap(glowBmp, nomLeft, nomTop, inPaint)
-            canvas.restoreToCount(clipLayer)
-            glowBmp.recycle()
+            GlowRenderer.drawInnerGlow(
+                canvas = canvas,
+                alphaMask = alphaMask,
+                contentW = w,
+                contentH = h,
+                intensity = accent.glowTabIntensity,
+                blur = accent.glowTabBlur,
+                spread = accent.glowTabSpread,
+                opacity = accent.glowTabOpacity,
+                colorMode = accent.glowTabColorMode,
+                primaryColorArgb = accent.glowTabColorArgb,
+                secondaryColorArgb = accent.glowTabGradientEndArgb,
+                autoSeedRgb = Color.rgb(30, 107, 255),
+                effectScale = effectScale,
+                drawLeft = nomLeft,
+                drawTop = nomTop
+            )
         }
 
         alphaMask?.recycle()

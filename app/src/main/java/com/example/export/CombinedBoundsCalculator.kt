@@ -418,14 +418,13 @@ object CombinedBoundsCalculator {
                 }
                 LayerAccentMode.GLOW -> {
                     if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
-                        val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                        val blurBase = accent.glowTabBlur.coerceIn(1f, 100f) * s * (0.65f + intensity * 0.6f)
-                        val styleMult = when (accent.glowStyleType) {
-                            GlowStyleType.NEON_GLOW -> 1.45f
-                            GlowStyleType.SOFT_GLOW -> 1.25f
-                            else -> 1.0f
-                        }
-                        val p = blurBase * styleMult * 1.6f + 8f
+                        val p = com.example.data.GlowRenderer.computeGlowPadPx(
+                            styleType = accent.glowStyleType,
+                            intensity = accent.glowTabIntensity,
+                            blur = accent.glowTabBlur,
+                            spread = accent.glowTabSpread,
+                            effectScale = s
+                        )
                         l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                     }
                 }
@@ -484,14 +483,13 @@ object CombinedBoundsCalculator {
                 }
                 LayerAccentMode.GLOW -> {
                     if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {
-                        val intensity = (accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                        val blur = accent.glowTabBlur.coerceIn(1f, 100f) * scaleRatio * (0.65f + intensity * 0.6f)
-                        val mult = when (accent.glowStyleType) {
-                            GlowStyleType.NEON_GLOW -> 1.45f
-                            GlowStyleType.SOFT_GLOW -> 1.25f
-                            else -> 1f
-                        }
-                        val extraSym = blur * mult * 1.2f
+                        val extraSym = com.example.data.GlowRenderer.computeGlowPadPx(
+                            styleType = accent.glowStyleType,
+                            intensity = accent.glowTabIntensity,
+                            blur = accent.glowTabBlur,
+                            spread = accent.glowTabSpread,
+                            effectScale = scaleRatio
+                        )
                         l = max(l, extraSym)
                         r = max(r, extraSym)
                         t = max(t, extraSym)

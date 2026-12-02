@@ -608,7 +608,9 @@ class MediaStorageManager(private val context: Context) {
                         maxWidthPx = maxBoxW * renderScale,
                         emojiSourceMode = document.emojiSourceMode,
                         appEmojiFontId = document.appEmojiFontId,
-                        exactWrapWidthPx = exactWrapWpx?.times(renderScale)
+                        exactWrapWidthPx = exactWrapWpx?.times(renderScale),
+                        fillStyle = layer.fillStyle,
+                        fillMediaBmp = fillMediaBmp
                     )
                 } else {
                     val isUltraHd = maxOf(targetWidth, targetHeight) >= 4000
@@ -650,18 +652,13 @@ class MediaStorageManager(private val context: Context) {
                                         Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                     }
                                     com.example.model.LayerAccentMode.GLOW -> {
-                                        if (layer.accent.glowStyleType == GlowStyleType.INNER_GLOW) {
-                                            0f
-                                        } else {
-                                            val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                                            val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
-                                            val mult = when (layer.accent.glowStyleType) {
-                                                GlowStyleType.NEON_GLOW -> 1.45f
-                                                GlowStyleType.SOFT_GLOW -> 1.25f
-                                                else -> 1f
-                                            }
-                                            blurBase * mult * 1.6f + 10f
-                                        }
+                                        GlowRenderer.computeGlowPadPx(
+                                            styleType = layer.accent.glowStyleType,
+                                            intensity = layer.accent.glowTabIntensity,
+                                            blur = layer.accent.glowTabBlur,
+                                            spread = layer.accent.glowTabSpread,
+                                            effectScale = 1f
+                                        )
                                     }
                                     com.example.model.LayerAccentMode.THREE_D ->
                                         layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
@@ -685,7 +682,9 @@ class MediaStorageManager(private val context: Context) {
                         maxWidthPx = maxBoxW * texScale,
                         emojiSourceMode = document.emojiSourceMode,
                         appEmojiFontId = document.appEmojiFontId,
-                        exactWrapWidthPx = exactWrapWpx?.times(texScale)
+                        exactWrapWidthPx = exactWrapWpx?.times(texScale),
+                        fillStyle = layer.fillStyle,
+                        fillMediaBmp = fillMediaBmp
                     )
                     val eff = LayerEffectsHelper.applyFillAndOuterEffects(
                         sourceBmp = textBmp,
@@ -693,7 +692,8 @@ class MediaStorageManager(private val context: Context) {
                         fillMediaBmp = fillMediaBmp,
                         effectStyle = layer.effectStyle,
                         applyOuterStrokeAndShadow = false,
-                        effectScale = resolutionFactor.coerceIn(0.8f, if (isUltraHd) 6f else 4f)
+                        effectScale = resolutionFactor.coerceIn(0.8f, if (isUltraHd) 6f else 4f),
+                        applyFill = false
                     )
                     if (eff.bitmap !== textBmp) textBmp.recycle()
                     val padRatioX = (eff.bitmap.width.toFloat() / texW.toFloat()).coerceAtLeast(1f)

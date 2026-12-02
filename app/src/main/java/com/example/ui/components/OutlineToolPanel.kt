@@ -45,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -78,9 +77,7 @@ import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private const val DEFAULT_OUTLINE_BG_SIZE = 12f
 private const val DEFAULT_OUTLINE_BG_CORNER = 14f
@@ -90,7 +87,8 @@ private val OUTLINE_CARD_GRID_MODES = listOf(
     LayerAccentMode.BACKGROUND,
     LayerAccentMode.THREE_D,
     LayerAccentMode.EMBOSS,
-    LayerAccentMode.SHADOW
+    LayerAccentMode.SHADOW,
+    LayerAccentMode.GLOW
 )
 
 private val QUICK_ANGLE_PRESETS = listOf(45f, 90f, 135f, 225f, 315f)
@@ -153,7 +151,7 @@ fun OutlineToolPanel(
             activeUiMode == LayerAccentMode.GLOW
 
         if (!isEditingDetail || !isSupportedOutlineTabMode) {
-            // 3-per-row OutlineModeCard Grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow
+            // 3-per-row OutlineModeCard Grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow, Glow
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,90 +187,6 @@ fun OutlineToolPanel(
                         }
                     }
                 }
-            }
-
-            // Vertically stacked Glow card below the 3-per-row grid
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val glowActive = currentAccent.isEffectActive(LayerAccentMode.GLOW)
-                StackedEffectTabCard(
-                    title = "Glow",
-                    subtitle = "Add glowing effect",
-                    selected = glowActive,
-                    enabled = glowActive,
-                    cardTag = "outline_stacked_tab_glow",
-                    toggleTag = "outline_stacked_glow_toggle",
-                    onToggle = {
-                        onUpdateEffectStyleTransient { prev ->
-                            val isCurrentlyOn = prev.accent.isEffectActive(LayerAccentMode.GLOW)
-                            val nextAccent = if (!isCurrentlyOn && LayerAccentMode.GLOW !in prev.accent.configuredEffects) {
-                                prev.accent.openEffectTab(LayerAccentMode.GLOW) { base ->
-                                    applyTabDefaults(base, LayerAccentMode.GLOW)
-                                }
-                            } else {
-                                prev.accent.withEffectEnabled(LayerAccentMode.GLOW, !isCurrentlyOn)
-                            }
-                            prev.copy(accent = nextAccent)
-                        }
-                        onEndTransaction()
-                    },
-                    onOpenDetail = {
-                        onUpdateEffectStyleTransient { prev ->
-                            prev.copy(
-                                accent = prev.accent.openEffectTab(LayerAccentMode.GLOW) { base ->
-                                    applyTabDefaults(base, LayerAccentMode.GLOW)
-                                }
-                            )
-                        }
-                        onEndTransaction()
-                        isEditingDetail = true
-                    },
-                    presetsContent = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            GlowStyleType.entries.forEach { styleType ->
-                                val presetSelected = glowActive && currentAccent.glowStyleType == styleType
-                                VisualAaPresetCard(
-                                    label = styleType.label,
-                                    selected = presetSelected,
-                                    tag = "outline_landing_glow_${styleType.name.lowercase()}",
-                                    previewType = PresetAaKind.Glow(styleType),
-                                    onClick = {
-                                        onUpdateEffectStyleTransient { prev ->
-                                            val opened = prev.accent.openEffectTab(LayerAccentMode.GLOW) { base ->
-                                                applyTabDefaults(base, LayerAccentMode.GLOW)
-                                            }
-                                            prev.copy(
-                                                accent = opened.copy(
-                                                    glowStyleType = styleType
-                                                )
-                                            )
-                                        }
-                                        onEndTransaction()
-                                        isEditingDetail = true
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    },
-                    footerContent = {
-                        StackedCardMetricsRow(
-                            metrics = listOf(
-                                MetricItem("Intensity", "${currentAccent.glowTabIntensity.roundToInt()}%"),
-                                MetricItem("Blur", "${currentAccent.glowTabBlur.roundToInt()}")
-                            ),
-                            colorLabel = "Color",
-                            colorArgb = currentAccent.glowTabColorArgb,
-                            gradientEndArgb = if (currentAccent.glowTabColorMode == ShadowColorMode.GRADIENT) currentAccent.glowTabGradientEndArgb else null,
-                            rainbowWhenAuto = currentAccent.glowTabColorMode == ShadowColorMode.AUTO
-                        )
-                    }
-                )
             }
         } else {
             val modeTitle = when (activeUiMode) {
@@ -610,202 +524,6 @@ private sealed class PresetAaKind {
     data class Glow(val style: GlowStyleType) : PresetAaKind()
 }
 
-private data class MetricItem(
-    val label: String,
-    val value: String,
-    val angleDeg: Float? = null
-)
-
-@Composable
-private fun StackedEffectTabCard(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    enabled: Boolean,
-    cardTag: String,
-    toggleTag: String,
-    onToggle: () -> Unit,
-    onOpenDetail: () -> Unit,
-    presetsContent: @Composable () -> Unit,
-    footerContent: @Composable () -> Unit
-) {
-    val style = StudioStyleTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .neumorphicRaised(
-                cornerRadius = 18.dp,
-                surfaceOverride = style.neuSurface,
-                selectedBorderColor = if (selected) MinimalistRoyalBlue else null,
-                borderWidth = if (selected) 1.75.dp else 1.dp
-            )
-            .clickable(onClick = onOpenDetail)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag(cardTag),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (enabled) MinimalistRoyalBlue else style.neuRecessed
-                        )
-                        .border(
-                            width = 1.2.dp,
-                            color = if (enabled) MinimalistRoyalBlue else style.glassBorderSubtle,
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onToggle)
-                        .semantics { contentDescription = "Toggle $title" }
-                        .testTag(toggleTag),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Column {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = "Customize $title",
-                    tint = if (selected) MinimalistRoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        presetsContent()
-
-        footerContent()
-    }
-}
-
-@Composable
-private fun StackedCardMetricsRow(
-    metrics: List<MetricItem>,
-    colorLabel: String,
-    colorArgb: Long,
-    gradientEndArgb: Long? = null,
-    rainbowWhenAuto: Boolean = false
-) {
-    val style = StudioStyleTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .neumorphicRecessed(cornerRadius = 12.dp, surfaceOverride = style.neuRecessed)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        metrics.forEach { metric ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = metric.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                if (metric.angleDeg != null) {
-                    val angleRad = Math.toRadians(metric.angleDeg.toDouble())
-                    Canvas(modifier = Modifier.size(14.dp)) {
-                        drawCircle(
-                            color = MinimalistRoyalBlue.copy(alpha = 0.25f),
-                            style = Stroke(width = 1.5.dp.toPx())
-                        )
-                        val r = size.minDimension * 0.36f
-                        val c = Offset(size.width * 0.5f, size.height * 0.5f)
-                        drawLine(
-                            color = MinimalistRoyalBlue,
-                            start = c,
-                            end = Offset(
-                                c.x + (cos(angleRad) * r).toFloat(),
-                                c.y + (sin(angleRad) * r).toFloat()
-                            ),
-                            strokeWidth = 2.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                    }
-                }
-                Text(
-                    text = metric.value,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = colorLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .then(
-                        when {
-                            rainbowWhenAuto -> Modifier.background(
-                                Brush.sweepGradient(
-                                    listOf(Color(0xFF1E6BFF), Color(0xFF00E5FF), Color(0xFF7C4DFF), Color(0xFF1E6BFF))
-                                )
-                            )
-                            gradientEndArgb != null -> Modifier.background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(colorArgb.toInt()), Color(gradientEndArgb.toInt()))
-                                )
-                            )
-                            else -> Modifier.background(Color(colorArgb.toInt()))
-                        }
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-            )
-        }
-    }
-}
-
 @Composable
 private fun VisualAaPresetCard(
     label: String,
@@ -938,32 +656,64 @@ private fun ShadowAaPreview(styleType: ShadowStyleType, isDark: Boolean) {
 @Composable
 private fun GlowAaPreview(styleType: GlowStyleType) {
     val glowColor = when (styleType) {
-        GlowStyleType.OUTER_GLOW -> Color(0xFF1E6BFF)
-        GlowStyleType.INNER_GLOW -> Color(0xFF00B0FF)
-        GlowStyleType.SOFT_GLOW -> Color(0xFF53A7FF)
-        GlowStyleType.NEON_GLOW -> Color(0xFF00E5FF)
-    }
-    val strokeW = when (styleType) {
-        GlowStyleType.OUTER_GLOW -> 8f
-        GlowStyleType.INNER_GLOW -> 4.5f
-        GlowStyleType.SOFT_GLOW -> 10f
-        GlowStyleType.NEON_GLOW -> 11f
+        GlowStyleType.OUTER_GLOW -> Color(0xFFE040FB)
+        GlowStyleType.NEON_BLOOM -> Color(0xFF00E5FF)
+        GlowStyleType.EDGE_RIM -> Color(0xFF38BDF8)
+        GlowStyleType.SHINE_RAYS -> Color(0xFFFFD54F)
+        GlowStyleType.INNER_GLOW -> Color(0xFF60A5FA)
     }
     Box(contentAlignment = Alignment.Center) {
+        if (styleType == GlowStyleType.SHINE_RAYS) {
+            Canvas(modifier = Modifier.size(32.dp)) {
+                val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = 0.55f), Color.Transparent),
+                        center = c,
+                        radius = size.minDimension * 0.55f
+                    )
+                )
+            }
+        }
+        if (styleType == GlowStyleType.OUTER_GLOW || styleType == GlowStyleType.NEON_BLOOM) {
+            Text(
+                text = "Aa",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = glowColor.copy(alpha = if (styleType == GlowStyleType.NEON_BLOOM) 0.45f else 0.35f),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    drawStyle = Stroke(
+                        width = if (styleType == GlowStyleType.NEON_BLOOM) 14f else 11f,
+                        join = StrokeJoin.Round
+                    )
+                )
+            )
+        }
         Text(
             text = "Aa",
             fontSize = 22.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = glowColor.copy(alpha = if (styleType == GlowStyleType.SOFT_GLOW) 0.55f else 0.85f),
+            color = glowColor.copy(alpha = if (styleType == GlowStyleType.INNER_GLOW) 0.65f else 0.9f),
             style = MaterialTheme.typography.titleMedium.copy(
-                drawStyle = Stroke(width = strokeW, join = StrokeJoin.Round)
+                drawStyle = Stroke(
+                    width = when (styleType) {
+                        GlowStyleType.EDGE_RIM -> 5.5f
+                        GlowStyleType.INNER_GLOW -> 4f
+                        else -> 7f
+                    },
+                    join = StrokeJoin.Round
+                )
             )
         )
         Text(
             text = "Aa",
             fontSize = 22.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = if (styleType == GlowStyleType.INNER_GLOW) Color(0xFFBCE8FF) else Color.White
+            color = when (styleType) {
+                GlowStyleType.EDGE_RIM -> Color(0xFF0F172A)
+                GlowStyleType.INNER_GLOW -> Color(0xFFD6EEFF)
+                else -> Color.White
+            }
         )
     }
 }
@@ -1508,54 +1258,104 @@ private fun GlowControlsSection(
     onOpenPalette: (OutlinePaletteTarget) -> Unit,
     onLaunchEyedropper: (EyedropperTarget) -> Unit
 ) {
-    // 1. 4 Visual Glow Presets
-    Row(
+    Text(
+        text = "Type",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold
+    )
+
+    // 1. 3-per-row Glow Style Grid (Outer Glow, Neon Bloom, Edge Rim / Shine Rays, Inner Glow)
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        GlowStyleType.entries.forEach { styleType ->
-            val selected = accent.glowStyleType == styleType
-            VisualAaPresetCard(
-                label = styleType.label,
-                selected = selected,
-                tag = "outline_glow_style_${styleType.name.lowercase()}",
-                previewType = PresetAaKind.Glow(styleType),
-                onClick = {
-                    onUpdateAccent { it.copy(glowStyleType = styleType) }
-                    onCommit()
-                },
-                modifier = Modifier.weight(1f)
-            )
+        GlowStyleType.entries.chunked(3).forEach { rowStyles ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rowStyles.forEach { styleType ->
+                    val selected = accent.glowStyleType == styleType
+                    VisualAaPresetCard(
+                        label = styleType.label,
+                        selected = selected,
+                        tag = "outline_glow_style_${styleType.name.lowercase()}",
+                        previewType = PresetAaKind.Glow(styleType),
+                        onClick = {
+                            onUpdateAccent { it.copy(glowStyleType = styleType) }
+                            onCommit()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(3 - rowStyles.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 
     // 2. Intensity (%)
     InfiniteSliderRow(
         label = "Intensity",
-        value = accent.glowTabIntensity,
-        onValueChange = { intensity -> onUpdateAccent { it.copy(glowTabIntensity = intensity) } },
+        value = accent.glowTabIntensity.coerceIn(0f, 100f),
+        onValueChange = { intensity ->
+            onUpdateAccent { it.copy(glowTabIntensity = intensity.coerceIn(0f, 100f)) }
+        },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 100f,
         sliderTag = "outline_glow_intensity_slider",
-        sensitivityPerFullSwipe = 120f,
+        sensitivityPerFullSwipe = 100f,
         formatValue = { "${it.roundToInt()}%" }
     )
 
     // 3. Blur
     InfiniteSliderRow(
         label = "Blur",
-        value = accent.glowTabBlur,
-        onValueChange = { b -> onUpdateAccent { it.copy(glowTabBlur = b) } },
+        value = accent.glowTabBlur.coerceIn(1f, 100f),
+        onValueChange = { b ->
+            onUpdateAccent { it.copy(glowTabBlur = b.coerceIn(1f, 100f)) }
+        },
         onValueChangeFinished = onCommit,
         minValue = 1f,
-        maxValue = null,
+        maxValue = 100f,
         sliderTag = "outline_glow_blur_slider",
-        sensitivityPerFullSwipe = 60f,
+        sensitivityPerFullSwipe = 80f,
         formatValue = { "${it.roundToInt()}" }
     )
 
-    // 4. Color (Auto / Color / 2-Color Mix)
+    // 4. Spread (%)
+    InfiniteSliderRow(
+        label = "Spread",
+        value = accent.glowTabSpread.coerceIn(0f, 100f),
+        onValueChange = { sp ->
+            onUpdateAccent { it.copy(glowTabSpread = sp.coerceIn(0f, 100f)) }
+        },
+        onValueChangeFinished = onCommit,
+        minValue = 0f,
+        maxValue = 100f,
+        sliderTag = "outline_glow_spread_slider",
+        sensitivityPerFullSwipe = 100f,
+        formatValue = { "${it.roundToInt()}%" }
+    )
+
+    // 5. Opacity (%)
+    InfiniteSliderRow(
+        label = "Opacity",
+        value = accent.glowTabOpacity.coerceIn(0f, 1f),
+        onValueChange = { op ->
+            onUpdateAccent { it.copy(glowTabOpacity = op.coerceIn(0f, 1f)) }
+        },
+        onValueChangeFinished = onCommit,
+        minValue = 0f,
+        maxValue = 1f,
+        sliderTag = "outline_glow_opacity_slider",
+        sensitivityPerFullSwipe = 1f,
+        formatValue = { "${(it * 100f).roundToInt()}%" }
+    )
+
+    // 6. Color (Auto / Color / 2-Color Mix)
     ThreeDStyleColorModeSection(
         title = "Color",
         colorMode = accent.glowTabColorMode,
@@ -1973,6 +1773,8 @@ private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): Lay
             glowTabGradientEndArgb = 0xFF00E5FFL,
             glowTabIntensity = 70f,
             glowTabBlur = 18f,
+            glowTabSpread = 25f,
+            glowTabOpacity = 1f,
             glowTabEnabled = true
         )
         else -> base
@@ -2357,6 +2159,47 @@ private fun OutlineModeCard(
                     }
                     Text(
                         text = "Shadow",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            LayerAccentMode.GLOW -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Aa",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF00E5FF).copy(alpha = 0.45f),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                drawStyle = Stroke(width = 10f, join = StrokeJoin.Round)
+                            )
+                        )
+                        Text(
+                            text = "Aa",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF1E6BFF).copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                drawStyle = Stroke(width = 5f, join = StrokeJoin.Round)
+                            )
+                        )
+                        Text(
+                            text = "Aa",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    }
+                    Text(
+                        text = "Glow",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White.copy(alpha = 0.9f),

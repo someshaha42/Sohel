@@ -41,6 +41,7 @@ import com.example.model.ImageLayer
 import com.example.model.Layer3DTransform
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
+import com.example.model.LayerFillStyle
 import com.example.model.ProjectDocument
 import com.example.model.PuppetPinPoint
 import com.example.model.TextAlignOption
@@ -99,7 +100,8 @@ enum class ToolDrawerTab(val label: String) {
     ROTATE("Rotate"),
     CORNER_PIN("Corner Pin"),
     THREE_D("3D"),
-    FILTER("Filter")
+    FILTER("Filter"),
+    TEXTURE("Texture")
 }
 
 enum class CanvasAlignAction {
@@ -441,12 +443,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val prevTab = _activeToolDrawer.value
         val nextTab = if (prevTab == tab) ToolDrawerTab.NONE else tab
         _isCornerPinAddPointMode.value = false
-        if (nextTab != ToolDrawerTab.FILTER) {
-            _isEditingFillMedia.value = false
+        val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
+        _isEditingFillMedia.value = when (nextTab) {
+            ToolDrawerTab.TEXTURE -> selected != null &&
+                !isLayerOrAncestorLocked(_document.value.layers, selected.id) &&
+                selected.fillStyle.hasActiveTexture()
+            ToolDrawerTab.FILTER -> _isEditingFillMedia.value
+            else -> false
         }
         _activeToolDrawer.value = nextTab
         if (nextTab == ToolDrawerTab.NONE) {
-            val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
             if (selected !is TextLayer) {
                 _draftText.value = ""
                 lastAppliedCaseMode = null
@@ -1091,7 +1097,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _activeToolDrawer.value = ToolDrawerTab.NONE
             } else if (_activeToolDrawer.value == ToolDrawerTab.THREE_D ||
                 _activeToolDrawer.value == ToolDrawerTab.CROP ||
-                _activeToolDrawer.value == ToolDrawerTab.FILTER
+                _activeToolDrawer.value == ToolDrawerTab.FILTER ||
+                _activeToolDrawer.value == ToolDrawerTab.TEXTURE
             ) {
                 _activeToolDrawer.value = ToolDrawerTab.NONE
             }
@@ -1120,6 +1127,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun onCanvasLayerTapped(layerId: String) {
         val currentTab = _activeToolDrawer.value
         val targetLayer = findLayerRecursive(_document.value.layers, layerId)
+        if (targetLayer == null || isLayerOrAncestorLocked(_document.value.layers, layerId)) {
+            onEmptyCanvasAreaTapped()
+            return
+        }
         if (!_isMultiSelectMode.value) {
             val incompatibleWithOpenTab = when (currentTab) {
                 ToolDrawerTab.TEXT, ToolDrawerTab.FONT -> targetLayer !is TextLayer
@@ -1138,6 +1149,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onCanvasLayerDoubleTapped(layerId: String) {
         val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
+        if (isLayerOrAncestorLocked(_document.value.layers, layerId)) return
         if (_isMultiSelectMode.value) {
             _isMultiSelectMode.value = false
         }
@@ -2163,7 +2175,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setEditingFillMedia(editing: Boolean) {
         val selId = _document.value.selectedLayerId
         val selected = findLayerRecursive(_document.value.layers, selId)
-        _isEditingFillMedia.value = editing && selected != null && !selected.fillStyle.fillMediaUri.isNullOrBlank()
+        _isEditingFillMedia.value = editing &&
+            selected != null &&
+            !isLayerOrAncestorLocked(_document.value.layers, selected.id) &&
+            selected.fillStyle.hasActiveTexture()
     }
 
     fun applyFillMediaFromUri(uri: Uri) {
@@ -2190,13 +2205,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 fillMediaOffsetX = 0f,
                                 fillMediaOffsetY = 0f,
                                 fillMediaScale = 1f,
-                                fillMediaRotationDeg = 0f
+                                fillMediaRotationDeg = 0f,
+                                fillMediaEnabled = true,
+                                fillMediaOpacity = 1f
                             )
                         )
                     }
                 )
             }
-            _isEditingFillMedia.value = true
+            val selected = findLayerRecursive(_document.value.layers, selId)
+            _isEditingFillMedia.value = selected != null && !isLayerOrAncestorLocked(_document.value.layers, selId)
         }
     }
 
@@ -2212,7 +2230,115 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             fillMediaOffsetX = 0f,
                             fillMediaOffsetY = 0f,
                             fillMediaScale = 1f,
-                            fillMediaRotationDeg = 0f
+                            fillMediaRotationDeg = 0f,
+                            fillMediaEnabled = true,
+                            fillMediaOpacity = 1f
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateSelectedLayerFillStyleTransient(transform: (LayerFillStyle) -> LayerFillStyle) {
+        val selId = _document.value.selectedLayerId ?: return
+        beginTransformTransaction()
+        _document.value = _document.value.copy(
+            layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
+                layer.withFilterStyle(fillStyle = transform(layer.fillStyle))
+            }
+        )
+    }
+
+    fun toggleSelectedLayerTextureEnabled() {
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.fillStyle.fillMediaUri.isNullOrBlank()) return
+        val nextEnabled = !target.fillStyle.fillMediaEnabled
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillMediaEnabled = nextEnabled))
+                }
+            )
+        }
+        _isEditingFillMedia.value = nextEnabled && !isLayerOrAncestorLocked(_document.value.layers, selId)
+    }
+
+    fun resetSelectedLayerTextureTransform() {
+        val selId = _document.value.selectedLayerId ?: return
+        endTransformTransaction()
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { layer ->
+                    layer.withFilterStyle(
+                        fillStyle = layer.fillStyle.copy(
+                            fillMediaOffsetX = 0f,
+                            fillMediaOffsetY = 0f,
+                            fillMediaScale = 1f,
+                            fillMediaRotationDeg = 0f,
+                            fillMediaOpacity = 1f,
+                            fillMediaEnabled = true
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    fun openTextureEditorForLayer(layerId: String) {
+        endTransformTransaction()
+        if (_isInlineTextEditing.value) {
+            _isInlineTextEditing.value = false
+        }
+        if (_isCornerPinMode.value) {
+            _isCornerPinMode.value = false
+            _isCornerPinAddPointMode.value = false
+            restoreLocksAfterCornerPin()
+        }
+        _isMultiSelectMode.value = false
+        selectLayer(layerId)
+        _activeToolDrawer.value = ToolDrawerTab.TEXTURE
+        val target = findLayerRecursive(_document.value.layers, layerId)
+        _isEditingFillMedia.value = target != null &&
+            !isLayerOrAncestorLocked(_document.value.layers, layerId) &&
+            target.fillStyle.hasActiveTexture()
+    }
+
+    fun toggleTextureEnabledForLayer(layerId: String) {
+        val target = findLayerRecursive(_document.value.layers, layerId) ?: return
+        if (target.fillStyle.fillMediaUri.isNullOrBlank()) return
+        val nextEnabled = !target.fillStyle.fillMediaEnabled
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
+                    layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillMediaEnabled = nextEnabled))
+                }
+            )
+        }
+        if (_document.value.selectedLayerId == layerId) {
+            _isEditingFillMedia.value = nextEnabled &&
+                _activeToolDrawer.value == ToolDrawerTab.TEXTURE &&
+                !isLayerOrAncestorLocked(_document.value.layers, layerId)
+        }
+    }
+
+    fun clearTextureForLayer(layerId: String) {
+        if (_document.value.selectedLayerId == layerId) {
+            _isEditingFillMedia.value = false
+        }
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
+                    layer.withFilterStyle(
+                        fillStyle = layer.fillStyle.copy(
+                            fillMediaUri = null,
+                            fillMediaOffsetX = 0f,
+                            fillMediaOffsetY = 0f,
+                            fillMediaScale = 1f,
+                            fillMediaRotationDeg = 0f,
+                            fillMediaEnabled = true,
+                            fillMediaOpacity = 1f
                         )
                     )
                 }
@@ -2236,7 +2362,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 val f = layer.fillStyle
-                if (f.fillMediaUri.isNullOrBlank()) layer
+                if (!f.hasActiveTexture()) layer
                 else layer.withFilterStyle(
                     fillStyle = f.copy(
                         fillMediaOffsetX = (f.fillMediaOffsetX + effDx).coerceIn(-1.5f, 1.5f),
@@ -3214,6 +3340,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
+        fun isLayerOrAncestorLocked(layers: List<EditorLayer>, id: String?): Boolean {
+            if (id == null) return false
+            for (layer in layers) {
+                if (layer.id == id) return layer.locked
+                if (layer is GroupLayer) {
+                    findLayerRecursive(layer.children, id)?.let { child ->
+                        return layer.locked || child.locked
+                    }
+                }
+            }
+            return false
+        }
+
         fun findLayerRecursive(layers: List<EditorLayer>, id: String?): EditorLayer? {
             if (id == null) return null
             for (layer in layers) {

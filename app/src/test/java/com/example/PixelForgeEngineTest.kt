@@ -2282,7 +2282,7 @@ class PixelForgeEngineTest {
                 }
             }
 
-            // 3. All 4 Glow styles render cleanly including 2-Color Mix & Inner Glow
+            // 3. All 5 Glow styles render cleanly including Shine Rays, 2-Color Mix & Inner Glow
             GlowStyleType.entries.forEach { glowStyle ->
                 ShadowColorMode.entries.forEach { colorMode ->
                     val layer = TextLayer(
@@ -2297,6 +2297,8 @@ class PixelForgeEngineTest {
                             glowTabColorMode = colorMode,
                             glowTabIntensity = 80f,
                             glowTabBlur = 18f,
+                            glowTabSpread = 35f,
+                            glowTabOpacity = 0.9f,
                             glowTabColorArgb = 0xFF1E6BFFL,
                             glowTabGradientEndArgb = 0xFF00E5FFL
                         )
@@ -2363,6 +2365,23 @@ class PixelForgeEngineTest {
                 assertTrue("Raster effect ${accent.mode} must produce non-empty bitmap", res.bitmap.width >= src.width && res.bitmap.height >= src.height)
                 if (res.bitmap !== src) res.bitmap.recycle()
             }
+
+            // 6. Texture masking respects fillMediaEnabled toggle & opacity on TextLayer and ImageLayer
+            val texBmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.RED)
+            }
+            val disabledStyle = LayerFillStyle(fillMediaUri = "file:///tex.png", fillMediaEnabled = false, fillMediaOpacity = 1f)
+            assertFalse(disabledStyle.hasActiveTexture())
+            val enabledTexRes = LayerEffectsHelper.applyFillAndOuterEffects(
+                sourceBmp = src,
+                fillStyle = LayerFillStyle(fillMediaUri = "file:///tex.png", fillMediaEnabled = true, fillMediaOpacity = 0.8f),
+                fillMediaBmp = texBmp,
+                effectStyle = LayerEffectStyle(),
+                applyOuterStrokeAndShadow = true
+            )
+            assertTrue("Enabled texture must composite non-empty masked pixels", countOpaqueAndColored(enabledTexRes.bitmap) > 500)
+            if (enabledTexRes.bitmap !== src) enabledTexRes.bitmap.recycle()
+            texBmp.recycle()
             src.recycle()
         }
     }
