@@ -37,11 +37,13 @@ import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.model.CanvasDimensions
+import com.example.model.EmbossType
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
 import com.example.model.LayerAccentMode
 import com.example.model.ProjectDocument
+import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
 import com.example.data.SavedMediaItem
 import com.example.ui.ExportFeedbackState
@@ -1217,14 +1219,16 @@ class ComposeRegressionTest {
 
         val canvasAtRest = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
 
-        // 1. Outline tab shows Outline, Background, and 3D (None and Shadow remain excluded)
+        // 1. Outline tab shows Outline, Background, 3D, 3D Emboss, Shadow (None remains excluded)
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_stacked_tab_shadow").assertDoesNotExist()
         val canvasDuringOutline = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
 
         // 2. Font tab floats over the bottom of the canvas, hides font names, and displays >= 2 previews simultaneously
@@ -1585,17 +1589,20 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 3-per-row card grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss
+        // 1. 3-per-row card grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow
         val outlineNode = composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().fetchSemanticsNode()
         val bgNode = composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed().fetchSemanticsNode()
         val threeDNode = composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().fetchSemanticsNode()
         val embossCardNode = composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val shadowCardNode = composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_stacked_tab_emboss").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_stacked_tab_shadow").assertDoesNotExist()
 
         assertTrue(
-            "3D Emboss card must wrap to the second row below Row 1",
-            outlineNode.positionInRoot.y + outlineNode.size.height <= embossCardNode.positionInRoot.y + 2f
+            "3D Emboss & Shadow cards must wrap to the second row below Row 1",
+            outlineNode.positionInRoot.y + outlineNode.size.height <= embossCardNode.positionInRoot.y + 2f &&
+                kotlin.math.abs(embossCardNode.positionInRoot.y - shadowCardNode.positionInRoot.y) < 4f
         )
         assertTrue(
             "Row 1 cards must share the first row",
@@ -1603,24 +1610,38 @@ class ComposeRegressionTest {
                 kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
         )
 
-        // 2. Vertically stacked Shadow -> Glow cards below the 3-column grid
-        composeRule.onNodeWithTag("outline_stacked_tab_shadow").performScrollTo().assertIsDisplayed()
+        // 2. Vertically stacked Glow card sits below Row 2 of the 3-column grid
         composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().assertIsDisplayed()
-        val shadowNode = composeRule.onNodeWithTag("outline_stacked_tab_shadow").fetchSemanticsNode()
         val glowNode = composeRule.onNodeWithTag("outline_stacked_tab_glow").fetchSemanticsNode()
-        val shadowBottom = shadowNode.positionInRoot.y + shadowNode.size.height
+        val row2Bottom = shadowCardNode.positionInRoot.y + shadowCardNode.size.height
         val glowTop = glowNode.positionInRoot.y
         assertTrue(
-            "Shadow bottom ($shadowBottom) must sit strictly above Glow top ($glowTop)",
-            shadowBottom <= glowTop + 2f
+            "Row 2 Shadow card bottom ($row2Bottom) must sit strictly above Glow top ($glowTop)",
+            row2Bottom <= glowTop + 2f
         )
 
-        // 3. 3D Emboss detail: only ON/OFF toggle, Reset, Done tick + 5 essential sliders (no color controls or presets)
+        // 3. 3D Emboss detail: ON/OFF, Reset, Done tick + 3 Types (Type 1..3 in 1 row of 3) + 5 essential sliders (no color controls)
         composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+
+        val embType1 = composeRule.onNodeWithTag("outline_emboss_type_type_1").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val embType2 = composeRule.onNodeWithTag("outline_emboss_type_type_2").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val embType3 = composeRule.onNodeWithTag("outline_emboss_type_type_3").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(
+            "Emboss Types 1..3 must sit in a single 3-per-row row",
+            kotlin.math.abs(embType1.positionInRoot.y - embType2.positionInRoot.y) < 4f &&
+                kotlin.math.abs(embType1.positionInRoot.y - embType3.positionInRoot.y) < 4f
+        )
+        composeRule.onNodeWithTag("outline_emboss_type_type_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            EmbossType.TYPE_2,
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossType
+        )
+
         composeRule.onNodeWithTag("outline_emboss_depth_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_emboss_bevel_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_emboss_highlight_slider").performScrollTo().assertIsDisplayed()
@@ -1637,21 +1658,33 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 4. Shadow detail: ON/OFF, Reset, Done, 4 Aa presets, Auto/Color/2-Color Mix
-        composeRule.onNodeWithTag("outline_stacked_tab_shadow").performScrollTo().performClick()
+        // 4. Shadow detail: ON/OFF, Reset, Done, 5 types (3-per-row), 6 common controls (Direction, Distance, Blur, Opacity, Spread, Color)
+        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_style_drop_shadow").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_style_long_shadow").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_style_perspective").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_style_soft_shadow").performScrollTo().performClick()
+        val sType1 = composeRule.onNodeWithTag("outline_shadow_style_cast_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val sType2 = composeRule.onNodeWithTag("outline_shadow_style_flat_long_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val sType3 = composeRule.onNodeWithTag("outline_shadow_style_soft_long_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        val sType4 = composeRule.onNodeWithTag("outline_shadow_style_extruded_3d_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        composeRule.onNodeWithTag("outline_shadow_style_classic_drop_shadow").performScrollTo().performClick()
         composeRule.waitForIdle()
+        assertTrue(
+            "Shadow Row 1 (3 items) must share row and wrap Row 2 below",
+            kotlin.math.abs(sType1.positionInRoot.y - sType2.positionInRoot.y) < 4f &&
+                kotlin.math.abs(sType1.positionInRoot.y - sType3.positionInRoot.y) < 4f &&
+                sType1.positionInRoot.y + sType1.size.height <= sType4.positionInRoot.y + 2f
+        )
         assertEquals(
-            com.example.model.ShadowStyleType.SOFT_SHADOW,
+            ShadowStyleType.CLASSIC_DROP_SHADOW,
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.shadowStyleType
         )
+        composeRule.onNodeWithTag("outline_shadow_direction_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_distance_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_blur_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_opacity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_spread_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_shadow_colormode_auto").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_shadow_colormode_solid").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_shadow_colormode_gradient").performScrollTo().performClick()
@@ -1660,7 +1693,12 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 5. Glow detail: ON/OFF, Reset, Done, 4 Aa presets, Auto/Color/2-Color Mix
+        // 5. Simultaneous multi-effect check: Emboss + Shadow must both stay active after configuring Shadow
+        val combinedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertTrue("3D Emboss must remain active when Shadow is also enabled", combinedAccent.isEffectActive(LayerAccentMode.EMBOSS))
+        assertTrue("Shadow must remain active", combinedAccent.isEffectActive(LayerAccentMode.SHADOW))
+
+        // 6. Glow detail: ON/OFF, Reset, Done, 4 Aa presets, Auto/Color/2-Color Mix
         composeRule.onNodeWithTag("outline_stacked_tab_glow").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
@@ -1680,6 +1718,14 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_glow_colormode_gradient").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_glow_gradient_preview").performScrollTo().assertIsDisplayed()
+
+        // Toggling Glow OFF keeps Emboss & Shadow intact
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val afterGlowOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertFalse("Glow must be OFF", afterGlowOff.isEffectActive(LayerAccentMode.GLOW))
+        assertTrue("Emboss must still be active after toggling Glow OFF", afterGlowOff.isEffectActive(LayerAccentMode.EMBOSS))
+        assertTrue("Shadow must still be active after toggling Glow OFF", afterGlowOff.isEffectActive(LayerAccentMode.SHADOW))
     }
 
     @Test

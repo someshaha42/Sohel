@@ -1674,49 +1674,51 @@ private fun RenderCanvasLayerNode(
                             (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
                                 .roundToInt().coerceIn(0, 220)
                         } else 0
-                        val accentBleed = if (layer.accent.isEnabled()) {
-                            val rawBleed = when (layer.accent.mode) {
-                                com.example.model.LayerAccentMode.OUTLINE,
-                                com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
-                                com.example.model.LayerAccentMode.BACKGROUND,
-                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                                com.example.model.LayerAccentMode.SHADOW -> {
-                                    val dist = (layer.accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f
-                                    val blur = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.SOFT_SHADOW) {
-                                        layer.accent.shadowBlur * 1.8f + 4f
-                                    } else {
-                                        layer.accent.shadowBlur
-                                    }
-                                    val extra = when (layer.accent.shadowStyleType) {
-                                        com.example.model.ShadowStyleType.LONG_SHADOW -> dist * 1.4f
-                                        com.example.model.ShadowStyleType.PERSPECTIVE -> dist * 1.25f
-                                        else -> 0f
-                                    }
-                                    dist + blur * 1.5f + extra + 8f
-                                }
-                                com.example.model.LayerAccentMode.EMBOSS -> {
-                                    com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
-                                }
-                                com.example.model.LayerAccentMode.GLOW -> {
-                                    if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
-                                        0f
-                                    } else {
-                                        val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                                        val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
-                                        val mult = when (layer.accent.glowStyleType) {
-                                            com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
-                                            com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
-                                            else -> 1f
+                        val accentBleed = run {
+                            val active = layer.accent.effectiveEnabledEffects()
+                            if (active.isEmpty()) 0 else {
+                                var maxRawBleed = 0f
+                                for (effectMode in active) {
+                                    val rawBleed = when (effectMode) {
+                                        com.example.model.LayerAccentMode.OUTLINE,
+                                        com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
+                                        com.example.model.LayerAccentMode.BACKGROUND,
+                                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
+                                        com.example.model.LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
+                                            styleType = layer.accent.shadowStyleType,
+                                            distance = layer.accent.shadowDistance,
+                                            blur = layer.accent.shadowBlur,
+                                            spread = layer.accent.shadowSpread,
+                                            directionDeg = layer.accent.shadowAngleDeg,
+                                            contentHeightPx = 56f,
+                                            effectScale = 1f
+                                        )
+                                        com.example.model.LayerAccentMode.EMBOSS -> {
+                                            com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                         }
-                                        blurBase * mult * 1.6f + 10f
+                                        com.example.model.LayerAccentMode.GLOW -> {
+                                            if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
+                                                0f
+                                            } else {
+                                                val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                                                val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
+                                                val mult = when (layer.accent.glowStyleType) {
+                                                    com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
+                                                    com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
+                                                    else -> 1f
+                                                }
+                                                blurBase * mult * 1.6f + 10f
+                                            }
+                                        }
+                                        com.example.model.LayerAccentMode.THREE_D ->
+                                            layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
+                                        com.example.model.LayerAccentMode.NONE -> 0f
                                     }
+                                    maxRawBleed = maxOf(maxRawBleed, rawBleed)
                                 }
-                                com.example.model.LayerAccentMode.THREE_D ->
-                                    layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
-                                com.example.model.LayerAccentMode.NONE -> 0f
+                                (maxRawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
                             }
-                            (rawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
-                        } else 0
+                        }
                         val totalBleed = maxOf(glowBleed, accentBleed)
                         val fullTw = (tw + totalBleed * 2).coerceAtMost(2048)
                         val fullTh = (th + totalBleed * 2).coerceAtMost(2048)
@@ -2553,49 +2555,51 @@ private fun renderGroupChildToAndroidCanvas(
                     (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * 1.4f)
                         .roundToInt().coerceIn(0, 180)
                 } else 0
-                val accentBleed = if (layer.accent.isEnabled()) {
-                    val rawBleed = when (layer.accent.mode) {
-                        com.example.model.LayerAccentMode.OUTLINE,
-                        com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
-                        com.example.model.LayerAccentMode.BACKGROUND,
-                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                        com.example.model.LayerAccentMode.SHADOW -> {
-                            val dist = (layer.accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f
-                            val blur = if (layer.accent.shadowStyleType == com.example.model.ShadowStyleType.SOFT_SHADOW) {
-                                layer.accent.shadowBlur * 1.8f + 4f
-                            } else {
-                                layer.accent.shadowBlur
-                            }
-                            val extra = when (layer.accent.shadowStyleType) {
-                                com.example.model.ShadowStyleType.LONG_SHADOW -> dist * 1.4f
-                                com.example.model.ShadowStyleType.PERSPECTIVE -> dist * 1.25f
-                                else -> 0f
-                            }
-                            dist + blur * 1.5f + extra + 8f
-                        }
-                        com.example.model.LayerAccentMode.EMBOSS -> {
-                            com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
-                        }
-                        com.example.model.LayerAccentMode.GLOW -> {
-                            if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
-                                0f
-                            } else {
-                                val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
-                                val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
-                                val mult = when (layer.accent.glowStyleType) {
-                                    com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
-                                    com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
-                                    else -> 1f
+                val accentBleed = run {
+                    val active = layer.accent.effectiveEnabledEffects()
+                    if (active.isEmpty()) 0 else {
+                        var maxRawBleed = 0f
+                        for (effectMode in active) {
+                            val rawBleed = when (effectMode) {
+                                com.example.model.LayerAccentMode.OUTLINE,
+                                com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
+                                com.example.model.LayerAccentMode.BACKGROUND,
+                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
+                                com.example.model.LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
+                                    styleType = layer.accent.shadowStyleType,
+                                    distance = layer.accent.shadowDistance,
+                                    blur = layer.accent.shadowBlur,
+                                    spread = layer.accent.shadowSpread,
+                                    directionDeg = layer.accent.shadowAngleDeg,
+                                    contentHeightPx = 56f,
+                                    effectScale = 1f
+                                )
+                                com.example.model.LayerAccentMode.EMBOSS -> {
+                                    com.example.data.Emboss3DRenderer.computePadPx(layer.accent.embossDepth, 1f)
                                 }
-                                blurBase * mult * 1.6f + 10f
+                                com.example.model.LayerAccentMode.GLOW -> {
+                                    if (layer.accent.glowStyleType == com.example.model.GlowStyleType.INNER_GLOW) {
+                                        0f
+                                    } else {
+                                        val intensity = (layer.accent.glowTabIntensity.coerceIn(0f, 200f) / 100f)
+                                        val blurBase = layer.accent.glowTabBlur * (0.65f + intensity * 0.6f)
+                                        val mult = when (layer.accent.glowStyleType) {
+                                            com.example.model.GlowStyleType.NEON_GLOW -> 1.45f
+                                            com.example.model.GlowStyleType.SOFT_GLOW -> 1.25f
+                                            else -> 1f
+                                        }
+                                        blurBase * mult * 1.6f + 10f
+                                    }
+                                }
+                                com.example.model.LayerAccentMode.THREE_D ->
+                                    layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
+                                com.example.model.LayerAccentMode.NONE -> 0f
                             }
+                            maxRawBleed = maxOf(maxRawBleed, rawBleed)
                         }
-                        com.example.model.LayerAccentMode.THREE_D ->
-                            layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
-                        com.example.model.LayerAccentMode.NONE -> 0f
+                        (maxRawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 360)
                     }
-                    (rawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 360)
-                } else 0
+                }
                 val totalBleed = maxOf(glowBleed, accentBleed)
                 val fullTw = (tw + totalBleed * 2).coerceAtMost(1600)
                 val fullTh = (th + totalBleed * 2).coerceAtMost(1600)

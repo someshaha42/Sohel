@@ -5,9 +5,9 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
+import com.example.data.ShadowRenderer
 import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
-import com.example.model.EmbossStyleType
 import com.example.model.GlowStyleType
 import com.example.model.GroupLayer
 import com.example.model.ImageCropShape
@@ -16,7 +16,6 @@ import com.example.model.LayerAccentMode
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.ProjectDocument
-import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -388,8 +387,8 @@ object CombinedBoundsCalculator {
         var r = l
         var b = l
 
-        if (accent.isEnabled()) {
-            when (accent.mode) {
+        for (effectMode in accent.effectiveEnabledEffects()) {
+            when (effectMode) {
                 LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> {
                     val p = accent.outlineWidth * s * 1.45f + 4f
                     l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
@@ -399,24 +398,19 @@ object CombinedBoundsCalculator {
                     l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
                 LayerAccentMode.SHADOW -> {
-                    val dist = (accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f * s
-                    val blur = when (accent.shadowStyleType) {
-                        ShadowStyleType.SOFT_SHADOW -> (accent.shadowBlur.coerceIn(1f, 90f) * 1.8f + 4f) * s
-                        else -> accent.shadowBlur.coerceIn(1f, 90f) * s
-                    }
-                    val rad = Math.toRadians(accent.shadowAngleDeg.toDouble())
-                    val stretch = when (accent.shadowStyleType) {
-                        ShadowStyleType.LONG_SHADOW -> 2.1f
-                        ShadowStyleType.PERSPECTIVE -> 1.35f
-                        else -> 1f
-                    }
-                    val dx = cos(rad).toFloat() * dist * stretch
-                    val dy = sin(rad).toFloat() * dist * stretch
-                    val blurPad = blur * 1.45f + 6f
-                    l = max(l, (-dx).coerceAtLeast(0f) + blurPad)
-                    r = max(r, dx.coerceAtLeast(0f) + blurPad)
-                    t = max(t, (-dy).coerceAtLeast(0f) + blurPad)
-                    b = max(b, dy.coerceAtLeast(0f) + blurPad)
+                    val sp = ShadowRenderer.computeDirectionalPadding(
+                        styleType = accent.shadowStyleType,
+                        distance = accent.shadowDistance,
+                        blur = accent.shadowBlur,
+                        spread = accent.shadowSpread,
+                        directionDeg = accent.shadowAngleDeg,
+                        contentHeightPx = 72f * s,
+                        effectScale = s
+                    )
+                    l = max(l, sp.left)
+                    r = max(r, sp.right)
+                    t = max(t, sp.top)
+                    b = max(b, sp.bottom)
                 }
                 LayerAccentMode.EMBOSS -> {
                     val p = com.example.data.Emboss3DRenderer.computePadPx(accent.embossDepth, s)
@@ -471,27 +465,22 @@ object CombinedBoundsCalculator {
         var b = glowExtra
 
         val accent = layer.accent
-        if (accent.isEnabled()) {
-            when (accent.mode) {
+        for (effectMode in accent.effectiveEnabledEffects()) {
+            when (effectMode) {
                 LayerAccentMode.SHADOW -> {
-                    val dist = (accent.shadowDistance.coerceIn(0f, 200f) / 100f) * 28f * scaleRatio
-                    val blur = when (accent.shadowStyleType) {
-                        ShadowStyleType.SOFT_SHADOW -> (accent.shadowBlur.coerceIn(0f, 90f) * 1.6f + 3f) * scaleRatio
-                        else -> accent.shadowBlur.coerceIn(0f, 90f) * scaleRatio
-                    }
-                    val rad = Math.toRadians(accent.shadowAngleDeg.toDouble())
-                    val stretch = when (accent.shadowStyleType) {
-                        ShadowStyleType.LONG_SHADOW -> 2.1f
-                        ShadowStyleType.PERSPECTIVE -> 1.35f
-                        else -> 1f
-                    }
-                    val dx = cos(rad).toFloat() * dist * stretch
-                    val dy = sin(rad).toFloat() * dist * stretch
-                    val extraSym = blur * 0.8f
-                    l = max(l, (-dx).coerceAtLeast(0f) + extraSym)
-                    r = max(r, dx.coerceAtLeast(0f) + extraSym)
-                    t = max(t, (-dy).coerceAtLeast(0f) + extraSym)
-                    b = max(b, dy.coerceAtLeast(0f) + extraSym)
+                    val sp = ShadowRenderer.computeDirectionalPadding(
+                        styleType = accent.shadowStyleType,
+                        distance = accent.shadowDistance,
+                        blur = accent.shadowBlur,
+                        spread = accent.shadowSpread,
+                        directionDeg = accent.shadowAngleDeg,
+                        contentHeightPx = effectiveFontSizePx * 1.25f,
+                        effectScale = scaleRatio
+                    )
+                    l = max(l, sp.left)
+                    r = max(r, sp.right)
+                    t = max(t, sp.top)
+                    b = max(b, sp.bottom)
                 }
                 LayerAccentMode.GLOW -> {
                     if (accent.glowStyleType != GlowStyleType.INNER_GLOW) {

@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import com.example.model.EmbossType
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
@@ -51,6 +52,7 @@ object Emboss3DRenderer {
         highlight: Float,
         shadow: Float,
         gloss: Float,
+        embossType: EmbossType = EmbossType.TYPE_1,
         effectScale: Float = 1f,
         maxOutputDim: Int = 2400
     ): EmbossResult {
@@ -161,18 +163,28 @@ object Emboss3DRenderer {
             }
         }
 
-        // 2. Build curved 3D pillow/cushion bevel height field
-        val bevelRadius = if (bevelNorm <= 0.005f) {
-            0.001f
-        } else {
-            max(2.2f * effectScale, maxDist * (0.18f + 0.82f * bevelNorm))
+        // 2. Build curved 3D height field tailored per EmbossType
+        val bevelRadius = when (embossType) {
+            EmbossType.TYPE_1 -> if (bevelNorm <= 0.005f) {
+                0.001f
+            } else {
+                max(2.2f * effectScale, maxDist * (0.18f + 0.82f * bevelNorm))
+            }
+            EmbossType.TYPE_2 -> {
+                // Inflated balloon/puff dome curves smoothly across most of the stroke even at mid bevel
+                max(3.6f * effectScale, maxDist * (0.42f + 0.58f * bevelNorm))
+            }
+            EmbossType.TYPE_3 -> {
+                // Liquid gel dome has a fuller rounded top with crisp curved edge lip
+                max(3.0f * effectScale, maxDist * (0.30f + 0.70f * bevelNorm))
+            }
         }
 
         val heightA = FloatArray(pLen)
         val heightB = FloatArray(pLen)
         val tMap = FloatArray(pLen)
 
-        if (bevelNorm > 0.005f) {
+        if (bevelRadius > 0.01f) {
             for (i in 0 until pLen) {
                 val d = dist[i]
                 if (d > 0f) {
@@ -181,13 +193,29 @@ object Emboss3DRenderer {
                     val oneMinusT = 1f - t
                     val cushion = sqrt((1f - oneMinusT * oneMinusT).coerceIn(0f, 1f))
                     val smooth = t * t * (3f - 2f * t)
-                    heightA[i] = (0.68f * cushion + 0.32f * smooth) * bevelRadius
+                    heightA[i] = when (embossType) {
+                        EmbossType.TYPE_1 -> (0.68f * cushion + 0.32f * smooth) * bevelRadius
+                        EmbossType.TYPE_2 -> {
+                            // Deep round spherical puff dome
+                            val dome = sin(t * PI * 0.5).toFloat().pow(0.76f)
+                            (0.55f * dome + 0.45f * cushion) * bevelRadius * 1.15f
+                        }
+                        EmbossType.TYPE_3 -> {
+                            // Liquid bubble dome with steep outer meniscus and smooth convex crown
+                            val gel = cushion.pow(0.68f)
+                            (0.80f * gel + 0.20f * smooth) * bevelRadius * 1.05f
+                        }
+                    }
                 }
             }
 
-            // Two quick 3x3 box-smoothing passes eliminate chamfer octagonal facets
+            // Two quick 3x3 smoothing passes (extra pass for ultra-smooth balloon/gel curves)
             smoothHeight3x3(heightA, heightB, pw, ph)
             smoothHeight3x3(heightB, heightA, pw, ph)
+            if (embossType != EmbossType.TYPE_1) {
+                smoothHeight3x3(heightA, heightB, pw, ph)
+                smoothHeight3x3(heightB, heightA, pw, ph)
+            }
         }
 
         // 3. Shade foreground pixels with normal-based 3D diffuse bevel + glossy specular sheen
@@ -204,8 +232,16 @@ object Emboss3DRenderer {
         val hy = hyRaw / hLen
         val hz = hzRaw / hLen
 
-        val shininess = 10f + glossNorm * 44f
-        val slopeScale = (0.55f + 1.35f * bevelNorm) * (0.65f + 0.35f * depthNorm)
+        val shininess = when (embossType) {
+            EmbossType.TYPE_1 -> 10f + glossNorm * 44f
+            EmbossType.TYPE_2 -> 14f + glossNorm * 34f
+            EmbossType.TYPE_3 -> 28f + glossNorm * 68f
+        }
+        val slopeScale = when (embossType) {
+            EmbossType.TYPE_1 -> (0.55f + 1.35f * bevelNorm) * (0.65f + 0.35f * depthNorm)
+            EmbossType.TYPE_2 -> (0.85f + 1.45f * bevelNorm) * (0.72f + 0.28f * depthNorm)
+            EmbossType.TYPE_3 -> (0.70f + 1.50f * bevelNorm) * (0.68f + 0.32f * depthNorm)
+        }
         val litPixels = IntArray(cw * ch)
         val darkExtrudePixels = IntArray(cw * ch)
 
@@ -231,7 +267,7 @@ object Emboss3DRenderer {
                 val eb = (b0 * extrudeKeep).roundToInt().coerceIn(0, 255)
                 darkExtrudePixels[outRow + x] = (a shl 24) or (er shl 16) or (eg shl 8) or eb
 
-                if (bevelNorm <= 0.005f) {
+                if (embossType == EmbossType.TYPE_1 && bevelNorm <= 0.005f) {
                     litPixels[outRow + x] = argb
                     continue
                 }
@@ -249,54 +285,137 @@ object Emboss3DRenderer {
 
                 val ndotl = nx * lx + ny * ly + nz * lz
                 val relLight = ndotl - lz
+                val t = tMap[pIdx]
 
                 var rf = r0.toFloat()
                 var gf = g0.toFloat()
                 var bf = b0.toFloat()
 
-                if (relLight > 0f) {
-                    val lit = ((relLight / (1f - lz)).coerceIn(0f, 1f)) * hlNorm
-                    // Brighten lit bevel while keeping hue rich
-                    val tintMix = lit * 0.52f
-                    val gain = 1f + lit * 0.28f
-                    rf = (rf * gain) + (255f - (rf * gain).coerceAtMost(255f)) * tintMix
-                    gf = (gf * gain) + (255f - (gf * gain).coerceAtMost(255f)) * tintMix
-                    bf = (bf * gain) + (255f - (bf * gain).coerceAtMost(255f)) * tintMix
-                } else {
-                    val dark = ((-relLight / (1f + lz)).coerceIn(0f, 1f)) * shNorm
-                    // Rich inner bevel shadow (preserves color saturation better than neutral gray)
-                    val shade = (1f - dark * 0.72f).coerceIn(0.14f, 1f)
-                    rf *= shade
-                    gf *= shade
-                    bf *= shade
-                }
-
-                // Glossy Blinn-Phong specular reflection + curved top-bevel wet sheen
-                if (glossNorm > 0.01f) {
-                    val ndoth = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
-                    val specPrimary = ndoth.pow(shininess) * glossNorm * (0.35f + 0.65f * hlNorm) * 1.18f
-
-                    val t = tMap[pIdx]
-                    val specRim = if (t in 0.08f..0.78f && ny < -0.10f && relLight > 0.04f) {
-                        val band = sin(((t - 0.08f) / 0.70f) * PI).toFloat().coerceIn(0f, 1f)
-                        band * (-ny).coerceIn(0f, 1f) * glossNorm * (0.30f + 0.70f * hlNorm) * 0.52f
-                    } else 0f
-
-                    val spec = (specPrimary + specRim).coerceIn(0f, 0.94f)
-                    if (spec > 0.005f) {
-                        rf += (255f - rf) * spec
-                        gf += (255f - gf) * spec
-                        bf += (255f - bf) * spec
+                when (embossType) {
+                    EmbossType.TYPE_1 -> {
+                        if (relLight > 0f) {
+                            val lit = ((relLight / (1f - lz)).coerceIn(0f, 1f)) * hlNorm
+                            val tintMix = lit * 0.52f
+                            val gain = 1f + lit * 0.28f
+                            rf = (rf * gain) + (255f - (rf * gain).coerceAtMost(255f)) * tintMix
+                            gf = (gf * gain) + (255f - (gf * gain).coerceAtMost(255f)) * tintMix
+                            bf = (bf * gain) + (255f - (bf * gain).coerceAtMost(255f)) * tintMix
+                        } else {
+                            val dark = ((-relLight / (1f + lz)).coerceIn(0f, 1f)) * shNorm
+                            val shade = (1f - dark * 0.72f).coerceIn(0.14f, 1f)
+                            rf *= shade
+                            gf *= shade
+                            bf *= shade
+                        }
+                        if (glossNorm > 0.01f) {
+                            val ndoth = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
+                            val specPrimary = ndoth.pow(shininess) * glossNorm * (0.35f + 0.65f * hlNorm) * 1.18f
+                            val specRim = if (t in 0.08f..0.78f && ny < -0.10f && relLight > 0.04f) {
+                                val band = sin(((t - 0.08f) / 0.70f) * PI).toFloat().coerceIn(0f, 1f)
+                                band * (-ny).coerceIn(0f, 1f) * glossNorm * (0.30f + 0.70f * hlNorm) * 0.52f
+                            } else 0f
+                            val spec = (specPrimary + specRim).coerceIn(0f, 0.94f)
+                            if (spec > 0.005f) {
+                                rf += (255f - rf) * spec
+                                gf += (255f - gf) * spec
+                                bf += (255f - bf) * spec
+                            }
+                        }
+                        if (t < 0.16f && relLight < -0.04f && shNorm > 0.05f) {
+                            val rimDark = (1f - (1f - t / 0.16f) * 0.28f * shNorm).coerceIn(0.55f, 1f)
+                            rf *= rimDark
+                            gf *= rimDark
+                            bf *= rimDark
+                        }
                     }
-                }
-
-                // Subtle crisp outer-rim separation on shadowed bottom-right edge
-                val tEdge = tMap[pIdx]
-                if (tEdge < 0.16f && relLight < -0.04f && shNorm > 0.05f) {
-                    val rimDark = (1f - (1f - tEdge / 0.16f) * 0.28f * shNorm).coerceIn(0.55f, 1f)
-                    rf *= rimDark
-                    gf *= rimDark
-                    bf *= rimDark
+                    EmbossType.TYPE_2 -> {
+                        // 3D Inflated Balloon / Puff Glossy:
+                        // Smooth wrap-around diffuse, plump core illumination, ambient edge darkening, & rounded pill specular highlights
+                        val ao = (0.62f + 0.38f * sin(t.coerceIn(0f, 1f) * PI * 0.5).toFloat()).coerceIn(0.5f, 1f)
+                        if (relLight > 0f) {
+                            val lit = ((relLight / (1f - lz)).coerceIn(0f, 1f)) * hlNorm
+                            val tintMix = lit * 0.42f
+                            val gain = 1f + lit * 0.25f
+                            rf = (rf * gain) + (255f - (rf * gain).coerceAtMost(255f)) * tintMix
+                            gf = (gf * gain) + (255f - (gf * gain).coerceAtMost(255f)) * tintMix
+                            bf = (bf * gain) + (255f - (bf * gain).coerceAtMost(255f)) * tintMix
+                        } else {
+                            val dark = ((-relLight / (1f + lz)).coerceIn(0f, 1f)) * shNorm
+                            val shade = (1f - dark * 0.76f).coerceIn(0.16f, 1f) * (1f - (1f - ao) * shNorm * 0.55f)
+                            rf *= shade
+                            gf *= shade
+                            bf *= shade
+                        }
+                        // Soft bounced skylight along bottom edge so balloon looks 3D-lit from all sides
+                        if (ny > 0.35f && t < 0.45f) {
+                            val bounce = ((ny - 0.35f) / 0.65f).coerceIn(0f, 1f) * hlNorm * 0.22f
+                            rf += (255f - rf) * bounce
+                            gf += (255f - gf) * bounce
+                            bf += (255f - bf) * bounce
+                        }
+                        if (glossNorm > 0.01f) {
+                            val ndoth = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
+                            // Broad plastic balloon sheen + sharp white capsule highlight
+                            val specWide = ndoth.pow((shininess * 0.45f).coerceAtLeast(5f)) * glossNorm * (0.25f + 0.55f * hlNorm) * 0.55f
+                            val specSharp = ndoth.pow(shininess * 1.45f) * glossNorm * (0.40f + 0.60f * hlNorm) * 1.25f
+                            val crestSheen = if (t in 0.22f..0.85f && ny < -0.14f) {
+                                val band = sin(((t - 0.22f) / 0.63f) * PI).toFloat().coerceIn(0f, 1f)
+                                band * (-ny).coerceIn(0f, 1f) * glossNorm * 0.48f
+                            } else 0f
+                            val spec = (specWide + specSharp + crestSheen).coerceIn(0f, 0.96f)
+                            if (spec > 0.005f) {
+                                rf += (255f - rf) * spec
+                                gf += (255f - gf) * spec
+                                bf += (255f - bf) * spec
+                            }
+                        }
+                    }
+                    EmbossType.TYPE_3 -> {
+                        // 3D Liquid Gel / Bubble Dome:
+                        // Crisp clear-coat specular reflection streaks + deep saturated candy body + lower rim bounce
+                        if (relLight > 0f) {
+                            val lit = ((relLight / (1f - lz)).coerceIn(0f, 1f)) * hlNorm
+                            val gain = 1f + lit * 0.20f
+                            val tintMix = lit * 0.28f
+                            rf = (rf * gain) + (255f - (rf * gain).coerceAtMost(255f)) * tintMix
+                            gf = (gf * gain) + (255f - (gf * gain).coerceAtMost(255f)) * tintMix
+                            bf = (bf * gain) + (255f - (bf * gain).coerceAtMost(255f)) * tintMix
+                        } else {
+                            val dark = ((-relLight / (1f + lz)).coerceIn(0f, 1f)) * shNorm
+                            val shade = (1f - dark * 0.82f).coerceIn(0.12f, 1f)
+                            rf *= shade
+                            gf *= shade
+                            bf *= shade
+                        }
+                        if (glossNorm > 0.01f) {
+                            val ndoth = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
+                            // Tight mirror-like clear-coat bubble reflection
+                            val specMirror = ndoth.pow(shininess) * glossNorm * (0.45f + 0.55f * hlNorm) * 1.45f
+                            // Crisp upper-edge liquid rim streak
+                            val upperRibbon = if (t in 0.06f..0.46f && ny < -0.22f && relLight > 0.02f) {
+                                val band = sin(((t - 0.06f) / 0.40f) * PI).toFloat().coerceIn(0f, 1f)
+                                band.pow(1.6f) * (-ny).coerceIn(0f, 1f) * glossNorm * (0.45f + 0.55f * hlNorm) * 0.78f
+                            } else 0f
+                            // Subtle lower-right liquid internal reflection
+                            val lowerBounce = if (t in 0.10f..0.42f && ny > 0.30f && nx > 0.12f) {
+                                val band = sin(((t - 0.10f) / 0.32f) * PI).toFloat().coerceIn(0f, 1f)
+                                band * glossNorm * 0.32f
+                            } else 0f
+                            val spec = (specMirror + upperRibbon + lowerBounce).coerceIn(0f, 0.97f)
+                            if (spec > 0.005f) {
+                                rf += (255f - rf) * spec
+                                gf += (255f - gf) * spec
+                                bf += (255f - bf) * spec
+                            }
+                        }
+                        // Crisp dark candy edge separation
+                        if (t < 0.14f && shNorm > 0.05f) {
+                            val edgeDeepen = (1f - (1f - t / 0.14f) * 0.34f * shNorm).coerceIn(0.45f, 1f)
+                            rf *= edgeDeepen
+                            gf *= edgeDeepen
+                            bf *= edgeDeepen
+                        }
+                    }
                 }
 
                 val rr = rf.roundToInt().coerceIn(0, 255)

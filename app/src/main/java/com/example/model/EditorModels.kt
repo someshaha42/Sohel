@@ -329,6 +329,13 @@ enum class ThreeDColorMode(val label: String) {
 }
 
 @Serializable
+enum class EmbossType(val label: String) {
+    TYPE_1("Type 1"),
+    TYPE_2("Type 2"),
+    TYPE_3("Type 3")
+}
+
+@Serializable
 enum class EmbossStyleType(val label: String) {
     OUTER_EMBOSS("Outer Emboss"),
     INNER_EMBOSS("Inner Emboss"),
@@ -338,10 +345,11 @@ enum class EmbossStyleType(val label: String) {
 
 @Serializable
 enum class ShadowStyleType(val label: String) {
-    DROP_SHADOW("Drop Shadow"),
-    LONG_SHADOW("Long Shadow"),
-    PERSPECTIVE("Perspective"),
-    SOFT_SHADOW("Soft Shadow")
+    CAST_SHADOW("Cast Shadow"),
+    FLAT_LONG_SHADOW("Flat Long"),
+    SOFT_LONG_SHADOW("Soft Long"),
+    EXTRUDED_3D_SHADOW("3D Extruded"),
+    CLASSIC_DROP_SHADOW("Classic Drop")
 }
 
 @Serializable
@@ -370,6 +378,8 @@ data class CanvasFitSnapshot(
 @Serializable
 data class LayerAccentStyle(
     val mode: LayerAccentMode = LayerAccentMode.NONE,
+    val enabledEffects: Set<LayerAccentMode> = emptySet(),
+    val configuredEffects: Set<LayerAccentMode> = emptySet(),
     val outlineEnabled: Boolean = true,
     val bgEnabled: Boolean = true,
     val threeDEnabled: Boolean = true,
@@ -386,11 +396,11 @@ data class LayerAccentStyle(
     val bgPaddingTop: Float? = null,
     val bgPaddingBottom: Float? = null,
     val shadowBlur: Float = 12f,
-    val shadowDistance: Float = 70f,
+    val shadowDistance: Float = 55f,
     val shadowSpread: Float = 0f,
-    val shadowStyleType: ShadowStyleType = ShadowStyleType.DROP_SHADOW,
+    val shadowStyleType: ShadowStyleType = ShadowStyleType.CAST_SHADOW,
     val shadowColorMode: ShadowColorMode = ShadowColorMode.SOLID,
-    val shadowAngleDeg: Float = 135f,
+    val shadowAngleDeg: Float = 45f,
     val shadowOpacity: Float = 0.85f,
     val shadowColorArgb: Long = 0xFF000000L,
     val shadowGradientEndArgb: Long = 0xFF00E5FFL,
@@ -413,6 +423,7 @@ data class LayerAccentStyle(
     val threeDPerspective: Float = 0.40f,
     val threeDRimWidth: Float = 0f,
     val threeDRimColorArgb: Long = 0xFF000000L,
+    val embossType: EmbossType = EmbossType.TYPE_1,
     val embossStyleType: EmbossStyleType = EmbossStyleType.OUTER_EMBOSS,
     val embossColorMode: ShadowColorMode = ShadowColorMode.SOLID,
     val embossAngleDeg: Float = 135f,
@@ -437,7 +448,13 @@ data class LayerAccentStyle(
     val effectiveBgPaddingTop: Float get() = bgPaddingTop ?: bgPadding
     val effectiveBgPaddingBottom: Float get() = bgPaddingBottom ?: bgPadding
 
-    fun isActiveModeEnabled(): Boolean = when (mode) {
+    private fun canonicalMode(target: LayerAccentMode): LayerAccentMode = when (target) {
+        LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
+        LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
+        else -> target
+    }
+
+    fun isModeToggleEnabled(target: LayerAccentMode): Boolean = when (target) {
         LayerAccentMode.NONE -> false
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> outlineEnabled
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> bgEnabled
@@ -447,9 +464,33 @@ data class LayerAccentStyle(
         LayerAccentMode.GLOW -> glowTabEnabled
     }
 
-    fun isEnabled(): Boolean = isActiveModeEnabled()
+    /**
+     * Returns all effect modes currently active on the layer.
+     * Supports simultaneous multi-effect stacking when [enabledEffects] is populated,
+     * while preserving legacy single-mode callers where only [mode] is passed.
+     */
+    fun effectiveEnabledEffects(): Set<LayerAccentMode> {
+        if (enabledEffects.isNotEmpty()) {
+            return enabledEffects.filterTo(LinkedHashSet()) { isModeToggleEnabled(it) }
+        }
+        return if (mode != LayerAccentMode.NONE && isModeToggleEnabled(mode)) {
+            setOf(mode)
+        } else {
+            emptySet()
+        }
+    }
 
-    fun withActiveModeEnabled(enabled: Boolean): LayerAccentStyle = when (mode) {
+    fun isEffectActive(target: LayerAccentMode): Boolean {
+        val canon = canonicalMode(target)
+        if (canon == LayerAccentMode.NONE) return false
+        return effectiveEnabledEffects().any { canonicalMode(it) == canon }
+    }
+
+    fun isActiveModeEnabled(): Boolean = if (mode == LayerAccentMode.NONE) false else isEffectActive(mode)
+
+    fun isEnabled(): Boolean = effectiveEnabledEffects().isNotEmpty()
+
+    private fun setToggleFlag(target: LayerAccentMode, enabled: Boolean): LayerAccentStyle = when (target) {
         LayerAccentMode.NONE -> this
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> copy(outlineEnabled = enabled)
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> copy(bgEnabled = enabled)
@@ -457,6 +498,60 @@ data class LayerAccentStyle(
         LayerAccentMode.EMBOSS -> copy(embossEnabled = enabled)
         LayerAccentMode.SHADOW -> copy(shadowEnabled = enabled)
         LayerAccentMode.GLOW -> copy(glowTabEnabled = enabled)
+    }
+
+    fun withEffectEnabled(target: LayerAccentMode, enabled: Boolean): LayerAccentStyle {
+        val canon = canonicalMode(target)
+        if (canon == LayerAccentMode.NONE) return this
+        val currentActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
+        if (enabled) {
+            currentActive.add(canon)
+        } else {
+            currentActive.remove(canon)
+        }
+        return setToggleFlag(canon, enabled).copy(
+            enabledEffects = currentActive,
+            configuredEffects = configuredEffects + canon
+        )
+    }
+
+    fun withActiveModeEnabled(enabled: Boolean): LayerAccentStyle =
+        if (mode == LayerAccentMode.NONE) this else withEffectEnabled(mode, enabled)
+
+    fun openEffectTab(
+        tabMode: LayerAccentMode,
+        initializeDefaults: (LayerAccentStyle) -> LayerAccentStyle
+    ): LayerAccentStyle {
+        val canon = canonicalMode(tabMode)
+        if (canon == LayerAccentMode.NONE) return this
+        val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
+        baseActive.add(canon)
+        val seedActive = if (mode != LayerAccentMode.NONE && configuredEffects.isEmpty()) {
+            configuredEffects + canonicalMode(mode)
+        } else {
+            configuredEffects
+        }
+        val initialized = if (canon !in seedActive) initializeDefaults(this) else this
+        return initialized.setToggleFlag(canon, true).copy(
+            mode = canon,
+            enabledEffects = baseActive,
+            configuredEffects = seedActive + canon
+        )
+    }
+
+    fun resetEffectTab(
+        tabMode: LayerAccentMode,
+        applyDefaults: (LayerAccentStyle) -> LayerAccentStyle
+    ): LayerAccentStyle {
+        val canon = canonicalMode(tabMode)
+        if (canon == LayerAccentMode.NONE) return this
+        val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
+        baseActive.add(canon)
+        return applyDefaults(this).setToggleFlag(canon, true).copy(
+            mode = canon,
+            enabledEffects = baseActive,
+            configuredEffects = configuredEffects + canon
+        )
     }
 }
 
