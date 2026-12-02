@@ -1,9 +1,6 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -25,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -50,11 +45,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,7 +58,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.fonts.FontRenderEngine
 import com.example.model.EmbossType
 import com.example.model.GlowStyleType
 import com.example.model.LayerAccentMode
@@ -116,11 +108,12 @@ private enum class OutlinePaletteTarget {
 fun OutlineToolPanel(
     selectedTextLayer: TextLayer?,
     draftAccent: LayerAccentStyle? = null,
-    fontRenderEngine: FontRenderEngine? = null,
+    activeDetailMode: LayerAccentMode? = null,
+    onOpenEffectDetail: (LayerAccentMode, (LayerAccentStyle, LayerAccentMode) -> LayerAccentStyle) -> Unit = { _, _ -> },
+    onCloseEffectDetail: () -> Unit = {},
+    onToggleEffectOpacity: (LayerAccentMode) -> Unit = {},
+    onApplyEffect: (LayerAccentMode) -> Unit = {},
     onUpdateDraftAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit = {},
-    onCommitDraftAccent: (LayerAccentStyle) -> Unit = {},
-    onUpdateEffectStyleTransient: ((LayerEffectStyle) -> LayerEffectStyle) -> Unit,
-    onEndTransaction: () -> Unit,
     onLaunchEyedropper: (EyedropperTarget) -> Unit
 ) {
     if (selectedTextLayer == null) {
@@ -140,27 +133,15 @@ fun OutlineToolPanel(
     }
 
     val stageAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit = { updater ->
-        if (fontRenderEngine != null) {
-            onUpdateDraftAccent(updater)
-        } else {
-            onUpdateEffectStyleTransient { prev -> prev.copy(accent = updater(prev.accent)) }
-        }
-    }
-    val commitAccent: (LayerAccentStyle) -> Unit = { finalAccent ->
-        if (fontRenderEngine != null) {
-            onCommitDraftAccent(finalAccent)
-        } else {
-            onEndTransaction()
-        }
+        onUpdateDraftAccent(updater)
     }
 
     val currentAccent = draftAccent ?: selectedTextLayer.accent
-    val activeUiMode = when (currentAccent.mode) {
+    val activeUiMode = when (activeDetailMode) {
         LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
         LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
-        else -> currentAccent.mode
+        else -> activeDetailMode
     }
-    var isEditingDetail by remember(selectedTextLayer.id) { mutableStateOf(false) }
     var activePaletteTarget by remember(selectedTextLayer.id) { mutableStateOf<OutlinePaletteTarget?>(null) }
 
     Column(
@@ -177,7 +158,7 @@ fun OutlineToolPanel(
             activeUiMode == LayerAccentMode.SHADOW ||
             activeUiMode == LayerAccentMode.GLOW
 
-        if (!isEditingDetail || !isSupportedOutlineTabMode) {
+        if (activeUiMode == null || !isSupportedOutlineTabMode) {
             // 3-per-row OutlineModeCard Grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow, Glow
             Column(
                 modifier = Modifier
@@ -191,17 +172,12 @@ fun OutlineToolPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowModes.forEach { mode ->
-                            val isSelected = currentAccent.isEffectActive(mode)
+                            val isSelected = selectedTextLayer.accent.isEffectActive(mode)
                             OutlineModeCard(
                                 mode = mode,
                                 selected = isSelected,
                                 onClick = {
-                                    stageAccent { base ->
-                                        base.openEffectTab(mode) { initBase ->
-                                            applyTabDefaults(initBase, mode)
-                                        }
-                                    }
-                                    isEditingDetail = true
+                                    onOpenEffectDetail(mode, ::applyTabDefaults)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -234,11 +210,12 @@ fun OutlineToolPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
-                            onClick = { isEditingDetail = false },
+                            onClick = { onCloseEffectDetail() },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("outline_detail_back_button")
@@ -251,7 +228,9 @@ fun OutlineToolPanel(
                         Text(
                             text = modeTitle,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -262,54 +241,35 @@ fun OutlineToolPanel(
                         val isCurrentModeEnabled = currentAccent.isEffectActive(activeUiMode)
                         EffectTogglePill(
                             enabled = isCurrentModeEnabled,
+                            prefixLabel = "Opacity",
                             tag = "outline_effect_toggle_switch",
                             onToggle = {
-                                stageAccent { it.withEffectEnabled(activeUiMode, !isCurrentModeEnabled) }
+                                onToggleEffectOpacity(activeUiMode)
                             }
                         )
 
-                        IconButton(
-                            onClick = {
-                                stageAccent { base ->
-                                    base.resetEffectTab(activeUiMode) { resetBase ->
-                                        applyTabDefaults(resetBase, activeUiMode)
-                                    }
-                                }
-                            },
+                        Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("outline_effect_reset_button")
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MinimalistRoyalBlue)
+                                .clickable(onClick = { onApplyEffect(activeUiMode) })
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                .semantics { contentDescription = "Apply" }
+                                .testTag("outline_effect_apply_button"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RestartAlt,
-                                contentDescription = "Reset $modeTitle"
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                commitAccent(currentAccent)
-                                isEditingDetail = false
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("outline_detail_done_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Done"
+                            Text(
+                                text = "Apply",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
-
-                // Live Preview inside Outline Tab (stages all changes cleanly before tapping Tick ✓)
-                OutlineLivePreviewStrip(
-                    selectedTextLayer = selectedTextLayer,
-                    previewAccent = currentAccent,
-                    activeUiMode = activeUiMode,
-                    fontRenderEngine = fontRenderEngine
-                )
 
                 when (activeUiMode) {
                     LayerAccentMode.OUTLINE -> {
@@ -500,99 +460,6 @@ fun OutlineToolPanel(
                 activePaletteTarget = null
             },
             onDismiss = { activePaletteTarget = null }
-        )
-    }
-}
-
-@Composable
-private fun OutlineLivePreviewStrip(
-    selectedTextLayer: TextLayer,
-    previewAccent: LayerAccentStyle,
-    activeUiMode: LayerAccentMode,
-    fontRenderEngine: FontRenderEngine?
-) {
-    val style = StudioStyleTheme.colors
-    val previewSampleText = remember(selectedTextLayer.text) {
-        selectedTextLayer.text.trim().ifBlank { "Aa" }.take(14)
-    }
-    val previewLayer = remember(selectedTextLayer, previewAccent, previewSampleText) {
-        selectedTextLayer.copy(
-            text = previewSampleText,
-            opacity = 1f,
-            scale = 1f,
-            accent = previewAccent
-        )
-    }
-    val previewBitmap = remember(
-        fontRenderEngine,
-        previewLayer
-    ) {
-        if (fontRenderEngine == null) return@remember null
-        val bmpW = 460
-        val bmpH = 124
-        val out = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-        val nc = AndroidCanvas(out)
-        val effPx = 42f
-        val measured = fontRenderEngine.measureTextLayerBounds(
-            layer = previewLayer,
-            effectiveFontSizePx = effPx,
-            maxWidthPx = 400f
-        )
-        val fitScale = minOf(
-            (bmpW - 36f) / measured.widthPx.coerceAtLeast(1f),
-            (bmpH - 22f) / measured.heightPx.coerceAtLeast(1f),
-            1f
-        ).coerceAtLeast(0.25f)
-        nc.save()
-        nc.translate(bmpW * 0.5f, bmpH * 0.5f)
-        nc.scale(fitScale, fitScale)
-        fontRenderEngine.drawTextLayerOnCanvas(
-            canvas = nc,
-            layer = previewLayer,
-            effectiveFontSizePx = effPx,
-            maxWidthPx = 400f
-        )
-        nc.restore()
-        out
-    }
-
-    val isEnabled = previewAccent.isEffectActive(activeUiMode)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(68.dp)
-            .glassSurface(shape = RoundedCornerShape(14.dp), elevated = true)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag("outline_effect_preview"),
-        contentAlignment = Alignment.Center
-    ) {
-        if (previewBitmap != null) {
-            Image(
-                bitmap = previewBitmap.asImageBitmap(),
-                contentDescription = "Live Effect Preview",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Text(
-                text = previewSampleText,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color(selectedTextLayer.colorArgb.toInt()),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Text(
-            text = if (isEnabled) "Preview · Tap ✓" else "OFF · Tap ✓",
-            fontSize = 9.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isEnabled) style.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .clip(RoundedCornerShape(999.dp))
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
-                .padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }
@@ -801,9 +668,15 @@ fun EffectTogglePill(
     enabled: Boolean,
     tag: String,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    prefixLabel: String? = null
 ) {
     val style = StudioStyleTheme.colors
+    val labelText = if (prefixLabel != null) {
+        "$prefixLabel ${if (enabled) "ON" else "OFF"}"
+    } else {
+        if (enabled) "ON" else "OFF"
+    }
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -812,15 +685,18 @@ fun EffectTogglePill(
                 if (enabled) MinimalistRoyalBlue else if (style.isDark) Color(0xFF232A44) else Color(0xFFE2E8F0)
             )
             .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+            .semantics { contentDescription = labelText }
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = if (enabled) "ON" else "OFF",
+            text = labelText,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -1790,16 +1666,22 @@ private fun ThreeDPillChip(
 }
 
 private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): LayerAccentStyle {
+    val keepSharedAccentColor = LayerAccentMode.OUTLINE in base.configuredEffects ||
+        LayerAccentMode.BACKGROUND in base.configuredEffects ||
+        base.isEffectActive(LayerAccentMode.OUTLINE) ||
+        base.isEffectActive(LayerAccentMode.BACKGROUND)
+    val resolvedAccentColor = if (keepSharedAccentColor) base.accentColorArgb else 0xFF000000L
+    val resolvedAccentOpacity = if (keepSharedAccentColor) base.accentOpacity else 1f
     return when (mode) {
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> base.copy(
             outlineWidth = 0f,
-            accentColorArgb = 0xFF000000L,
-            accentOpacity = 1f,
+            accentColorArgb = resolvedAccentColor,
+            accentOpacity = resolvedAccentOpacity,
             outlineEnabled = true
         )
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> base.copy(
-            accentColorArgb = 0xFF000000L,
-            accentOpacity = 1f,
+            accentColorArgb = resolvedAccentColor,
+            accentOpacity = resolvedAccentOpacity,
             bgCornerRadius = DEFAULT_OUTLINE_BG_CORNER,
             bgPadding = DEFAULT_OUTLINE_BG_SIZE,
             bgPaddingLeft = null,

@@ -233,6 +233,7 @@ fun EditorScreen(
     val isCornerPinMode by viewModel.isCornerPinMode.collectAsStateWithLifecycle()
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
     val outlineDraftAccents by viewModel.outlineDraftAccents.collectAsStateWithLifecycle()
+    val activeOutlineDetailMode by viewModel.activeOutlineDetailMode.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
 
     var showTopAddMenu by remember { mutableStateOf(false) }
@@ -285,6 +286,9 @@ fun EditorScreen(
             }
             isCornerPinMode -> {
                 viewModel.confirmCornerPin()
+            }
+            activeToolDrawer == ToolDrawerTab.OUTLINE && activeOutlineDetailMode != null -> {
+                viewModel.closeOutlineEffectDetail()
             }
             activeToolDrawer != ToolDrawerTab.NONE -> {
                 viewModel.closeToolDrawer()
@@ -634,8 +638,30 @@ fun EditorScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
+                    val activePreviewMode = if (activeToolDrawer == ToolDrawerTab.OUTLINE) activeOutlineDetailMode else null
+                    val activeDraftForSelection = if (activePreviewMode != null && selectedTextLayer != null) {
+                        outlineDraftAccents[selectedTextLayer.id]
+                    } else null
+                    val canvasDocument = remember(document, activePreviewMode, selectedTextLayer?.id, activeDraftForSelection) {
+                        if (activePreviewMode != null && selectedTextLayer != null && activeDraftForSelection != null) {
+                            document.copy(
+                                layers = StudioViewModel.mapLayerRecursive(document.layers, selectedTextLayer.id) { layer ->
+                                    if (layer is TextLayer) {
+                                        layer.withFilterStyle(
+                                            effectStyle = layer.effectStyle.copy(
+                                                accent = layer.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
+                                            )
+                                        )
+                                    } else layer
+                                }
+                            )
+                        } else {
+                            document
+                        }
+                    }
+
                     EditorCanvasViewport(
-                        document = document,
+                        document = canvasDocument,
                         imageBitmaps = imageBitmaps,
                         fontRenderEngine = viewModel.fontRenderEngine,
                         isZoomMode = isZoomMode,
@@ -961,21 +987,30 @@ fun EditorScreen(
                                             OutlineToolPanel(
                                                 selectedTextLayer = selectedTextLayer,
                                                 draftAccent = draftAccent,
-                                                fontRenderEngine = viewModel.fontRenderEngine,
+                                                activeDetailMode = activeOutlineDetailMode,
+                                                onOpenEffectDetail = { mode, initDefaults ->
+                                                    selectedTextLayer?.id?.let { id ->
+                                                        viewModel.openOutlineEffectDetail(id, mode, initDefaults)
+                                                    }
+                                                },
+                                                onCloseEffectDetail = {
+                                                    viewModel.closeOutlineEffectDetail()
+                                                },
+                                                onToggleEffectOpacity = { mode ->
+                                                    selectedTextLayer?.id?.let { id ->
+                                                        viewModel.toggleOutlineEffectOpacity(id, mode)
+                                                    }
+                                                },
+                                                onApplyEffect = { mode ->
+                                                    selectedTextLayer?.id?.let { id ->
+                                                        viewModel.applyOutlineDraftEffect(id, mode)
+                                                    }
+                                                },
                                                 onUpdateDraftAccent = { transform ->
                                                     selectedTextLayer?.id?.let { id ->
                                                         viewModel.updateOutlineDraft(id, transform)
                                                     }
                                                 },
-                                                onCommitDraftAccent = { finalAccent ->
-                                                    selectedTextLayer?.id?.let { id ->
-                                                        viewModel.commitOutlineDraft(id, finalAccent)
-                                                    }
-                                                },
-                                                onUpdateEffectStyleTransient = { transform ->
-                                                    viewModel.updateSelectedLayerEffectStyle(transform, transient = true)
-                                                },
-                                                onEndTransaction = { viewModel.endTransformTransaction() },
                                                 onLaunchEyedropper = { target -> viewModel.startEyedropper(target) }
                                             )
                                         }

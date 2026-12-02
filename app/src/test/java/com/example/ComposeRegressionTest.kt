@@ -1039,30 +1039,57 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Outline Tab shows Outline and Background modes; edits stage in draft + live preview and apply to canvas on Tick
+        // 1. Outline Tab shows Outline and Background modes; edits stage in draft (direct canvas preview) and apply to canvas ONLY on Apply
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_effect_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_preview").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").assertIsDisplayed().assertTextContains("Opacity ON")
+        composeRule.onNodeWithTag("outline_effect_apply_button").assertIsDisplayed().assertTextContains("Apply")
         assertEquals(LayerAccentMode.OUTLINE, vm.outlineDraftAccents.value[textId]?.mode)
+        assertEquals(LayerAccentMode.OUTLINE, vm.activeOutlineDetailMode.value)
         assertEquals(
-            "Canvas layer must remain unmodified until Tick",
+            "Canvas layer must remain unmodified until Apply",
             LayerAccentMode.NONE,
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.mode
         )
-        composeRule.onNodeWithTag("outline_thickness_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_thickness_slider").performScrollTo().performTouchInput {
+            down(center)
+            moveBy(Offset(70f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val adjustedThickness = vm.outlineDraftAccents.value[textId]!!.outlineWidth
+        assertTrue("Thickness must stage in draft", adjustedThickness > 0f)
+        // Going Back without clicking Apply must NOT apply Outline, while keeping adjustedThickness preserved
+        composeRule.onNodeWithTag("outline_detail_back_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(null, vm.activeOutlineDetailMode.value)
+        assertFalse(
+            "Back without Apply must NOT apply Outline onto object",
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.isEffectActive(LayerAccentMode.OUTLINE)
+        )
+        // Re-opening Outline restores the exact preserved setting and stages live preview again
+        composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(adjustedThickness, vm.outlineDraftAccents.value[textId]!!.outlineWidth, 0.001f)
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_mode_card_background").assertExists()
         val afterSelect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
         assertEquals(LayerAccentMode.OUTLINE, afterSelect.accent.mode)
+        assertTrue(afterSelect.accent.isEffectActive(LayerAccentMode.OUTLINE))
+        assertEquals(adjustedThickness, afterSelect.accent.outlineWidth, 0.001f)
 
         composeRule.onNodeWithTag("outline_mode_card_background").performClick()
         composeRule.waitForIdle()
         assertEquals(LayerAccentMode.BACKGROUND, vm.outlineDraftAccents.value[textId]?.mode)
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val afterBgSelect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
         assertEquals(LayerAccentMode.BACKGROUND, afterBgSelect.accent.mode)
+        assertTrue(afterBgSelect.accent.isEffectActive(LayerAccentMode.BACKGROUND))
 
         // 2. Universal Top-Center Drag-Down Handle closes Outline & Color drawers
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
@@ -1317,7 +1344,10 @@ class ComposeRegressionTest {
 
         val outlineDraft = vm.outlineDraftAccents.value[textId]!!
         assertEquals(0f, outlineDraft.outlineWidth, 0.001f)
-        composeRule.onNodeWithTag("outline_effect_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_preview").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_effect_apply_button").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_thickness_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_color_eyedropper").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_color_palette").performScrollTo().assertIsDisplayed()
@@ -1381,10 +1411,10 @@ class ComposeRegressionTest {
         val afterRadiusBg = vm.outlineDraftAccents.value[textId]!!
         assertTrue("Radius slider must update bgCornerRadius", afterRadiusBg.bgCornerRadius > 14f)
         assertEquals(12f, afterRadiusBg.bgPadding, 0.001f)
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val committedBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Radius slider change commits on Tick", committedBg.accent.bgCornerRadius > 14f)
+        assertTrue("Radius slider change commits on Apply", committedBg.accent.bgCornerRadius > 14f)
 
         // Open 3D option and verify type/depth/angle/darken/color+gradient controls in draft + commit on Tick
         composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().performClick()
@@ -1411,7 +1441,7 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_3d_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(com.example.model.ThreeDStyleType.EXTRUDE, vm.outlineDraftAccents.value[textId]?.threeDType)
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val committed3d = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
         assertEquals(com.example.model.ThreeDStyleType.EXTRUDE, committed3d.accent.threeDType)
@@ -1641,12 +1671,14 @@ class ComposeRegressionTest {
                 kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
         )
 
-        // 2. 3D Emboss detail: ON/OFF, Reset, Done tick + 3 Types (Type 1..3 in 1 row of 3) + 5 essential sliders (no color controls)
+        // 2. 3D Emboss detail: Opacity ON/OFF + Apply only (no Reset/Tick/Preview box) + 3 Types + 5 sliders
         composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed().assertTextContains("Opacity ON")
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed().assertTextContains("Apply")
+        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_effect_preview").assertDoesNotExist()
 
         val embType1 = composeRule.onNodeWithTag("outline_emboss_type_type_1").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         val embType2 = composeRule.onNodeWithTag("outline_emboss_type_type_2").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
@@ -1663,7 +1695,7 @@ class ComposeRegressionTest {
             vm.outlineDraftAccents.value[textId]?.embossType
         )
         assertFalse(
-            "Emboss change stays staged in draft until Tick",
+            "Emboss change stays staged in draft until Apply",
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer)
                 .accent.isEffectActive(LayerAccentMode.EMBOSS)
         )
@@ -1681,19 +1713,20 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_emboss_colormode_auto").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_emboss_colormode_solid").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_emboss_colormode_gradient").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(
             EmbossType.TYPE_2,
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossType
         )
 
-        // 3. Shadow detail: ON/OFF, Reset, Done, 5 types (3-per-row), 6 common controls (Direction, Distance, Blur, Opacity, Spread, Color)
+        // 3. Shadow detail: Opacity ON/OFF, Apply, 5 types (3-per-row), 6 common controls (Direction, Distance, Blur, Opacity, Spread, Color)
         composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
         val sType1 = composeRule.onNodeWithTag("outline_shadow_style_cast_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         val sType2 = composeRule.onNodeWithTag("outline_shadow_style_flat_long_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         val sType3 = composeRule.onNodeWithTag("outline_shadow_style_soft_long_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
@@ -1720,20 +1753,21 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_shadow_colormode_gradient").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_shadow_gradient_preview").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 4. Simultaneous multi-effect check: Emboss + Shadow must both stay active after committing Shadow
+        // 4. Simultaneous multi-effect check: Emboss + Shadow must both stay active after applying Shadow
         val combinedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
         assertTrue("3D Emboss must remain active when Shadow is also enabled", combinedAccent.isEffectActive(LayerAccentMode.EMBOSS))
         assertTrue("Shadow must remain active", combinedAccent.isEffectActive(LayerAccentMode.SHADOW))
 
-        // 5. Glow detail: ON/OFF, Reset, Done, 5 glow types (3-per-row), 4 controllers + Auto/Color/2-Color Mix
+        // 5. Glow detail: Opacity ON/OFF, Apply, 5 glow types (3-per-row), 4 controllers + Auto/Color/2-Color Mix
         composeRule.onNodeWithTag("outline_mode_card_glow").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_reset_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
 
         val gType1 = composeRule.onNodeWithTag("outline_glow_style_outer_glow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         val gType2 = composeRule.onNodeWithTag("outline_glow_style_neon_bloom").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
@@ -1762,16 +1796,26 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_glow_gradient_preview").performScrollTo().assertIsDisplayed()
 
-        // Toggling Glow OFF keeps Emboss & Shadow intact once committed via Tick
+        // Toggling Glow Opacity OFF keeps Emboss & Shadow intact once applied
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").assertTextContains("Opacity OFF")
         assertFalse("Glow draft must be OFF", vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.GLOW))
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val afterGlowOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
         assertFalse("Glow must be OFF", afterGlowOff.isEffectActive(LayerAccentMode.GLOW))
         assertTrue("Emboss must still be active after toggling Glow OFF", afterGlowOff.isEffectActive(LayerAccentMode.EMBOSS))
         assertTrue("Shadow must still be active after toggling Glow OFF", afterGlowOff.isEffectActive(LayerAccentMode.SHADOW))
+
+        // Re-opening Shadow (already applied) and tapping Opacity OFF immediately disables Shadow on object while preserving style
+        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").assertTextContains("Opacity ON").performClick()
+        composeRule.waitForIdle()
+        val afterShadowOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertFalse("Tapping Opacity OFF on an applied effect turns it OFF immediately", afterShadowOff.isEffectActive(LayerAccentMode.SHADOW))
+        assertEquals(ShadowStyleType.CLASSIC_DROP_SHADOW, afterShadowOff.shadowStyleType)
     }
 
     @Test
@@ -2053,11 +2097,11 @@ class ComposeRegressionTest {
         assertEquals(0, composeRule.onAllNodesWithText("OFF", substring = false).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("∞", substring = false).fetchSemanticsNodes().size)
 
-        // Toggle Shadow OFF -> commit via Tick
+        // Toggle Shadow Opacity OFF -> Apply
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW))
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // Re-open Shadow -> must stay OFF, and sliding Distance right preserves OFF state
@@ -2077,7 +2121,7 @@ class ComposeRegressionTest {
             "Adjusting Shadow slider while OFF must NOT auto-turn Shadow back ON",
             vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW)
         )
-        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         // 3. Turn ON max-sized Background + Shadow + Glow + Outline and commit via Tick -> selection box stays tight to text

@@ -527,8 +527,10 @@ data class LayerAccentStyle(
     ): LayerAccentStyle {
         val canon = canonicalMode(tabMode)
         if (canon == LayerAccentMode.NONE) return this
-        val seedConfigured = if (mode != LayerAccentMode.NONE && configuredEffects.isEmpty()) {
-            configuredEffects + canonicalMode(mode)
+        val seedConfigured = if (configuredEffects.isEmpty()) {
+            val initial = effectiveEnabledEffects().mapTo(LinkedHashSet()) { canonicalMode(it) }
+            if (mode != LayerAccentMode.NONE) initial.add(canonicalMode(mode))
+            initial
         } else {
             configuredEffects
         }
@@ -547,6 +549,90 @@ data class LayerAccentStyle(
                 configuredEffects = seedConfigured + canon
             )
         }
+    }
+
+    fun overlayEffectFrom(
+        source: LayerAccentStyle,
+        targetMode: LayerAccentMode
+    ): LayerAccentStyle {
+        val canon = canonicalMode(targetMode)
+        if (canon == LayerAccentMode.NONE) return this
+        val copiedParams = when (canon) {
+            LayerAccentMode.OUTLINE -> copy(
+                outlineWidth = source.outlineWidth,
+                accentColorArgb = source.accentColorArgb,
+                accentOpacity = source.accentOpacity
+            )
+            LayerAccentMode.BACKGROUND -> copy(
+                accentColorArgb = source.accentColorArgb,
+                accentOpacity = source.accentOpacity,
+                bgCornerRadius = source.bgCornerRadius,
+                bgPadding = source.bgPadding,
+                bgPaddingLeft = source.bgPaddingLeft,
+                bgPaddingRight = source.bgPaddingRight,
+                bgPaddingTop = source.bgPaddingTop,
+                bgPaddingBottom = source.bgPaddingBottom
+            )
+            LayerAccentMode.THREE_D -> copy(
+                threeDType = source.threeDType,
+                threeDColorMode = source.threeDColorMode,
+                threeDDepth = source.threeDDepth,
+                threeDAngleDeg = source.threeDAngleDeg,
+                threeDDarken = source.threeDDarken,
+                threeDColorArgb = source.threeDColorArgb,
+                threeDGradientEndArgb = source.threeDGradientEndArgb,
+                threeDOpacity = source.threeDOpacity,
+                threeDBlur = source.threeDBlur,
+                threeDPerspective = source.threeDPerspective,
+                threeDRimWidth = source.threeDRimWidth,
+                threeDRimColorArgb = source.threeDRimColorArgb
+            )
+            LayerAccentMode.EMBOSS -> copy(
+                embossType = source.embossType,
+                embossStyleType = source.embossStyleType,
+                embossColorMode = source.embossColorMode,
+                embossAngleDeg = source.embossAngleDeg,
+                embossDepth = source.embossDepth,
+                embossBevel = source.embossBevel,
+                embossSmoothness = source.embossSmoothness,
+                embossHighlightColorArgb = source.embossHighlightColorArgb,
+                embossHighlightIntensity = source.embossHighlightIntensity,
+                embossShadowColorArgb = source.embossShadowColorArgb,
+                embossShadowIntensity = source.embossShadowIntensity,
+                embossGloss = source.embossGloss,
+                embossContrast = source.embossContrast
+            )
+            LayerAccentMode.SHADOW -> copy(
+                shadowBlur = source.shadowBlur,
+                shadowDistance = source.shadowDistance,
+                shadowSpread = source.shadowSpread,
+                shadowStyleType = source.shadowStyleType,
+                shadowColorMode = source.shadowColorMode,
+                shadowAngleDeg = source.shadowAngleDeg,
+                shadowOpacity = source.shadowOpacity,
+                shadowColorArgb = source.shadowColorArgb,
+                shadowGradientEndArgb = source.shadowGradientEndArgb,
+                shadowGlowEnabled = source.shadowGlowEnabled,
+                shadowGlowColorMode = source.shadowGlowColorMode,
+                shadowGlowColorArgb = source.shadowGlowColorArgb,
+                shadowGlowGradientEndArgb = source.shadowGlowGradientEndArgb,
+                shadowGlowSize = source.shadowGlowSize,
+                shadowGlowSpread = source.shadowGlowSpread,
+                shadowPerspective = source.shadowPerspective
+            )
+            LayerAccentMode.GLOW -> copy(
+                glowStyleType = source.glowStyleType,
+                glowTabColorMode = source.glowTabColorMode,
+                glowTabColorArgb = source.glowTabColorArgb,
+                glowTabGradientEndArgb = source.glowTabGradientEndArgb,
+                glowTabIntensity = source.glowTabIntensity,
+                glowTabBlur = source.glowTabBlur,
+                glowTabSpread = source.glowTabSpread,
+                glowTabOpacity = source.glowTabOpacity
+            )
+            else -> this
+        }
+        return copiedParams.withEffectEnabled(canon, source.isEffectActive(canon)).copy(mode = canon)
     }
 
     fun resetEffectTab(

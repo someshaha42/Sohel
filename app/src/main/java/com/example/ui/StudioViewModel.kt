@@ -39,6 +39,7 @@ import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
 import com.example.model.Layer3DTransform
+import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
@@ -322,6 +323,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _outlineDraftAccents = MutableStateFlow<Map<String, LayerAccentStyle>>(emptyMap())
     val outlineDraftAccents: StateFlow<Map<String, LayerAccentStyle>> = _outlineDraftAccents.asStateFlow()
 
+    private val _activeOutlineDetailMode = MutableStateFlow<LayerAccentMode?>(null)
+    val activeOutlineDetailMode: StateFlow<LayerAccentMode?> = _activeOutlineDetailMode.asStateFlow()
+
     private val _canvasViewportSizePx = MutableStateFlow(360f to 640f)
     val canvasViewportSizePx: StateFlow<Pair<Float, Float>> = _canvasViewportSizePx.asStateFlow()
 
@@ -456,6 +460,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             else -> false
         }
         _activeToolDrawer.value = nextTab
+        if (nextTab != ToolDrawerTab.OUTLINE) {
+            _activeOutlineDetailMode.value = null
+        }
         if (nextTab == ToolDrawerTab.NONE) {
             if (selected !is TextLayer) {
                 _draftText.value = ""
@@ -468,6 +475,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         endTransformTransaction()
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
+        _activeOutlineDetailMode.value = null
         if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
             _isCornerPinMode.value = false
             restoreLocksAfterCornerPin()
@@ -844,6 +852,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _activeToolDrawer.value = ToolDrawerTab.NONE
         _isCornerPinMode.value = false
         _outlineDraftAccents.value = emptyMap()
+        _activeOutlineDetailMode.value = null
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
@@ -886,6 +895,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
         _isCornerPinMode.value = false
+        _outlineDraftAccents.value = emptyMap()
+        _activeOutlineDetailMode.value = null
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
@@ -1055,6 +1066,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _canRedo.value = redoStack.isNotEmpty()
         _document.value = prev
         _outlineDraftAccents.value = emptyMap()
+        _activeOutlineDetailMode.value = null
         triggerAutoSave(prev)
     }
 
@@ -1068,6 +1080,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _canRedo.value = redoStack.isNotEmpty()
         _document.value = next
         _outlineDraftAccents.value = emptyMap()
+        _activeOutlineDetailMode.value = null
         triggerAutoSave(next)
     }
 
@@ -1077,6 +1090,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         endTransformTransaction()
         lastAppliedCaseMode = null
         _isEditingFillMedia.value = false
+        if (layerId != _document.value.selectedLayerId) {
+            _activeOutlineDetailMode.value = null
+        }
         if (layerId == null) {
             _isCornerPinAddPointMode.value = false
             if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
@@ -2140,6 +2156,77 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun canonicalOutlineMode(mode: LayerAccentMode): LayerAccentMode = when (mode) {
+        LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
+        LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
+        else -> mode
+    }
+
+    fun openOutlineEffectDetail(
+        layerId: String,
+        mode: LayerAccentMode,
+        initializeDefaults: (LayerAccentStyle, LayerAccentMode) -> LayerAccentStyle
+    ) {
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val canon = canonicalOutlineMode(mode)
+        if (canon == LayerAccentMode.NONE) return
+        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val nextDraft = baseAccent.openEffectTab(canon) { initBase ->
+            initializeDefaults(initBase, canon)
+        }
+        _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to nextDraft)
+        _activeOutlineDetailMode.value = canon
+    }
+
+    fun closeOutlineEffectDetail() {
+        _activeOutlineDetailMode.value = null
+    }
+
+    fun toggleOutlineEffectOpacity(layerId: String, mode: LayerAccentMode) {
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val canon = canonicalOutlineMode(mode)
+        if (canon == LayerAccentMode.NONE) return
+        val baseDraft = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val nextEnabled = !baseDraft.isEffectActive(canon)
+        val updatedDraft = baseDraft.withEffectEnabled(canon, nextEnabled).copy(mode = canon)
+        _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to updatedDraft)
+        if (!nextEnabled && currentLayer.accent.isEffectActive(canon)) {
+            commitChange { doc ->
+                val topLevelInDoc = doc.layers.any { it.id == layerId }
+                doc.copy(
+                    layers = mapLayerRecursive(doc.layers, layerId) { layer ->
+                        val updated = layer.withFilterStyle(
+                            effectStyle = layer.effectStyle.copy(
+                                accent = layer.effectStyle.accent.withEffectEnabled(canon, false)
+                            )
+                        )
+                        if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
+                    }
+                )
+            }
+        }
+    }
+
+    fun applyOutlineDraftEffect(layerId: String, mode: LayerAccentMode) {
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val canon = canonicalOutlineMode(mode)
+        val draft = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val appliedAccent = currentLayer.accent.overlayEffectFrom(draft, canon)
+        commitChange { doc ->
+            val topLevelInDoc = doc.layers.any { it.id == layerId }
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
+                    val updated = layer.withFilterStyle(
+                        effectStyle = layer.effectStyle.copy(accent = appliedAccent)
+                    )
+                    if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
+                }
+            )
+        }
+        _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to draft)
+        _activeOutlineDetailMode.value = null
+    }
+
     fun updateOutlineDraft(
         layerId: String,
         transform: (LayerAccentStyle) -> LayerAccentStyle
@@ -2164,7 +2251,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             )
         }
-        _outlineDraftAccents.value = _outlineDraftAccents.value - layerId
+        _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to draft)
+        _activeOutlineDetailMode.value = null
     }
 
     fun setSelectedLayerFillColor(colorArgb: Long?, transient: Boolean = false) {
