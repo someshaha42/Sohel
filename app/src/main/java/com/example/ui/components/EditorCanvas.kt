@@ -380,7 +380,7 @@ fun EditorCanvasViewport(
                                                     gestureStarted = true
                                                     onBeginTransformTransaction()
                                                     val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
-                                                        .coerceAtLeast(48f) * targetLayer!!.scale.coerceAtLeast(0.2f)
+                                                        .coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
                                                     val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
                                                     onTransformFillMedia(
                                                         (totalPan.x / safeCanvasZ) / span,
@@ -398,11 +398,11 @@ fun EditorCanvasViewport(
                                                     if (abs(totalPan.x) >= abs(totalPan.y)) {
                                                         lockedAxis = DragAxis.HORIZONTAL
                                                         val dxCanvasPx = totalPan.x / safeCanvasZ
-                                                        onTransformLayer(targetId!!, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
+                                                        onTransformLayer(targetId, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
                                                     } else {
                                                         lockedAxis = DragAxis.VERTICAL
                                                         val dyCanvasPx = totalPan.y / safeCanvasZ
-                                                        onTransformLayer(targetId!!, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
+                                                        onTransformLayer(targetId, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
                                                     }
                                                     switchAccumPerpPx = 0f
                                                     active.consume()
@@ -415,7 +415,7 @@ fun EditorCanvasViewport(
                                             if (gestureStarted && isViewportTexturePan) {
                                                 active.consume()
                                                 val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
-                                                    .coerceAtLeast(48f) * targetLayer!!.scale.coerceAtLeast(0.2f)
+                                                    .coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
                                                 val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
                                                 onTransformFillMedia(
                                                     (delta.x / safeCanvasZ) / span,
@@ -435,7 +435,7 @@ fun EditorCanvasViewport(
                                                             if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
                                                                 lockedAxis = DragAxis.VERTICAL
                                                                 val dyCanvasPx = switchAccumPerpPx / safeCanvasZ
-                                                                onTransformLayer(targetId!!, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
+                                                                onTransformLayer(targetId, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
                                                                 switchAccumPerpPx = 0f
                                                             }
                                                         } else {
@@ -444,7 +444,7 @@ fun EditorCanvasViewport(
                                                             }
                                                             if (delta.x != 0f) {
                                                                 val dxCanvasPx = delta.x / safeCanvasZ
-                                                                onTransformLayer(targetId!!, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
+                                                                onTransformLayer(targetId, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
                                                             }
                                                         }
                                                     }
@@ -454,7 +454,7 @@ fun EditorCanvasViewport(
                                                             if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
                                                                 lockedAxis = DragAxis.HORIZONTAL
                                                                 val dxCanvasPx = switchAccumPerpPx / safeCanvasZ
-                                                                onTransformLayer(targetId!!, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
+                                                                onTransformLayer(targetId, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
                                                                 switchAccumPerpPx = 0f
                                                             }
                                                         } else {
@@ -463,7 +463,7 @@ fun EditorCanvasViewport(
                                                             }
                                                             if (delta.y != 0f) {
                                                                 val dyCanvasPx = delta.y / safeCanvasZ
-                                                                onTransformLayer(targetId!!, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
+                                                                onTransformLayer(targetId, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
                                                             }
                                                         }
                                                     }

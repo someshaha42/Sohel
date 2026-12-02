@@ -476,8 +476,6 @@ fun OutlineToolPanel(
                             onLaunchEyedropper = onLaunchEyedropper
                         )
                     }
-
-                    else -> Unit
                 }
             }
         }

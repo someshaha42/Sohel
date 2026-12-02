@@ -211,7 +211,7 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("top_pager_dot_1").assertDoesNotExist()
         composeRule.onNodeWithTag("horizontal_layer_strip").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("top_add_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("top_add_button").assertIsDisplayed()
         composeRule.onNodeWithTag("share_project_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_delete_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_lock_stretch_button").assertDoesNotExist()
