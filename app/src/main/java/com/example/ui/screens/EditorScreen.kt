@@ -232,6 +232,7 @@ fun EditorScreen(
     val pendingCropQueue by viewModel.pendingCropQueue.collectAsStateWithLifecycle()
     val isCornerPinMode by viewModel.isCornerPinMode.collectAsStateWithLifecycle()
     val isEditingFillMedia by viewModel.isEditingFillMedia.collectAsStateWithLifecycle()
+    val outlineDraftAccents by viewModel.outlineDraftAccents.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
 
     var showTopAddMenu by remember { mutableStateOf(false) }
@@ -579,6 +580,7 @@ fun EditorScreen(
         var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
         var canvasRightInRoot by remember { mutableFloatStateOf(0f) }
         var canvasTopInRoot by remember { mutableFloatStateOf(0f) }
+        var canvasBottomInRoot by remember { mutableFloatStateOf(0f) }
         var zoomBtnOffset by remember { mutableStateOf(Offset.Zero) }
         var zoomBtnDragged by remember { mutableStateOf(false) }
         var zoomBtnSize by remember { mutableStateOf(IntSize.Zero) }
@@ -628,6 +630,7 @@ fun EditorScreen(
                             val pos = coords.positionInRoot()
                             canvasRightInRoot = pos.x + coords.size.width
                             canvasTopInRoot = pos.y
+                            canvasBottomInRoot = pos.y + coords.size.height
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -954,8 +957,21 @@ fun EditorScreen(
                                             )
                                         }
                                         ToolDrawerTab.OUTLINE -> {
+                                            val draftAccent = selectedTextLayer?.id?.let { outlineDraftAccents[it] }
                                             OutlineToolPanel(
                                                 selectedTextLayer = selectedTextLayer,
+                                                draftAccent = draftAccent,
+                                                fontRenderEngine = viewModel.fontRenderEngine,
+                                                onUpdateDraftAccent = { transform ->
+                                                    selectedTextLayer?.id?.let { id ->
+                                                        viewModel.updateOutlineDraft(id, transform)
+                                                    }
+                                                },
+                                                onCommitDraftAccent = { finalAccent ->
+                                                    selectedTextLayer?.id?.let { id ->
+                                                        viewModel.commitOutlineDraft(id, finalAccent)
+                                                    }
+                                                },
                                                 onUpdateEffectStyleTransient = { transform ->
                                                     viewModel.updateSelectedLayerEffectStyle(transform, transient = true)
                                                 },
@@ -1194,15 +1210,9 @@ fun EditorScreen(
 
                                 if (dockTools.isNotEmpty()) {
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        val cols = (maxWidth / 50.dp).toInt().coerceIn(2, 6)
-                                        val maxSpareRows = if (activeToolDrawer != ToolDrawerTab.NONE) {
-                                            1
-                                        } else {
-                                            ((availH - 360.dp).coerceAtLeast(0.dp) / 60.dp).toInt().coerceIn(1, 2)
-                                        }
-                                        val neededRows = ceil(dockTools.size / cols.toFloat()).toInt().coerceAtLeast(1)
-                                        val rowsPerPage = minOf(neededRows, maxSpareRows).coerceAtLeast(1)
-                                        val pageSize = (cols * rowsPerPage).coerceAtLeast(1)
+                                        val cols = (maxWidth / 64.dp).toInt().coerceIn(2, 4)
+                                        val rowsPerPage = 1
+                                        val pageSize = cols.coerceAtLeast(1)
                                         val pages = dockTools.chunked(pageSize)
 
                                         if (pages.size <= 1) {
@@ -1214,7 +1224,17 @@ fun EditorScreen(
                                                 onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                             )
                                         } else {
-                                            val dockPagerState = rememberPagerState(pageCount = { pages.size })
+                                            val realPageCount = pages.size
+                                            val virtualCount = realPageCount * 1000
+                                            val initialVirtualPage = remember(realPageCount) {
+                                                val mid = virtualCount / 2
+                                                mid - (mid % realPageCount)
+                                            }
+                                            val dockPagerState = rememberPagerState(
+                                                initialPage = initialVirtualPage,
+                                                pageCount = { virtualCount }
+                                            )
+                                            val currentRealPage = ((dockPagerState.currentPage % realPageCount) + realPageCount) % realPageCount
                                             Column(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1225,8 +1245,9 @@ fun EditorScreen(
                                                         .fillMaxWidth()
                                                         .testTag("bottom_tool_pager")
                                                 ) { pageIdx ->
+                                                    val realPage = ((pageIdx % realPageCount) + realPageCount) % realPageCount
                                                     BottomDockPageGrid(
-                                                        pageItems = pages[pageIdx],
+                                                        pageItems = pages[realPage],
                                                         cols = cols,
                                                         rows = rowsPerPage,
                                                         holdHideEnabled = false,
@@ -1238,8 +1259,8 @@ fun EditorScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    repeat(pages.size) { dotIdx ->
-                                                        val isCur = dockPagerState.currentPage == dotIdx
+                                                    repeat(realPageCount) { dotIdx ->
+                                                        val isCur = currentRealPage == dotIdx
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(if (isCur) 7.dp else 5.dp)
@@ -1249,7 +1270,10 @@ fun EditorScreen(
                                                                     else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                                                                 )
                                                                 .clickable {
-                                                                    scope.launch { dockPagerState.animateScrollToPage(dotIdx) }
+                                                                    val delta = dotIdx - currentRealPage
+                                                                    scope.launch {
+                                                                        dockPagerState.animateScrollToPage(dockPagerState.currentPage + delta)
+                                                                    }
                                                                 }
                                                                 .testTag("bottom_pager_dot_$dotIdx")
                                                         )
@@ -1275,15 +1299,36 @@ fun EditorScreen(
                 val lH = if (layersBtnSize.height > 0) layersBtnSize.height.toFloat() else fallbackBtnPx
                 val canvasRightLocal = if (canvasRightInRoot > 0f) (canvasRightInRoot - rootOriginInRoot.x) else availWpx
                 val canvasTopLocal = (canvasTopInRoot - rootOriginInRoot.y).coerceAtLeast(0f)
+                val canvasBottomLocal = if (canvasBottomInRoot > 0f) {
+                    (canvasBottomInRoot - rootOriginInRoot.y).coerceIn(canvasTopLocal, availHpx)
+                } else availHpx
+                val availableCanvasH = (canvasBottomLocal - canvasTopLocal).coerceAtLeast(0f)
+                val stackVertically = availableCanvasH >= margin10Px * 2f + zH + gap8Px + lH
 
                 val defaultZoomPos = Offset(
                     x = (canvasRightLocal - zW - margin10Px).coerceIn(0f, (availWpx - zW).coerceAtLeast(0f)),
-                    y = (canvasTopLocal + margin10Px).coerceIn(0f, (availHpx - zH).coerceAtLeast(0f))
+                    y = (canvasTopLocal + margin10Px).coerceIn(
+                        canvasTopLocal,
+                        (canvasBottomLocal - zH - margin10Px).coerceAtLeast(canvasTopLocal)
+                    ).coerceIn(0f, (availHpx - zH).coerceAtLeast(0f))
                 )
-                val defaultLayersPos = Offset(
-                    x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
-                    y = (canvasTopLocal + margin10Px + zH + gap8Px).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
-                )
+                val defaultLayersPos = if (stackVertically) {
+                    Offset(
+                        x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
+                        y = (canvasTopLocal + margin10Px + zH + gap8Px).coerceIn(
+                            canvasTopLocal,
+                            (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
+                        ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
+                    )
+                } else {
+                    Offset(
+                        x = (canvasRightLocal - zW - margin10Px - gap8Px - lW).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
+                        y = (canvasTopLocal + margin10Px).coerceIn(
+                            canvasTopLocal,
+                            (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
+                        ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
+                    )
+                }
                 val effectiveZoomPos = if (zoomBtnDragged) {
                     Offset(
                         zoomBtnOffset.x.coerceIn(0f, (availWpx - zW).coerceAtLeast(0f)),

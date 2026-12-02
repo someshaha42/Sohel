@@ -371,6 +371,7 @@ fun PixelLabElementsPanel(
                         minValue = 0f,
                         maxValue = 36f,
                         sensitivityPerFullSwipe = 36f,
+                        horizontalInset = 6.dp,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("shape_stroke_slider")
@@ -477,6 +478,7 @@ fun PixelLabElementsPanel(
                         minValue = 4f,
                         maxValue = 64f,
                         sensitivityPerFullSwipe = 60f,
+                        horizontalInset = 6.dp,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("draw_size_slider")
@@ -1037,6 +1039,7 @@ fun PixelLabBackgroundPanel(
                         label = "Angle",
                         wrapPeriod = 360f,
                         sensitivityPerFullSwipe = 180f,
+                        horizontalInset = 6.dp,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("bg_gradient_angle_slider")

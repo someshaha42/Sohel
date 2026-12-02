@@ -527,19 +527,26 @@ data class LayerAccentStyle(
     ): LayerAccentStyle {
         val canon = canonicalMode(tabMode)
         if (canon == LayerAccentMode.NONE) return this
-        val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
-        baseActive.add(canon)
-        val seedActive = if (mode != LayerAccentMode.NONE && configuredEffects.isEmpty()) {
+        val seedConfigured = if (mode != LayerAccentMode.NONE && configuredEffects.isEmpty()) {
             configuredEffects + canonicalMode(mode)
         } else {
             configuredEffects
         }
-        val initialized = if (canon !in seedActive) initializeDefaults(this) else this
-        return initialized.setToggleFlag(canon, true).copy(
-            mode = canon,
-            enabledEffects = baseActive,
-            configuredEffects = seedActive + canon
-        )
+        val isFirstOpen = canon !in seedConfigured
+        return if (isFirstOpen) {
+            val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
+            baseActive.add(canon)
+            initializeDefaults(this).setToggleFlag(canon, true).copy(
+                mode = canon,
+                enabledEffects = baseActive,
+                configuredEffects = seedConfigured + canon
+            )
+        } else {
+            copy(
+                mode = canon,
+                configuredEffects = seedConfigured + canon
+            )
+        }
     }
 
     fun resetEffectTab(
@@ -548,9 +555,10 @@ data class LayerAccentStyle(
     ): LayerAccentStyle {
         val canon = canonicalMode(tabMode)
         if (canon == LayerAccentMode.NONE) return this
+        val wasEnabled = isEffectActive(canon)
         val baseActive = effectiveEnabledEffects().map { canonicalMode(it) }.toMutableSet()
-        baseActive.add(canon)
-        return applyDefaults(this).setToggleFlag(canon, true).copy(
+        if (wasEnabled) baseActive.add(canon) else baseActive.remove(canon)
+        return applyDefaults(this).setToggleFlag(canon, wasEnabled).copy(
             mode = canon,
             enabledEffects = baseActive,
             configuredEffects = configuredEffects + canon

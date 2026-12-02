@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ProjectEntity
@@ -316,11 +317,13 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        // Bottom bar exposes Font first, removes Edit, and has no Corner Pin / 3D / second pager page
+        // Bottom bar exposes Font first, caps at 4 icons per row with looping pager, and omits Edit/Corner Pin/3D
         composeRule.onNodeWithTag("bottom_tool_edit_text").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_pager").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_pager").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_corner_pin").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_3d").assertDoesNotExist()
 
@@ -1036,15 +1039,27 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Outline Tab shows Outline and Background modes and updates model + opens detail controls
+        // 1. Outline Tab shows Outline and Background modes; edits stage in draft + live preview and apply to canvas on Tick
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        val afterSelect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(LayerAccentMode.OUTLINE, afterSelect.accent.mode)
+        composeRule.onNodeWithTag("outline_effect_preview").assertIsDisplayed()
+        assertEquals(LayerAccentMode.OUTLINE, vm.outlineDraftAccents.value[textId]?.mode)
+        assertEquals(
+            "Canvas layer must remain unmodified until Tick",
+            LayerAccentMode.NONE,
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.mode
+        )
         composeRule.onNodeWithTag("outline_thickness_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_mode_card_background").assertExists()
+        val afterSelect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(LayerAccentMode.OUTLINE, afterSelect.accent.mode)
+
         composeRule.onNodeWithTag("outline_mode_card_background").performClick()
+        composeRule.waitForIdle()
+        assertEquals(LayerAccentMode.BACKGROUND, vm.outlineDraftAccents.value[textId]?.mode)
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val afterBgSelect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
         assertEquals(LayerAccentMode.BACKGROUND, afterBgSelect.accent.mode)
@@ -1193,12 +1208,15 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
         composeRule.onNodeWithTag("three_d_floating_panel").assertDoesNotExist()
 
-        // Text options keep Font/Color/Format/Outline/Spacing and remove Line Space & Position
+        // Text options keep Font/Color/Format/Outline on page 1, Spacing/Texture on page 2 (4-per-row dock), and remove Line Space & Position
         composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_pager_dot_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_line_spacing").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_position").assertDoesNotExist()
     }
@@ -1297,8 +1315,9 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_mode_card_outline").performClick()
         composeRule.waitForIdle()
 
-        val outlineLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(0f, outlineLayer.accent.outlineWidth, 0.001f)
+        val outlineDraft = vm.outlineDraftAccents.value[textId]!!
+        assertEquals(0f, outlineDraft.outlineWidth, 0.001f)
+        composeRule.onNodeWithTag("outline_effect_preview").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_thickness_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_color_eyedropper").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_color_palette").performScrollTo().assertIsDisplayed()
@@ -1314,9 +1333,9 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_mode_card_background").performClick()
         composeRule.waitForIdle()
 
-        val bgLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(14f, bgLayer.accent.bgCornerRadius, 0.001f)
-        assertEquals(12f, bgLayer.accent.bgPadding, 0.001f)
+        val bgDraft = vm.outlineDraftAccents.value[textId]!!
+        assertEquals(14f, bgDraft.bgCornerRadius, 0.001f)
+        assertEquals(12f, bgDraft.bgPadding, 0.001f)
         composeRule.onNodeWithTag("outline_bg_radius_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_bg_size_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_bg_size_reset_button").performScrollTo().assertIsDisplayed()
@@ -1327,15 +1346,15 @@ class ComposeRegressionTest {
         // Only ONE Reset button (strictly beside Size)
         assertEquals(1, composeRule.onAllNodesWithText("Reset").fetchSemanticsNodes().size)
 
-        // Expanding Background Size larger works, shrinking leftward reaches tight 0f hug (< 12f), and Reset restores 12f
+        // Expanding Background Size larger works, shrinking leftward reaches tight 0f hug (< 12f), and Reset restores 12f (staged in draft until Tick)
         composeRule.onNodeWithTag("outline_bg_size_slider").performTouchInput {
             down(center)
             moveBy(Offset(90f, 0f))
             up()
         }
         composeRule.waitForIdle()
-        val enlargedBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Background Size slider must expand bgPadding beyond default 12f (was ${enlargedBg.accent.bgPadding})", enlargedBg.accent.bgPadding > 20f)
+        val enlargedBg = vm.outlineDraftAccents.value[textId]!!
+        assertTrue("Background Size slider must expand bgPadding beyond default 12f (was ${enlargedBg.bgPadding})", enlargedBg.bgPadding > 20f)
 
         composeRule.onNodeWithTag("outline_bg_size_slider").performScrollTo().performTouchInput {
             down(center)
@@ -1343,38 +1362,40 @@ class ComposeRegressionTest {
             up()
         }
         composeRule.waitForIdle()
-        val minBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Background Size must shrink below default 12f (was ${minBg.accent.bgPadding})", minBg.accent.bgPadding < 12f)
-        assertEquals(0f, minBg.accent.bgPadding, 1.5f)
+        val minBg = vm.outlineDraftAccents.value[textId]!!
+        assertTrue("Background Size must shrink below default 12f (was ${minBg.bgPadding})", minBg.bgPadding < 12f)
+        assertEquals(0f, minBg.bgPadding, 1.5f)
 
         composeRule.onNodeWithTag("outline_bg_size_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        val resetBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(12f, resetBg.accent.bgPadding, 0.001f)
+        val resetBg = vm.outlineDraftAccents.value[textId]!!
+        assertEquals(12f, resetBg.bgPadding, 0.001f)
 
-        // Adjusting Radius preserves Size (does not wipe or increase bgPadding)
+        // Adjusting Radius preserves Size (does not wipe or increase bgPadding), commits on Tick
         composeRule.onNodeWithTag("outline_bg_radius_slider").performScrollTo().performTouchInput {
             down(center)
             moveBy(Offset(50f, 0f))
             up()
         }
         composeRule.waitForIdle()
-        val afterRadiusBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Radius slider must update bgCornerRadius", afterRadiusBg.accent.bgCornerRadius > 14f)
-        assertEquals(12f, afterRadiusBg.accent.bgPadding, 0.001f)
-
-        // Back to Outline mode list, open 3D option and verify type/depth/angle/darken/color+gradient controls
-        composeRule.onNodeWithTag("outline_detail_back_button").performScrollTo().performClick()
+        val afterRadiusBg = vm.outlineDraftAccents.value[textId]!!
+        assertTrue("Radius slider must update bgCornerRadius", afterRadiusBg.bgCornerRadius > 14f)
+        assertEquals(12f, afterRadiusBg.bgPadding, 0.001f)
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
+        val committedBg = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Radius slider change commits on Tick", committedBg.accent.bgCornerRadius > 14f)
+
+        // Open 3D option and verify type/depth/angle/darken/color+gradient controls in draft + commit on Tick
         composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        val threeDLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(LayerAccentMode.THREE_D, threeDLayer.accent.mode)
-        composeRule.onNodeWithTag("outline_3d_type_extrude").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_3d_type_perspective").performScrollTo().performClick()
+        assertEquals(LayerAccentMode.THREE_D, vm.outlineDraftAccents.value[textId]?.mode)
+        composeRule.onNodeWithTag("outline_3d_depth_slider").performScrollTo()
         composeRule.waitForIdle()
-        val perspLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(com.example.model.ThreeDStyleType.PERSPECTIVE, perspLayer.accent.threeDType)
+        composeRule.onNodeWithTag("outline_3d_type_extrude").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_3d_type_perspective").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.model.ThreeDStyleType.PERSPECTIVE, vm.outlineDraftAccents.value[textId]?.threeDType)
         composeRule.onNodeWithTag("outline_3d_depth_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_3d_angle_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_3d_darken_slider").performScrollTo().assertIsDisplayed()
@@ -1389,8 +1410,11 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_3d_rim_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_3d_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        val reset3d = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(com.example.model.ThreeDStyleType.EXTRUDE, reset3d.accent.threeDType)
+        assertEquals(com.example.model.ThreeDStyleType.EXTRUDE, vm.outlineDraftAccents.value[textId]?.threeDType)
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val committed3d = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(com.example.model.ThreeDStyleType.EXTRUDE, committed3d.accent.threeDType)
 
         // Ensure checkerboard grid is never rendered on Editor canvas
         assertFalse(vm.document.value.background.checkerboardPreviewEnabled)
@@ -1636,7 +1660,12 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(
             EmbossType.TYPE_2,
-            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossType
+            vm.outlineDraftAccents.value[textId]?.embossType
+        )
+        assertFalse(
+            "Emboss change stays staged in draft until Tick",
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer)
+                .accent.isEffectActive(LayerAccentMode.EMBOSS)
         )
 
         composeRule.onNodeWithTag("outline_emboss_depth_slider").performScrollTo().assertIsDisplayed()
@@ -1654,6 +1683,10 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_emboss_colormode_gradient").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
+        assertEquals(
+            EmbossType.TYPE_2,
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossType
+        )
 
         // 3. Shadow detail: ON/OFF, Reset, Done, 5 types (3-per-row), 6 common controls (Direction, Distance, Blur, Opacity, Spread, Color)
         composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
@@ -1675,7 +1708,7 @@ class ComposeRegressionTest {
         )
         assertEquals(
             ShadowStyleType.CLASSIC_DROP_SHADOW,
-            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.shadowStyleType
+            vm.outlineDraftAccents.value[textId]?.shadowStyleType
         )
         composeRule.onNodeWithTag("outline_shadow_direction_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_shadow_distance_slider").performScrollTo().assertIsDisplayed()
@@ -1690,7 +1723,7 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 4. Simultaneous multi-effect check: Emboss + Shadow must both stay active after configuring Shadow
+        // 4. Simultaneous multi-effect check: Emboss + Shadow must both stay active after committing Shadow
         val combinedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
         assertTrue("3D Emboss must remain active when Shadow is also enabled", combinedAccent.isEffectActive(LayerAccentMode.EMBOSS))
         assertTrue("Shadow must remain active", combinedAccent.isEffectActive(LayerAccentMode.SHADOW))
@@ -1717,7 +1750,7 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(
             GlowStyleType.SHINE_RAYS,
-            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.glowStyleType
+            vm.outlineDraftAccents.value[textId]?.glowStyleType
         )
         composeRule.onNodeWithTag("outline_glow_intensity_slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("outline_glow_blur_slider").performScrollTo().assertIsDisplayed()
@@ -1729,8 +1762,11 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_glow_gradient_preview").performScrollTo().assertIsDisplayed()
 
-        // Toggling Glow OFF keeps Emboss & Shadow intact
+        // Toggling Glow OFF keeps Emboss & Shadow intact once committed via Tick
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse("Glow draft must be OFF", vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.GLOW))
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         val afterGlowOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
         assertFalse("Glow must be OFF", afterGlowOff.isEffectActive(LayerAccentMode.GLOW))
@@ -1893,11 +1929,13 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(1f, StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!.fillStyle.fillMediaScale, 0.01f)
 
-        // 2. Select Text layer -> bottom_tool_texture visible for Text too & applies texture
+        // 2. Select Text layer -> page 2 bottom_tool_texture visible for Text too & applies texture
         composeRule.runOnUiThread {
             vm.closeToolDrawer()
             vm.selectLayer(textId)
         }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_pager_dot_1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed().performClick()
         composeRule.runOnUiThread { vm.applyFillMediaFromUri(Uri.fromFile(texFile)) }
@@ -1980,6 +2018,127 @@ class ComposeRegressionTest {
         composeRule.runOnUiThread { vm.onCanvasLayerTapped(photoId) }
         composeRule.waitForIdle()
         assertEquals(null, vm.document.value.selectedLayerId)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun outlinePreservesToggleStateAndLocksSelectionBoundsWhileFormatFlipVWorksAndBottomDockLoops() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        val textId = vm.addTextLayer("BOUNDS CHECK")!!
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Capture tight selection bounds BEFORE any effects
+        val boundsInitial = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
+        val initialW = (boundsInitial.right - boundsInitial.left).value
+        val initialH = (boundsInitial.bottom - boundsInitial.top).value
+
+        // 2. Open Outline -> Shadow, turn OFF, adjust type, leave & re-enter -> stays OFF, sliders show 0%-100% without OFF/∞
+        composeRule.onNodeWithTag("bottom_tool_outline").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithText("OFF", substring = false).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("∞", substring = false).fetchSemanticsNodes().size)
+
+        // Toggle Shadow OFF -> commit via Tick
+        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW))
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Re-open Shadow -> must stay OFF, and sliding Distance right preserves OFF state
+        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(
+            "Re-entering Shadow must preserve user's OFF toggle",
+            vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW)
+        )
+        composeRule.onNodeWithTag("outline_shadow_distance_slider").performScrollTo().performTouchInput {
+            down(center)
+            moveBy(Offset(80f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertFalse(
+            "Adjusting Shadow slider while OFF must NOT auto-turn Shadow back ON",
+            vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW)
+        )
+        composeRule.onNodeWithTag("outline_detail_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // 3. Turn ON max-sized Background + Shadow + Glow + Outline and commit via Tick -> selection box stays tight to text
+        composeRule.runOnUiThread {
+            vm.updateOutlineDraft(textId) { base ->
+                base.copy(
+                    mode = LayerAccentMode.SHADOW,
+                    enabledEffects = setOf(
+                        LayerAccentMode.OUTLINE,
+                        LayerAccentMode.BACKGROUND,
+                        LayerAccentMode.SHADOW,
+                        LayerAccentMode.GLOW
+                    ),
+                    configuredEffects = setOf(
+                        LayerAccentMode.OUTLINE,
+                        LayerAccentMode.BACKGROUND,
+                        LayerAccentMode.SHADOW,
+                        LayerAccentMode.GLOW
+                    ),
+                    outlineWidth = 28f,
+                    bgPadding = 48f,
+                    shadowDistance = 100f,
+                    shadowBlur = 50f,
+                    glowTabBlur = 65f,
+                    glowTabSpread = 100f
+                )
+            }
+            vm.commitOutlineDraft(textId)
+            vm.closeToolDrawer()
+        }
+        composeRule.waitForIdle()
+        val boundsWithEffects = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
+        val effectW = (boundsWithEffects.right - boundsWithEffects.left).value
+        val effectH = (boundsWithEffects.bottom - boundsWithEffects.top).value
+        assertEquals("Selection box width must not grow when Outline/BG/Shadow/Glow increase", initialW, effectW, 1.5f)
+        assertEquals("Selection box height must not grow when Outline/BG/Shadow/Glow increase", initialH, effectH, 1.5f)
+
+        // 4. Format tab Flip V toggles flipVertical cleanly on TextLayer
+        composeRule.onNodeWithTag("bottom_tool_format").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("format_flip_v_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue((StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).flipVertical)
+        composeRule.onNodeWithTag("format_flip_v_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse((StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).flipVertical)
+        composeRule.runOnUiThread { vm.closeToolDrawer() }
+        composeRule.waitForIdle()
+
+        // 5. Bottom dock caps at 4 icons per page and supports looping swipe in both directions
+        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+        // Swiping right from Page 0 loops back to Page 1 (Spacing + Texture)
+        composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
+        // Swiping right again wraps cleanly back to Page 0 (Font + Outline)
+        composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
     }
 }
 

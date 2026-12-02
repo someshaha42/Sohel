@@ -45,13 +45,13 @@ object GlowRenderer {
         val safeScale = effectScale.coerceAtLeast(0.2f)
         val intFactor = (intensity.coerceIn(0f, 100f) / 100f)
         val spreadRatio = spread.coerceIn(0f, 100f) / 100f
-        val blurBase = (blur.coerceIn(1f, 100f) * 0.72f * safeScale) * (0.7f + intFactor * 0.55f)
-        val spreadPx = spreadRatio * (18f * safeScale)
+        val blurBase = (blur.coerceIn(0f, 100f) * 0.65f * safeScale) * (0.65f + intFactor * 0.45f)
+        val spreadPx = spreadRatio * (15f * safeScale)
         return when (styleType) {
-            GlowStyleType.OUTER_GLOW -> spreadPx + blurBase * 1.45f + 10f * safeScale
-            GlowStyleType.NEON_BLOOM -> spreadPx * 1.1f + blurBase * 1.65f + 12f * safeScale
-            GlowStyleType.EDGE_RIM -> spreadPx * 0.85f + blurBase * 1.35f + 10f * safeScale
-            GlowStyleType.SHINE_RAYS -> spreadPx * 1.5f + blurBase * 1.35f + 26f * safeScale
+            GlowStyleType.OUTER_GLOW -> spreadPx + blurBase * 1.35f + 8f * safeScale
+            GlowStyleType.NEON_BLOOM -> spreadPx * 1.05f + blurBase * 1.45f + 10f * safeScale
+            GlowStyleType.EDGE_RIM -> spreadPx * 0.85f + blurBase * 1.25f + 8f * safeScale
+            GlowStyleType.SHINE_RAYS -> spreadPx * 1.25f + blurBase * 1.25f + 18f * safeScale
             GlowStyleType.INNER_GLOW -> 2f * safeScale
         }
     }
@@ -124,12 +124,12 @@ object GlowRenderer {
         val safeScale = effectScale.coerceAtLeast(0.2f)
         val intFrac = (intensity.coerceIn(0f, 100f) / 100f)
         val opFrac = opacity.coerceIn(0f, 1f)
-        val masterAlpha = (opFrac * (0.28f + intFrac * 0.72f) * 255f).roundToInt().coerceIn(0, 255)
+        val masterAlpha = (opFrac * intFrac * 255f).roundToInt().coerceIn(0, 255)
         if (masterAlpha <= 0) return
 
         val spreadRatio = spread.coerceIn(0f, 100f) / 100f
-        val blurPx = (blur.coerceIn(1f, 100f) * 0.72f * safeScale).coerceIn(1.5f, 120f)
-        val spreadRadiusPx = spreadRatio * 14f * safeScale
+        val blurPx = (blur.coerceIn(0f, 100f) * 0.65f * safeScale).coerceIn(0.8f, 90f)
+        val spreadRadiusPx = spreadRatio * 12f * safeScale
         val (c1, c2) = resolveColors(colorMode, primaryColorArgb, secondaryColorArgb, autoSeedRgb)
 
         val wF = contentW.toFloat()
@@ -269,7 +269,7 @@ object GlowRenderer {
                 GlowStyleType.SHINE_RAYS -> {
                     val cx = drawLeft + wF * 0.5f
                     val cy = drawTop + hF * 0.5f
-                    val maxBoost = 0.22f + spreadRatio * 0.52f + intFrac * 0.25f
+                    val maxBoost = 0.12f + spreadRatio * 0.34f + intFrac * 0.16f
                     val raySteps = 12
                     val rayBlur = (blurPx * 0.55f + 2f * safeScale).coerceIn(1.5f, 65f)
                     val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -334,11 +334,11 @@ object GlowRenderer {
         val safeScale = effectScale.coerceAtLeast(0.2f)
         val intFrac = (intensity.coerceIn(0f, 100f) / 100f)
         val opFrac = opacity.coerceIn(0f, 1f)
-        val innerAlpha = (opFrac * (0.28f + intFrac * 0.72f) * 255f).roundToInt().coerceIn(0, 255)
+        val innerAlpha = (opFrac * intFrac * 255f).roundToInt().coerceIn(0, 255)
         if (innerAlpha <= 0) return
 
         val spreadRatio = spread.coerceIn(0f, 100f) / 100f
-        val blurPx = (blur.coerceIn(1f, 100f) * 0.45f * safeScale + 1.5f * safeScale).coerceIn(1.5f, 80f)
+        val blurPx = (blur.coerceIn(0f, 100f) * 0.45f * safeScale + 1.0f * safeScale).coerceIn(1.0f, 70f)
         val (rawC1, c2) = resolveColors(colorMode, primaryColorArgb, secondaryColorArgb, autoSeedRgb)
         val c1 = if (colorMode == ShadowColorMode.AUTO) ColorUtils.blendARGB(rawC1, Color.WHITE, 0.45f) else rawC1
 

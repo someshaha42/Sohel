@@ -591,6 +591,33 @@ class FontRenderEngine(private val context: Context) {
         )
     }
 
+    /**
+     * Measures tight un-padded glyph bounds excluding Outline, Background, 3D, Emboss, Shadow, and Glow padding
+     * so selection bounding boxes stay fitted strictly to the text object itself.
+     */
+    fun measureTightTextBounds(
+        layer: TextLayer,
+        effectiveFontSizePx: Float,
+        maxWidthPx: Float,
+        emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+        appEmojiFontId: String? = null,
+        exactWrapWidthPx: Float? = null
+    ): MeasuredTextBounds {
+        val metrics = computeTextInkMetrics(
+            layer = layer,
+            effectiveFontSizePx = effectiveFontSizePx,
+            maxWidthPx = maxWidthPx,
+            emojiSourceMode = emojiSourceMode,
+            appEmojiFontId = appEmojiFontId,
+            exactWrapWidthPx = exactWrapWidthPx
+        )
+        val basePadH = if (layer.isItalic) effectiveFontSizePx * 0.14f else 0f
+        return MeasuredTextBounds(
+            widthPx = (metrics.inkWidth + basePadH).coerceIn(24f, maxWidthPx.coerceAtLeast(24f)),
+            heightPx = metrics.inkHeight.coerceAtLeast(24f)
+        )
+    }
+
     fun drawTextLayerOnCanvas(
         canvas: Canvas,
         layer: TextLayer,

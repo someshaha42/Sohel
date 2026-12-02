@@ -39,6 +39,7 @@ import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
 import com.example.model.Layer3DTransform
+import com.example.model.LayerAccentStyle
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
@@ -317,6 +318,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isEditingFillMedia = MutableStateFlow(false)
     val isEditingFillMedia: StateFlow<Boolean> = _isEditingFillMedia.asStateFlow()
+
+    private val _outlineDraftAccents = MutableStateFlow<Map<String, LayerAccentStyle>>(emptyMap())
+    val outlineDraftAccents: StateFlow<Map<String, LayerAccentStyle>> = _outlineDraftAccents.asStateFlow()
 
     private val _canvasViewportSizePx = MutableStateFlow(360f to 640f)
     val canvasViewportSizePx: StateFlow<Pair<Float, Float>> = _canvasViewportSizePx.asStateFlow()
@@ -664,7 +668,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun applyEyedropperColor(argbInt: Int) {
         val opaqueLong = (argbInt.toLong() and 0xFFFFFFFFL) or 0xFF000000L
-        when (_eyedropperTarget.value) {
+        val currentTarget = _eyedropperTarget.value
+        val selId = _document.value.selectedLayerId
+        when (currentTarget) {
             EyedropperTarget.SELECTED_LAYER -> {
                 applyColorToSelectedLayer(opaqueLong)
             }
@@ -687,55 +693,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             EyedropperTarget.FILTER_FILL -> {
                 setSelectedLayerFillColor(opaqueLong)
             }
-            EyedropperTarget.FILTER_ACCENT -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(accentColorArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.OUTLINE_3D_COLOR -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(threeDColorArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.OUTLINE_3D_GRADIENT_END -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(threeDGradientEndArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.OUTLINE_3D_RIM -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(threeDRimColorArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.EMBOSS_HIGHLIGHT -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(embossHighlightColorArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.EMBOSS_SHADOW -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(embossShadowColorArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.SHADOW_COLOR_1 -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(shadowColorArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.SHADOW_COLOR_2 -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(shadowGradientEndArgb = opaqueLong))
-                })
-            }
-            EyedropperTarget.GLOW_COLOR_1 -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(glowTabColorArgb = opaqueLong))
-                })
-            }
+            EyedropperTarget.FILTER_ACCENT,
+            EyedropperTarget.OUTLINE_3D_COLOR,
+            EyedropperTarget.OUTLINE_3D_GRADIENT_END,
+            EyedropperTarget.OUTLINE_3D_RIM,
+            EyedropperTarget.EMBOSS_HIGHLIGHT,
+            EyedropperTarget.EMBOSS_SHADOW,
+            EyedropperTarget.SHADOW_COLOR_1,
+            EyedropperTarget.SHADOW_COLOR_2,
+            EyedropperTarget.GLOW_COLOR_1,
             EyedropperTarget.GLOW_COLOR_2 -> {
-                updateSelectedLayerEffectStyle({ eff ->
-                    eff.copy(accent = eff.accent.copy(glowTabGradientEndArgb = opaqueLong))
-                })
+                fun updateAccentColor(accent: LayerAccentStyle): LayerAccentStyle = when (currentTarget) {
+                    EyedropperTarget.FILTER_ACCENT -> accent.copy(accentColorArgb = opaqueLong)
+                    EyedropperTarget.OUTLINE_3D_COLOR -> accent.copy(threeDColorArgb = opaqueLong)
+                    EyedropperTarget.OUTLINE_3D_GRADIENT_END -> accent.copy(threeDGradientEndArgb = opaqueLong)
+                    EyedropperTarget.OUTLINE_3D_RIM -> accent.copy(threeDRimColorArgb = opaqueLong)
+                    EyedropperTarget.EMBOSS_HIGHLIGHT -> accent.copy(embossHighlightColorArgb = opaqueLong)
+                    EyedropperTarget.EMBOSS_SHADOW -> accent.copy(embossShadowColorArgb = opaqueLong)
+                    EyedropperTarget.SHADOW_COLOR_1 -> accent.copy(shadowColorArgb = opaqueLong)
+                    EyedropperTarget.SHADOW_COLOR_2 -> accent.copy(shadowGradientEndArgb = opaqueLong)
+                    EyedropperTarget.GLOW_COLOR_1 -> accent.copy(glowTabColorArgb = opaqueLong)
+                    EyedropperTarget.GLOW_COLOR_2 -> accent.copy(glowTabGradientEndArgb = opaqueLong)
+                    else -> accent
+                }
+                if (_activeToolDrawer.value == ToolDrawerTab.OUTLINE && selId != null) {
+                    updateOutlineDraft(selId, ::updateAccentColor)
+                } else {
+                    updateSelectedLayerEffectStyle({ eff -> eff.copy(accent = updateAccentColor(eff.accent)) })
+                }
             }
             EyedropperTarget.NONE -> Unit
         }
@@ -858,6 +843,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
         _isCornerPinMode.value = false
+        _outlineDraftAccents.value = emptyMap()
         _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
@@ -1068,6 +1054,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _canUndo.value = undoStack.isNotEmpty()
         _canRedo.value = redoStack.isNotEmpty()
         _document.value = prev
+        _outlineDraftAccents.value = emptyMap()
         triggerAutoSave(prev)
     }
 
@@ -1080,6 +1067,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _canUndo.value = undoStack.isNotEmpty()
         _canRedo.value = redoStack.isNotEmpty()
         _document.value = next
+        _outlineDraftAccents.value = emptyMap()
         triggerAutoSave(next)
     }
 
@@ -2152,6 +2140,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateOutlineDraft(
+        layerId: String,
+        transform: (LayerAccentStyle) -> LayerAccentStyle
+    ) {
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val nextAccent = transform(baseAccent)
+        _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to nextAccent)
+    }
+
+    fun commitOutlineDraft(
+        layerId: String,
+        overrideAccent: LayerAccentStyle? = null
+    ) {
+        val draft = overrideAccent ?: _outlineDraftAccents.value[layerId] ?: return
+        commitChange { doc ->
+            val topLevelInDoc = doc.layers.any { it.id == layerId }
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
+                    val updated = layer.withFilterStyle(effectStyle = layer.effectStyle.copy(accent = draft))
+                    if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
+                }
+            )
+        }
+        _outlineDraftAccents.value = _outlineDraftAccents.value - layerId
+    }
+
     fun setSelectedLayerFillColor(colorArgb: Long?, transient: Boolean = false) {
         val selId = _document.value.selectedLayerId ?: return
         if (transient) {
@@ -2536,7 +2551,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     appEmojiFontId = doc.appEmojiFontId,
                     exactWrapWidthPx = exactWrapPx
                 )
-                measured.widthPx.coerceAtLeast(24f) to measured.heightPx.coerceAtLeast(24f)
+                val bw = measured.widthPx.coerceAtLeast(24f)
+                val bh = measured.heightPx.coerceAtLeast(24f)
+                val tight = fontRenderEngine.measureTightTextBounds(
+                    layer = target,
+                    effectiveFontSizePx = effPx,
+                    maxWidthPx = maxBoxW,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    exactWrapWidthPx = exactWrapPx
+                )
+                val insetX = ((bw - tight.widthPx.coerceAtMost(bw)) * 0.5f / bw).coerceIn(0f, 0.49f)
+                val insetY = ((bh - tight.heightPx.coerceAtMost(bh)) * 0.5f / bh).coerceIn(0f, 0.49f)
+                contentNorm = RectF(insetX, insetY, 1f - insetX, 1f - insetY)
+                bw to bh
             }
             is GroupLayer -> {
                 val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
@@ -2750,7 +2778,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     appEmojiFontId = doc.appEmojiFontId,
                     exactWrapWidthPx = exactWrapPx
                 )
-                measured.widthPx.coerceAtLeast(4f) to measured.heightPx.coerceAtLeast(4f)
+                val bw = measured.widthPx.coerceAtLeast(4f)
+                val bh = measured.heightPx.coerceAtLeast(4f)
+                val tight = fontRenderEngine.measureTightTextBounds(
+                    layer = target,
+                    effectiveFontSizePx = effPx,
+                    maxWidthPx = maxBoxW,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    exactWrapWidthPx = exactWrapPx
+                )
+                val insetX = ((bw - tight.widthPx.coerceAtMost(bw)) * 0.5f / bw).coerceIn(0f, 0.49f)
+                val insetY = ((bh - tight.heightPx.coerceAtMost(bh)) * 0.5f / bh).coerceIn(0f, 0.49f)
+                contentNorm = RectF(insetX, insetY, 1f - insetX, 1f - insetY)
+                bw to bh
             }
             is GroupLayer -> {
                 val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)

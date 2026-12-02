@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -46,9 +50,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.fonts.FontRenderEngine
 import com.example.model.EmbossType
 import com.example.model.GlowStyleType
 import com.example.model.LayerAccentMode
@@ -74,6 +81,7 @@ import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
+import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.abs
@@ -107,6 +115,10 @@ private enum class OutlinePaletteTarget {
 @Composable
 fun OutlineToolPanel(
     selectedTextLayer: TextLayer?,
+    draftAccent: LayerAccentStyle? = null,
+    fontRenderEngine: FontRenderEngine? = null,
+    onUpdateDraftAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit = {},
+    onCommitDraftAccent: (LayerAccentStyle) -> Unit = {},
     onUpdateEffectStyleTransient: ((LayerEffectStyle) -> LayerEffectStyle) -> Unit,
     onEndTransaction: () -> Unit,
     onLaunchEyedropper: (EyedropperTarget) -> Unit
@@ -127,7 +139,22 @@ fun OutlineToolPanel(
         return
     }
 
-    val currentAccent = selectedTextLayer.accent
+    val stageAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit = { updater ->
+        if (fontRenderEngine != null) {
+            onUpdateDraftAccent(updater)
+        } else {
+            onUpdateEffectStyleTransient { prev -> prev.copy(accent = updater(prev.accent)) }
+        }
+    }
+    val commitAccent: (LayerAccentStyle) -> Unit = { finalAccent ->
+        if (fontRenderEngine != null) {
+            onCommitDraftAccent(finalAccent)
+        } else {
+            onEndTransaction()
+        }
+    }
+
+    val currentAccent = draftAccent ?: selectedTextLayer.accent
     val activeUiMode = when (currentAccent.mode) {
         LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
         LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
@@ -169,14 +196,11 @@ fun OutlineToolPanel(
                                 mode = mode,
                                 selected = isSelected,
                                 onClick = {
-                                    onUpdateEffectStyleTransient { prev ->
-                                        prev.copy(
-                                            accent = prev.accent.openEffectTab(mode) { base ->
-                                                applyTabDefaults(base, mode)
-                                            }
-                                        )
+                                    stageAccent { base ->
+                                        base.openEffectTab(mode) { initBase ->
+                                            applyTabDefaults(initBase, mode)
+                                        }
                                     }
-                                    onEndTransaction()
                                     isEditingDetail = true
                                 },
                                 modifier = Modifier.weight(1f)
@@ -240,23 +264,17 @@ fun OutlineToolPanel(
                             enabled = isCurrentModeEnabled,
                             tag = "outline_effect_toggle_switch",
                             onToggle = {
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = prev.accent.withEffectEnabled(activeUiMode, !isCurrentModeEnabled))
-                                }
-                                onEndTransaction()
+                                stageAccent { it.withEffectEnabled(activeUiMode, !isCurrentModeEnabled) }
                             }
                         )
 
                         IconButton(
                             onClick = {
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = prev.accent.resetEffectTab(activeUiMode) { base ->
-                                            applyTabDefaults(base, activeUiMode)
-                                        }
-                                    )
+                                stageAccent { base ->
+                                    base.resetEffectTab(activeUiMode) { resetBase ->
+                                        applyTabDefaults(resetBase, activeUiMode)
+                                    }
                                 }
-                                onEndTransaction()
                             },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -270,7 +288,7 @@ fun OutlineToolPanel(
 
                         IconButton(
                             onClick = {
-                                onEndTransaction()
+                                commitAccent(currentAccent)
                                 isEditingDetail = false
                             },
                             modifier = Modifier
@@ -285,25 +303,30 @@ fun OutlineToolPanel(
                     }
                 }
 
+                // Live Preview inside Outline Tab (stages all changes cleanly before tapping Tick ✓)
+                OutlineLivePreviewStrip(
+                    selectedTextLayer = selectedTextLayer,
+                    previewAccent = currentAccent,
+                    activeUiMode = activeUiMode,
+                    fontRenderEngine = fontRenderEngine
+                )
+
                 when (activeUiMode) {
                     LayerAccentMode.OUTLINE -> {
                         SmoothHorizontalSliderRow(
                             label = "Thickness",
-                            value = currentAccent.outlineWidth.coerceAtLeast(0f),
+                            value = currentAccent.outlineWidth.coerceIn(0f, 28f),
+                            maxValue = 28f,
                             sliderTag = "outline_thickness_slider",
                             onValueChange = { w ->
-                                onUpdateEffectStyleTransient { prev ->
+                                stageAccent { prev ->
                                     prev.copy(
-                                        accent = prev.accent
-                                            .withEffectEnabled(LayerAccentMode.OUTLINE, true)
-                                            .copy(
-                                                mode = LayerAccentMode.OUTLINE,
-                                                outlineWidth = w.coerceAtLeast(0f)
-                                            )
+                                        mode = LayerAccentMode.OUTLINE,
+                                        outlineWidth = w.coerceIn(0f, 28f)
                                     )
                                 }
                             },
-                            onCommit = onEndTransaction
+                            onCommit = {}
                         )
 
                         Text(
@@ -317,10 +340,7 @@ fun OutlineToolPanel(
                             onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.ACCENT },
                             onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.FILTER_ACCENT) },
                             onSelectColor = { c ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = prev.accent.copy(accentColorArgb = c))
-                                }
-                                onEndTransaction()
+                                stageAccent { it.copy(accentColorArgb = c) }
                             }
                         )
                     }
@@ -328,64 +348,52 @@ fun OutlineToolPanel(
                     LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> {
                         SmoothHorizontalSliderRow(
                             label = "Radius",
-                            value = currentAccent.bgCornerRadius.coerceAtLeast(0f),
+                            value = currentAccent.bgCornerRadius.coerceIn(0f, 48f),
+                            maxValue = 48f,
                             sliderTag = "outline_bg_radius_slider",
                             onValueChange = { r ->
-                                onUpdateEffectStyleTransient { prev ->
+                                stageAccent { prev ->
                                     prev.copy(
-                                        accent = prev.accent
-                                            .withEffectEnabled(LayerAccentMode.BACKGROUND, true)
-                                            .copy(
-                                                mode = LayerAccentMode.BACKGROUND,
-                                                bgCornerRadius = r.coerceAtLeast(0f),
-                                                bgPadding = prev.accent.bgPadding.coerceAtLeast(0f),
-                                                bgPaddingLeft = null,
-                                                bgPaddingRight = null,
-                                                bgPaddingTop = null,
-                                                bgPaddingBottom = null
-                                            )
+                                        mode = LayerAccentMode.BACKGROUND,
+                                        bgCornerRadius = r.coerceIn(0f, 48f),
+                                        bgPadding = prev.bgPadding.coerceIn(0f, 48f),
+                                        bgPaddingLeft = null,
+                                        bgPaddingRight = null,
+                                        bgPaddingTop = null,
+                                        bgPaddingBottom = null
                                     )
                                 }
                             },
-                            onCommit = onEndTransaction
+                            onCommit = {}
                         )
 
                         BackgroundSizeSliderRow(
                             value = currentAccent.bgPadding,
                             onValueChange = { nextSize ->
-                                onUpdateEffectStyleTransient { prev ->
+                                stageAccent { prev ->
                                     prev.copy(
-                                        accent = prev.accent
-                                            .withEffectEnabled(LayerAccentMode.BACKGROUND, true)
-                                            .copy(
-                                                mode = LayerAccentMode.BACKGROUND,
-                                                bgPadding = nextSize.coerceAtLeast(0f),
-                                                bgPaddingLeft = null,
-                                                bgPaddingRight = null,
-                                                bgPaddingTop = null,
-                                                bgPaddingBottom = null
-                                            )
+                                        mode = LayerAccentMode.BACKGROUND,
+                                        bgPadding = nextSize.coerceIn(0f, 48f),
+                                        bgPaddingLeft = null,
+                                        bgPaddingRight = null,
+                                        bgPaddingTop = null,
+                                        bgPaddingBottom = null
                                     )
                                 }
                             },
                             onReset = {
-                                onUpdateEffectStyleTransient { prev ->
+                                stageAccent { prev ->
                                     prev.copy(
-                                        accent = prev.accent
-                                            .withEffectEnabled(LayerAccentMode.BACKGROUND, true)
-                                            .copy(
-                                                mode = LayerAccentMode.BACKGROUND,
-                                                bgPadding = DEFAULT_OUTLINE_BG_SIZE,
-                                                bgPaddingLeft = null,
-                                                bgPaddingRight = null,
-                                                bgPaddingTop = null,
-                                                bgPaddingBottom = null
-                                            )
+                                        mode = LayerAccentMode.BACKGROUND,
+                                        bgPadding = DEFAULT_OUTLINE_BG_SIZE,
+                                        bgPaddingLeft = null,
+                                        bgPaddingRight = null,
+                                        bgPaddingTop = null,
+                                        bgPaddingBottom = null
                                     )
                                 }
-                                onEndTransaction()
                             },
-                            onCommit = onEndTransaction
+                            onCommit = {}
                         )
 
                         Text(
@@ -399,10 +407,7 @@ fun OutlineToolPanel(
                             onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.ACCENT },
                             onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.FILTER_ACCENT) },
                             onSelectColor = { c ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(accent = prev.accent.copy(accentColorArgb = c))
-                                }
-                                onEndTransaction()
+                                stageAccent { it.copy(accentColorArgb = c) }
                             }
                         )
                     }
@@ -411,15 +416,11 @@ fun OutlineToolPanel(
                         ThreeDControlsSection(
                             accent = currentAccent,
                             onUpdateAccent = { updater ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = updater(prev.accent)
-                                            .withEffectEnabled(LayerAccentMode.THREE_D, true)
-                                            .copy(mode = LayerAccentMode.THREE_D)
-                                    )
+                                stageAccent { prev ->
+                                    updater(prev).copy(mode = LayerAccentMode.THREE_D)
                                 }
                             },
-                            onCommit = onEndTransaction,
+                            onCommit = {},
                             onOpenPalette = { target -> activePaletteTarget = target },
                             onLaunchEyedropper = onLaunchEyedropper
                         )
@@ -429,15 +430,11 @@ fun OutlineToolPanel(
                         EmbossControlsSection(
                             accent = currentAccent,
                             onUpdateAccent = { updater ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = updater(prev.accent)
-                                            .withEffectEnabled(LayerAccentMode.EMBOSS, true)
-                                            .copy(mode = LayerAccentMode.EMBOSS)
-                                    )
+                                stageAccent { prev ->
+                                    updater(prev).copy(mode = LayerAccentMode.EMBOSS)
                                 }
                             },
-                            onCommit = onEndTransaction
+                            onCommit = {}
                         )
                     }
 
@@ -445,15 +442,11 @@ fun OutlineToolPanel(
                         ShadowControlsSection(
                             accent = currentAccent,
                             onUpdateAccent = { updater ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = updater(prev.accent)
-                                            .withEffectEnabled(LayerAccentMode.SHADOW, true)
-                                            .copy(mode = LayerAccentMode.SHADOW)
-                                    )
+                                stageAccent { prev ->
+                                    updater(prev).copy(mode = LayerAccentMode.SHADOW)
                                 }
                             },
-                            onCommit = onEndTransaction,
+                            onCommit = {},
                             onOpenPalette = { target -> activePaletteTarget = target },
                             onLaunchEyedropper = onLaunchEyedropper
                         )
@@ -463,15 +456,11 @@ fun OutlineToolPanel(
                         GlowControlsSection(
                             accent = currentAccent,
                             onUpdateAccent = { updater ->
-                                onUpdateEffectStyleTransient { prev ->
-                                    prev.copy(
-                                        accent = updater(prev.accent)
-                                            .withEffectEnabled(LayerAccentMode.GLOW, true)
-                                            .copy(mode = LayerAccentMode.GLOW)
-                                    )
+                                stageAccent { prev ->
+                                    updater(prev).copy(mode = LayerAccentMode.GLOW)
                                 }
                             },
-                            onCommit = onEndTransaction,
+                            onCommit = {},
                             onOpenPalette = { target -> activePaletteTarget = target },
                             onLaunchEyedropper = onLaunchEyedropper
                         )
@@ -496,23 +485,114 @@ fun OutlineToolPanel(
         ColorPalettePickerDialog(
             initialArgb = initialSeed,
             onColorSelected = { chosenArgb ->
-                onUpdateEffectStyleTransient { prev ->
-                    val nextAccent = when (paletteTarget) {
-                        OutlinePaletteTarget.ACCENT -> prev.accent.copy(accentColorArgb = chosenArgb)
-                        OutlinePaletteTarget.THREE_D_COLOR_1 -> prev.accent.copy(threeDColorArgb = chosenArgb)
-                        OutlinePaletteTarget.THREE_D_COLOR_2 -> prev.accent.copy(threeDGradientEndArgb = chosenArgb)
-                        OutlinePaletteTarget.THREE_D_RIM -> prev.accent.copy(threeDRimColorArgb = chosenArgb)
-                        OutlinePaletteTarget.SHADOW_COLOR_1 -> prev.accent.copy(shadowColorArgb = chosenArgb)
-                        OutlinePaletteTarget.SHADOW_COLOR_2 -> prev.accent.copy(shadowGradientEndArgb = chosenArgb)
-                        OutlinePaletteTarget.GLOW_COLOR_1 -> prev.accent.copy(glowTabColorArgb = chosenArgb)
-                        OutlinePaletteTarget.GLOW_COLOR_2 -> prev.accent.copy(glowTabGradientEndArgb = chosenArgb)
+                stageAccent { prev ->
+                    when (paletteTarget) {
+                        OutlinePaletteTarget.ACCENT -> prev.copy(accentColorArgb = chosenArgb)
+                        OutlinePaletteTarget.THREE_D_COLOR_1 -> prev.copy(threeDColorArgb = chosenArgb)
+                        OutlinePaletteTarget.THREE_D_COLOR_2 -> prev.copy(threeDGradientEndArgb = chosenArgb)
+                        OutlinePaletteTarget.THREE_D_RIM -> prev.copy(threeDRimColorArgb = chosenArgb)
+                        OutlinePaletteTarget.SHADOW_COLOR_1 -> prev.copy(shadowColorArgb = chosenArgb)
+                        OutlinePaletteTarget.SHADOW_COLOR_2 -> prev.copy(shadowGradientEndArgb = chosenArgb)
+                        OutlinePaletteTarget.GLOW_COLOR_1 -> prev.copy(glowTabColorArgb = chosenArgb)
+                        OutlinePaletteTarget.GLOW_COLOR_2 -> prev.copy(glowTabGradientEndArgb = chosenArgb)
                     }
-                    prev.copy(accent = nextAccent)
                 }
-                onEndTransaction()
                 activePaletteTarget = null
             },
             onDismiss = { activePaletteTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun OutlineLivePreviewStrip(
+    selectedTextLayer: TextLayer,
+    previewAccent: LayerAccentStyle,
+    activeUiMode: LayerAccentMode,
+    fontRenderEngine: FontRenderEngine?
+) {
+    val style = StudioStyleTheme.colors
+    val previewSampleText = remember(selectedTextLayer.text) {
+        selectedTextLayer.text.trim().ifBlank { "Aa" }.take(14)
+    }
+    val previewLayer = remember(selectedTextLayer, previewAccent, previewSampleText) {
+        selectedTextLayer.copy(
+            text = previewSampleText,
+            opacity = 1f,
+            scale = 1f,
+            accent = previewAccent
+        )
+    }
+    val previewBitmap = remember(
+        fontRenderEngine,
+        previewLayer
+    ) {
+        if (fontRenderEngine == null) return@remember null
+        val bmpW = 460
+        val bmpH = 124
+        val out = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val nc = AndroidCanvas(out)
+        val effPx = 42f
+        val measured = fontRenderEngine.measureTextLayerBounds(
+            layer = previewLayer,
+            effectiveFontSizePx = effPx,
+            maxWidthPx = 400f
+        )
+        val fitScale = minOf(
+            (bmpW - 36f) / measured.widthPx.coerceAtLeast(1f),
+            (bmpH - 22f) / measured.heightPx.coerceAtLeast(1f),
+            1f
+        ).coerceAtLeast(0.25f)
+        nc.save()
+        nc.translate(bmpW * 0.5f, bmpH * 0.5f)
+        nc.scale(fitScale, fitScale)
+        fontRenderEngine.drawTextLayerOnCanvas(
+            canvas = nc,
+            layer = previewLayer,
+            effectiveFontSizePx = effPx,
+            maxWidthPx = 400f
+        )
+        nc.restore()
+        out
+    }
+
+    val isEnabled = previewAccent.isEffectActive(activeUiMode)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .glassSurface(shape = RoundedCornerShape(14.dp), elevated = true)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("outline_effect_preview"),
+        contentAlignment = Alignment.Center
+    ) {
+        if (previewBitmap != null) {
+            Image(
+                bitmap = previewBitmap.asImageBitmap(),
+                contentDescription = "Live Effect Preview",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = previewSampleText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(selectedTextLayer.colorArgb.toInt()),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = if (isEnabled) "Preview · Tap ✓" else "OFF · Tap ✓",
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isEnabled) style.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }
@@ -1165,33 +1245,33 @@ private fun ShadowControlsSection(
         }
     }
 
-    // 2. Distance
+    // 2. Distance (0%-100%)
     InfiniteSliderRow(
         label = "Distance",
-        value = accent.shadowDistance,
-        onValueChange = { d -> onUpdateAccent { it.copy(shadowDistance = d.coerceAtLeast(0f)) } },
+        value = accent.shadowDistance.coerceIn(0f, 100f),
+        onValueChange = { d -> onUpdateAccent { it.copy(shadowDistance = d.coerceIn(0f, 100f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 100f,
         sliderTag = "outline_shadow_distance_slider",
-        sensitivityPerFullSwipe = 120f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = 100f,
+        formatValue = { "${it.roundToInt()}%" }
     )
 
-    // 3. Blur
+    // 3. Blur (0%-100%)
     InfiniteSliderRow(
         label = "Blur",
-        value = accent.shadowBlur,
-        onValueChange = { b -> onUpdateAccent { it.copy(shadowBlur = b.coerceAtLeast(0f)) } },
+        value = accent.shadowBlur.coerceIn(0f, 50f),
+        onValueChange = { b -> onUpdateAccent { it.copy(shadowBlur = b.coerceIn(0f, 50f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 50f,
         sliderTag = "outline_shadow_blur_slider",
         sensitivityPerFullSwipe = 50f,
-        formatValue = { "${it.roundToInt()}" }
+        formatValue = { "${((it / 50f) * 100f).roundToInt()}%" }
     )
 
-    // 4. Opacity
+    // 4. Opacity (0%-100%)
     InfiniteSliderRow(
         label = "Opacity",
         value = accent.shadowOpacity,
@@ -1204,17 +1284,17 @@ private fun ShadowControlsSection(
         formatValue = { "${(it * 100f).roundToInt()}%" }
     )
 
-    // 5. Spread
+    // 5. Spread (0%-100%)
     InfiniteSliderRow(
         label = "Spread",
-        value = accent.shadowSpread,
-        onValueChange = { sp -> onUpdateAccent { it.copy(shadowSpread = sp.coerceAtLeast(0f)) } },
+        value = accent.shadowSpread.coerceIn(0f, 100f),
+        onValueChange = { sp -> onUpdateAccent { it.copy(shadowSpread = sp.coerceIn(0f, 100f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 100f,
         sliderTag = "outline_shadow_spread_slider",
-        sensitivityPerFullSwipe = 60f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = 100f,
+        formatValue = { "${it.roundToInt()}%" }
     )
 
     // 6. Color (Auto / Color / 2-Color Mix)
@@ -1308,19 +1388,19 @@ private fun GlowControlsSection(
         formatValue = { "${it.roundToInt()}%" }
     )
 
-    // 3. Blur
+    // 3. Blur (0%-100%)
     InfiniteSliderRow(
         label = "Blur",
-        value = accent.glowTabBlur.coerceIn(1f, 100f),
+        value = accent.glowTabBlur.coerceIn(0f, 65f),
         onValueChange = { b ->
-            onUpdateAccent { it.copy(glowTabBlur = b.coerceIn(1f, 100f)) }
+            onUpdateAccent { it.copy(glowTabBlur = b.coerceIn(0f, 65f)) }
         },
         onValueChangeFinished = onCommit,
-        minValue = 1f,
-        maxValue = 100f,
+        minValue = 0f,
+        maxValue = 65f,
         sliderTag = "outline_glow_blur_slider",
-        sensitivityPerFullSwipe = 80f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = 65f,
+        formatValue = { "${((it / 65f) * 100f).roundToInt()}%" }
     )
 
     // 4. Spread (%)
@@ -1420,17 +1500,17 @@ private fun ThreeDControlsSection(
         }
     }
 
-    // 2. Depth slider
+    // 2. Depth slider (0%-100%)
     InfiniteSliderRow(
         label = "Depth",
-        value = accent.threeDDepth,
-        onValueChange = { d -> onUpdateAccent { it.copy(threeDDepth = d) } },
+        value = accent.threeDDepth.coerceIn(0f, 60f),
+        onValueChange = { d -> onUpdateAccent { it.copy(threeDDepth = d.coerceIn(0f, 60f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 60f,
         sliderTag = "outline_3d_depth_slider",
-        sensitivityPerFullSwipe = 100f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = 60f,
+        formatValue = { "${((it / 60f) * 100f).roundToInt()}%" }
     )
 
     // 3. Angle slider + quick-direction chips
@@ -1603,26 +1683,26 @@ private fun ThreeDControlsSection(
 
     InfiniteSliderRow(
         label = "Softness",
-        value = accent.threeDBlur,
-        onValueChange = { b -> onUpdateAccent { it.copy(threeDBlur = b) } },
+        value = accent.threeDBlur.coerceIn(0f, 24f),
+        onValueChange = { b -> onUpdateAccent { it.copy(threeDBlur = b.coerceIn(0f, 24f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 24f,
         sliderTag = "outline_3d_blur_slider",
-        sensitivityPerFullSwipe = 36f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = 24f,
+        formatValue = { "${((it / 24f) * 100f).roundToInt()}%" }
     )
 
     InfiniteSliderRow(
         label = "Edge Rim",
-        value = accent.threeDRimWidth,
-        onValueChange = { rw -> onUpdateAccent { it.copy(threeDRimWidth = rw) } },
+        value = accent.threeDRimWidth.coerceIn(0f, 14f),
+        onValueChange = { rw -> onUpdateAccent { it.copy(threeDRimWidth = rw.coerceIn(0f, 14f)) } },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = 14f,
         sliderTag = "outline_3d_rim_slider",
-        sensitivityPerFullSwipe = 15f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = 14f,
+        formatValue = { "${((it / 14f) * 100f).roundToInt()}%" }
     )
 
     if (accent.threeDRimWidth > 0.2f) {
@@ -1786,12 +1866,15 @@ private fun BackgroundSizeSliderRow(
     onReset: () -> Unit,
     onCommit: () -> Unit
 ) {
-    val clampedSize = value.coerceAtLeast(0f)
+    val clampedSize = value.coerceIn(0f, 48f)
     val isAtDefault = abs(clampedSize - DEFAULT_OUTLINE_BG_SIZE) < 0.5f
+    val pct = ((clampedSize / 48f) * 100f).roundToInt().coerceIn(0, 100)
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1805,7 +1888,7 @@ private fun BackgroundSizeSliderRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "${clampedSize.roundToInt()}",
+                    text = "$pct%",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1829,14 +1912,13 @@ private fun BackgroundSizeSliderRow(
         InfiniteSlider(
             value = clampedSize,
             onValueChange = { next ->
-                onValueChange(next.coerceAtLeast(0f))
+                onValueChange(next.coerceIn(0f, 48f))
             },
             onValueChangeFinished = onCommit,
             minValue = 0f,
-            maxValue = null,
+            maxValue = 48f,
             sliderTag = "outline_bg_size_slider",
-            sensitivityPerFullSwipe = 110f,
-            showOffAtMin = true
+            sensitivityPerFullSwipe = 48f
         )
     }
 }
@@ -1845,23 +1927,23 @@ private fun BackgroundSizeSliderRow(
 private fun SmoothHorizontalSliderRow(
     label: String,
     value: Float,
-    defaultMaxRange: Float = 60f,
-    sessionKey: String = "",
+    maxValue: Float = 100f,
     sliderTag: String,
     onValueChange: (Float) -> Unit,
     onCommit: () -> Unit
 ) {
-    val safeVal = value.coerceAtLeast(0f)
+    val safeMax = maxValue.coerceAtLeast(1f)
+    val safeVal = value.coerceIn(0f, safeMax)
     InfiniteSliderRow(
         label = label,
         value = safeVal,
-        onValueChange = { onValueChange(it.coerceAtLeast(0f)) },
+        onValueChange = { onValueChange(it.coerceIn(0f, safeMax)) },
         onValueChangeFinished = onCommit,
         minValue = 0f,
-        maxValue = null,
+        maxValue = safeMax,
         sliderTag = sliderTag,
-        sensitivityPerFullSwipe = 100f,
-        formatValue = { "${it.roundToInt()}" }
+        sensitivityPerFullSwipe = safeMax,
+        formatValue = { "${((it / safeMax) * 100f).roundToInt().coerceIn(0, 100)}%" }
     )
 }
 

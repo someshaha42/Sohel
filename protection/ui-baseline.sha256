@@ -1,6 +1,6 @@
 4bb9a6987d86c486e61479ad5def052ea1837eced88d0b679be4412d85af8ef6  app/src/main/java/com/example/MainActivity.kt
-209705242ace7559f454575e985d721594b056c69bef3d0503f98f5036a8f419  app/src/main/java/com/example/ui/StudioViewModel.kt
-cc144359bd18557ec2c67ebb0fd7cf5dbade4fca000da9c01ab0bfb0fcc7c341  app/src/main/java/com/example/ui/screens/EditorScreen.kt
+6f5377e63a09df5c1ef146100ce3e2032338ce44e1f805abcd51f9f3e21caa66  app/src/main/java/com/example/ui/StudioViewModel.kt
+d309f449e16dac9998066fb6f4be17c960aa219fb1d28a3e9a98065d3d7ede89  app/src/main/java/com/example/ui/screens/EditorScreen.kt
 5dbe0e46259505db5eebe5d68121135d24e852c5c1b2d8c6e6fb7188f167b819  app/src/main/java/com/example/ui/screens/HomeScreen.kt
 54fe75c6cc54451ad3fc09038fb7a46847d6d83aeb64a44ec0ec3b22139850fb  app/src/main/java/com/example/ui/screens/SavedMediaScreen.kt
 767c45029e5a9e604162d28150ae92883fea5cd3e6651ffc8f91e7ddbebb1029  app/src/main/java/com/example/ui/theme/Color.kt
@@ -11,7 +11,7 @@ e2a1dcc12511b651d82f27b41c51b43043dea5cb24e32c7c65b73b1fb13d99ec  app/src/main/j
 2213806a7e729511db342d3770a7f3ecdc445b4038f83feb531e6543c10e1adb  app/src/main/java/com/example/ui/components/BackgroundSettingsPanel.kt
 4bf25bba17efc2ea69036e3d2c0fad3558811c973634ee097aed485d73389d1f  app/src/main/java/com/example/ui/components/CanvasSettingsPanel.kt
 dbdc7f9a4eba9ca077b7e163556c9b976fa0d5886e601ee870c28372267b4254  app/src/main/java/com/example/ui/components/CornerPinAnd3DPanels.kt
-ead977fcc90cebb0359422bab2453b28a49d2fa13ea6aac4b7f199b39035c8d5  app/src/main/java/com/example/ui/components/EditorCanvas.kt
+90412e0be1617a9bb141ad0b93d94c0f9d331774fad5c0a4ed65c437ff344686  app/src/main/java/com/example/ui/components/EditorCanvas.kt
 bd5becbab6e1ef515acb5c9add1ef3fc921950b76a23d2e7fd0ffab069e7d33a  app/src/main/java/com/example/ui/components/EditorColorAndFontPanels.kt
 5015ace5db05f781435b06182be7bb1ca66695cace1fed598dc45754cac90443  app/src/main/java/com/example/ui/components/EditorToolPanels.kt
 1233ab458197d1d6f7175b648b7903289480fe78dbf14f64b93e206216f42b26  app/src/main/java/com/example/ui/components/FilterToolPanel.kt
@@ -19,9 +19,9 @@ bd5becbab6e1ef515acb5c9add1ef3fc921950b76a23d2e7fd0ffab069e7d33a  app/src/main/j
 e3701bbbe031df1c713fa4b4d3e17853976de92276e98a8ac1027e539d111e99  app/src/main/java/com/example/ui/components/FloatingPanelContainer.kt
 e3b8d42183f84d885f31089de5245ff4856a9607d8ed86179f834a66439935e0  app/src/main/java/com/example/ui/components/FontLibrarySheet.kt
 4bf4c4e6bcbe8434456a12564d631bd44e2e668a166f232fffa92abe019b7554  app/src/main/java/com/example/ui/components/FormatToolPanel.kt
-97db6d03ec45879616449038c6956c7d315d525c43bd1d4ee2fe22dab3782417  app/src/main/java/com/example/ui/components/OutlineToolPanel.kt
+9c94d41e6bafa98d4364ac40e71c129bba859a7626e3d27061fd8a1b8c78f278  app/src/main/java/com/example/ui/components/OutlineToolPanel.kt
 75c0c1446d714f3a71651c5b8d10a3fbc25877474102b889fc404772ee937eef  app/src/main/java/com/example/ui/components/PendingPhotoCropOverlay.kt
-fde2bf7de9776dff38425bab7e6c1ac87777dad3d3cfb551b871d2b06cf38de5  app/src/main/java/com/example/ui/components/PixelLabPanels.kt
+ff268d5c5bc1878c2a678319298c63f995ab3e995b5ba1986f56844ef91a909f  app/src/main/java/com/example/ui/components/PixelLabPanels.kt
 5df6c0fb80b8ed51b21092039eac2f7722ffc9571967a6d312dd14f5034b0696  app/src/main/java/com/example/ui/components/SettingsDialog.kt
 cafdd215963ac7b6dc4581af122019d4106c54928cc7850a0c59de4c265b9749  app/src/main/res/font/bebas_neue.ttf
 6b1476e1c29f6e0b6eca8d7ade8e311ee035eb06372406974fef79caea510821  app/src/main/res/font/caveat.ttf
@@ -60,4 +60,4 @@ aa016353c5457e926a6213da315987dbbfc0fbdd04f7b96b1495998408d6553f  app/src/main/r
 5b58709701800524fcd341ce3dc4be9fe3b667f083c2fa4d0970eff9883102ca  protection/ui-baseline.commit
 898d918f89cfbabb3130f2192ae37154fc7993e63a2927b612c0b93f663f1a5c  scripts/validate-ui.sh
 2aba934c06945d66a592f7204727318e318741cbf1e3dbc78a9cb830fbd52222  .github/workflows/ui-protection.yml
-2a0067df0ed546b05924ecf4e9292fe98c5a833b2b1f926a34e264251ea833c2  app/src/main/java/com/example/ui/components/InfiniteSlider.kt
+1b4260dd40d532a9930e556d1c4e62006fd17c58990e1bc1bc8b6922deb7516f  app/src/main/java/com/example/ui/components/InfiniteSlider.kt

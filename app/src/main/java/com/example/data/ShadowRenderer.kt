@@ -51,21 +51,21 @@ object ShadowRenderer {
         contentHeightPx: Float,
         effectScale: Float
     ): ShadowPadding {
-        val distNorm = (distance.coerceIn(0f, 150f) / 100f)
-        val blurPx = (blur.coerceIn(0f, 100f) * effectScale)
-        val spreadPx = (spread.coerceIn(0f, 100f) / 100f) * 14f * effectScale
+        val distNorm = (distance.coerceIn(0f, 100f) / 100f)
+        val blurPx = (blur.coerceIn(0f, 60f) * effectScale)
+        val spreadPx = (spread.coerceIn(0f, 100f) / 100f) * 12f * effectScale
         val rad = Math.toRadians(directionDeg.toDouble())
         val dxUnit = cos(rad).toFloat()
         val dyUnit = sin(rad).toFloat()
 
         return when (styleType) {
             ShadowStyleType.CAST_SHADOW -> {
-                val distPx = distNorm * 32f * effectScale
-                val castReachX = abs(dxUnit) * (contentHeightPx * (0.45f + distNorm * 0.85f) + distPx)
-                val castReachY = contentHeightPx * (0.45f + distNorm * 0.72f) + distPx * 0.6f
+                val distPx = distNorm * 28f * effectScale
+                val castReachX = abs(dxUnit) * (contentHeightPx * (0.35f + distNorm * 0.55f) + distPx)
+                val castReachY = contentHeightPx * (0.35f + distNorm * 0.50f) + distPx * 0.55f
                 val bPad = (blurPx * 1.25f + spreadPx + 8f * effectScale)
-                val l = if (dxUnit < 0f) castReachX + bPad else bPad + contentHeightPx * 0.15f
-                val r = if (dxUnit >= 0f) castReachX + bPad else bPad + contentHeightPx * 0.15f
+                val l = if (dxUnit < 0f) castReachX + bPad else bPad + contentHeightPx * 0.12f
+                val r = if (dxUnit >= 0f) castReachX + bPad else bPad + contentHeightPx * 0.12f
                 val t = if (dyUnit < -0.15f) castReachY + bPad else bPad
                 val b = if (dyUnit >= -0.15f) castReachY + bPad else bPad
                 ShadowPadding(l, t, r, b)
