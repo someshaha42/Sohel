@@ -22,7 +22,6 @@ import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
 import com.example.model.ExportCropMode
 import com.example.model.ExportImageFormat
-import com.example.model.GlowStyleType
 import com.example.model.GroupLayer
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
@@ -30,7 +29,6 @@ import com.example.model.ImageLayer
 import com.example.model.LayerAccentMode
 import com.example.model.LayerBlendMode
 import com.example.model.ProjectDocument
-import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
