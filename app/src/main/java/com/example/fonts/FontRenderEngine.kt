@@ -751,13 +751,14 @@ class FontRenderEngine(private val context: Context) {
         }
 
         // 5. Outline / Reverse Outline
+        val resolvedOutlineAlpha = ((accentAlpha * accent.accentOpacity.coerceIn(0f, 1f))).roundToInt().coerceIn(0, 255)
         if (LayerAccentMode.REVERSE_OUTLINE in activeEffects && !isPureColorEmojiFont) {
             drawNormalForeground = false
             drawReverseOutlineForeground = true
             val outPaint = TextPaint(textPaint).apply {
                 style = Paint.Style.STROKE
                 color = accentColorInt
-                alpha = accentAlpha
+                alpha = resolvedOutlineAlpha
                 strokeWidth = (accent.outlineWidth.coerceIn(0.5f, 40f) * scaleRatio * 2f)
                 strokeJoin = Paint.Join.ROUND
                 strokeCap = Paint.Cap.ROUND
@@ -784,7 +785,7 @@ class FontRenderEngine(private val context: Context) {
             val outPaint = TextPaint(textPaint).apply {
                 style = Paint.Style.STROKE
                 color = accentColorInt
-                alpha = accentAlpha
+                alpha = resolvedOutlineAlpha
                 strokeWidth = (accent.outlineWidth.coerceIn(0f, 120f) * scaleRatio * 2f)
                 strokeJoin = Paint.Join.ROUND
                 strokeCap = Paint.Cap.ROUND

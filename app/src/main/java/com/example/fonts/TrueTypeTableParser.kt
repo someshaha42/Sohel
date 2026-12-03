@@ -186,9 +186,11 @@ object TrueTypeTableParser {
         val classification = when {
             colorTableType != ColorTableType.NONE && unicodeCount > 1200 && !isEmojiNamed ->
                 FontClassification.MIXED_TEXT_COLOR_EMOJI
-            colorTableType != ColorTableType.NONE || isEmojiNamed ->
+            colorTableType != ColorTableType.NONE ->
                 FontClassification.COLOR_EMOJI
-            hasEmojiRange && unicodeCount < 600 ->
+            hasEmojiRange && isEmojiNamed ->
+                FontClassification.COLOR_EMOJI
+            hasEmojiRange && unicodeCount >= 16 ->
                 FontClassification.SYMBOL_UNICODE
             lowerName.contains("symbol") || lowerName.contains("icon") || lowerName.contains("dingbat") ->
                 FontClassification.SYMBOL_UNICODE
@@ -348,7 +350,7 @@ object TrueTypeTableParser {
         if (length < 4) return 0 to false
         val numSubtables = readUInt16(bytes, offset + 2)
         var bestCount = 0
-        var hasEmoji = false
+        var smpEmojiCount = 0L
         for (i in 0 until numSubtables) {
             val rec = offset + 4 + i * 8
             if (rec + 8 > offset + length) break
@@ -366,7 +368,6 @@ object TrueTypeTableParser {
                         val endCode = readUInt16(bytes, endCodesOff + s * 2)
                         if (endCode >= startCode && endCode != 0xFFFF) {
                             total += (endCode - startCode + 1)
-                            if (startCode in 0x2600..0x27BF || endCode in 0x2600..0x27BF) hasEmoji = true
                         }
                     }
                     if (total > bestCount) bestCount = total
@@ -381,15 +382,17 @@ object TrueTypeTableParser {
                     val endChar = readUInt32(bytes, gOff + 4)
                     if (endChar >= startChar) {
                         total += (endChar - startChar + 1).toInt().coerceAtMost(100000)
-                        if (endChar >= 0x1F300L && startChar <= 0x1FAFFL) {
-                            hasEmoji = true
+                        val overlapStart = maxOf(startChar, 0x1F300L)
+                        val overlapEnd = minOf(endChar, 0x1FAFFL)
+                        if (overlapEnd >= overlapStart) {
+                            smpEmojiCount += (overlapEnd - overlapStart + 1L)
                         }
                     }
                 }
                 if (total > bestCount) bestCount = total
             }
         }
-        return bestCount to hasEmoji
+        return bestCount to (smpEmojiCount >= 4L)
     }
 
     private fun parseCblcStrikes(bytes: ByteArray, offset: Int, length: Int): List<Int> {

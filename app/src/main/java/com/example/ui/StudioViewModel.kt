@@ -527,9 +527,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateCanvasViewportTransform(zoomDelta: Float, panDx: Float, panDy: Float) {
-        _canvasZoom.value = (_canvasZoom.value * zoomDelta).coerceIn(0.25f, 100f)
+        val nextZoom = _canvasZoom.value * zoomDelta
+        if (nextZoom.isFinite() && nextZoom > 1e-6f) {
+            _canvasZoom.value = nextZoom
+        }
         val (px, py) = _canvasPan.value
-        _canvasPan.value = (px + panDx) to (py + panDy)
+        val nextPx = px + panDx
+        val nextPy = py + panDy
+        if (nextPx.isFinite() && nextPy.isFinite()) {
+            _canvasPan.value = nextPx to nextPy
+        }
     }
 
     fun resetCanvasViewport() {
@@ -1951,8 +1958,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val canon = canonicalOutlineMode(mode)
         if (canon == LayerAccentMode.NONE) return
         val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
-        val nextDraft = baseAccent.openEffectTab(canon) { initBase ->
+        val isFirstOutlineOpen = canon == LayerAccentMode.OUTLINE && canon !in baseAccent.configuredEffects
+        var nextDraft = baseAccent.openEffectTab(canon) { initBase ->
             initializeDefaults(initBase, canon)
+        }
+        if (canon == LayerAccentMode.OUTLINE) {
+            if (nextDraft.outlineWidth <= 0.05f) {
+                nextDraft = nextDraft.copy(outlineWidth = 6f)
+            }
+            if (isFirstOutlineOpen && (currentLayer.colorArgb and 0xFFFFFFL) == 0L && (nextDraft.accentColorArgb and 0xFFFFFFL) == 0L) {
+                nextDraft = nextDraft.copy(accentColorArgb = 0xFFFFFFFFL)
+            }
         }
         _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to nextDraft)
         _activeOutlineDetailMode.value = canon
@@ -1968,7 +1984,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (canon == LayerAccentMode.NONE) return
         val baseDraft = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
         val nextEnabled = !baseDraft.isEffectActive(canon)
-        val updatedDraft = baseDraft.withEffectEnabled(canon, nextEnabled).copy(mode = canon)
+        var updatedDraft = baseDraft.withEffectEnabled(canon, nextEnabled).copy(mode = canon)
+        if (nextEnabled && canon == LayerAccentMode.OUTLINE && updatedDraft.outlineWidth <= 0.05f) {
+            updatedDraft = updatedDraft.copy(outlineWidth = 6f)
+        }
         _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to updatedDraft)
         if (!nextEnabled && currentLayer.accent.isEffectActive(canon)) {
             commitChange { doc ->

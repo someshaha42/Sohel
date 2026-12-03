@@ -60,7 +60,14 @@ data class FontMetadata(
     val isValid: Boolean = true,
     val statusSummary: String = "",
     val importedAtMillis: Long = System.currentTimeMillis()
-)
+) {
+    fun isEmojiCapableFont(): Boolean {
+        return colorTableType != ColorTableType.NONE ||
+            classification == FontClassification.COLOR_EMOJI ||
+            classification == FontClassification.MIXED_TEXT_COLOR_EMOJI ||
+            hasEmojiCoverage
+    }
+}
 
 enum class FontImportStatus {
     IMPORTED,

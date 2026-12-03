@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Palette
@@ -93,6 +94,7 @@ import com.example.fonts.FontMetadata
 import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontSource
 import com.example.model.EditorLayer
+import com.example.model.EmojiSourceMode
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
 import com.example.model.LayerFillStyle
@@ -222,8 +224,12 @@ fun FontBrowserToolPanel(
     fonts: List<FontMetadata>,
     fontsRecentToOld: List<FontMetadata>,
     selectedFontId: String,
+    emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+    appEmojiFontId: String? = null,
     renderEngine: FontRenderEngine,
     onSelectFont: (String) -> Unit,
+    onSelectEmojiSourceMode: (EmojiSourceMode) -> Unit = {},
+    onSelectAppEmojiFont: (String) -> Unit = {},
     onUpdateTextSize: ((Float) -> Unit)? = null,
     onUpdateTextSizeFinished: () -> Unit = {},
     onImportFontsClick: () -> Unit,
@@ -236,6 +242,8 @@ fun FontBrowserToolPanel(
 ) {
     val activeFontId = selectedTextLayer?.fontId ?: selectedFontId
     val previewColor = MaterialTheme.colorScheme.onSurface
+    var showEmojiTab by remember { mutableStateOf(false) }
+    val styleColors = StudioStyleTheme.colors
 
     Column(
         modifier = modifier
@@ -243,18 +251,74 @@ fun FontBrowserToolPanel(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header + Single top-right Import button (handles ZIP/RAR/7Z/TTF/OTF/TTC/WOFF/TXT automatically)
+        // Header: Left Fonts(N) | Center Emoji tab | Right Import button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Fonts (${fonts.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .then(
+                        if (!showEmojiTab) {
+                            Modifier
+                                .background(styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.18f else 0.10f))
+                                .border(1.dp, styleColors.minimalistPrimary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable { showEmojiTab = false }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("font_header_fonts_tab"),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = "Fonts (${fonts.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (!showEmojiTab) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .neumorphicRaised(
+                        cornerRadius = 999.dp,
+                        surfaceOverride = if (showEmojiTab) {
+                            styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.24f else 0.14f)
+                        } else {
+                            styleColors.neuSurface
+                        },
+                        selectedBorderColor = if (showEmojiTab) {
+                            styleColors.minimalistPrimary.copy(alpha = 0.72f)
+                        } else {
+                            styleColors.glassBorderSubtle
+                        },
+                        borderWidth = 1.dp
+                    )
+                    .clickable { showEmojiTab = !showEmojiTab }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .testTag("font_header_emoji_tab"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.EmojiEmotions,
+                    contentDescription = "Emoji Font Settings",
+                    tint = if (showEmojiTab) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Emoji",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (showEmojiTab) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
 
             Button(
                 onClick = onImportFontsClick,
@@ -318,78 +382,229 @@ fun FontBrowserToolPanel(
             }
         }
 
-        // Preview-only vertical font list: renders specimen preview cleanly so multiple fonts fit simultaneously
-        val styleColors = StudioStyleTheme.colors
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
-        ) {
-            items(
-                items = fontsRecentToOld,
-                key = { it.id },
-                contentType = { "font_row" }
-            ) { font ->
-                val isSelected = font.id == activeFontId
-                val samplePreview = remember(font.id) {
-                    when (font.classification) {
-                        FontClassification.COLOR_EMOJI -> "😀 🥰 🚀 🌈 🎨 ✨"
-                        FontClassification.MIXED_TEXT_COLOR_EMOJI -> "Aa Bb 123 😀 🚀 🎨"
-                        FontClassification.SYMBOL_UNICODE -> "★ ✦ ◆ ♛ ♫ ☀ Aa 123"
-                        else -> "Aa Bb Cc 123"
+        if (showEmojiTab) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EmojiSourceMode.entries.forEach { mode ->
+                    val selected = emojiSourceMode == mode
+                    val tint = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .neumorphicRaised(
+                                cornerRadius = 12.dp,
+                                surfaceOverride = if (selected) {
+                                    styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
+                                } else {
+                                    styleColors.neuSurface
+                                },
+                                selectedBorderColor = if (selected) {
+                                    styleColors.minimalistPrimary.copy(alpha = 0.72f)
+                                } else {
+                                    styleColors.glassBorderSubtle
+                                },
+                                borderWidth = 1.dp
+                            )
+                            .clickable { onSelectEmojiSourceMode(mode) }
+                            .minimumInteractiveComponentSize()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("emoji_mode_${mode.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = tint,
+                            maxLines = 1
+                        )
                     }
                 }
+            }
 
+            if (emojiSourceMode == EmojiSourceMode.SYSTEM) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .neumorphicRaised(
-                            cornerRadius = 14.dp,
-                            surfaceOverride = if (isSelected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
-                            selectedBorderColor = if (isSelected) styleColors.minimalistPrimary else null,
-                            borderWidth = if (isSelected) 1.5.dp else 1.dp
-                        )
-                        .clickable { onSelectFont(font.id) }
-                        .testTag("editor_font_item_${font.fileName}")
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
+                    Text(
+                        text = "System emoji renderer active.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                val emojiFonts = remember(fontsRecentToOld) {
+                    fontsRecentToOld.filter { it.isEmojiCapableFont() }
+                }
+                if (emojiFonts.isEmpty()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
                     ) {
-                        FontSpecimenText(
-                            fontId = font.id,
-                            text = samplePreview,
-                            renderEngine = renderEngine,
-                            color = previewColor,
-                            fontSize = 20.sp,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f)
+                        Text(
+                            text = "No Emoji fonts found. Tap Import above to add an Emoji font (.ttf / .otf / .zip).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (font.source == FontSource.IMPORTED && !font.isDefaultMandatory && onDeleteFont != null) {
-                            IconButton(
-                                onClick = { onDeleteFont(font.id) },
-                                modifier = Modifier.size(28.dp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
+                    ) {
+                        items(
+                            items = emojiFonts,
+                            key = { it.id },
+                            contentType = { "emoji_font_row" }
+                        ) { font ->
+                            val isSelected = font.id == appEmojiFontId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neumorphicRaised(
+                                        cornerRadius = 14.dp,
+                                        surfaceOverride = if (isSelected) {
+                                            styleColors.minimalistPrimary.copy(alpha = 0.16f)
+                                        } else {
+                                            styleColors.neuSurface
+                                        },
+                                        selectedBorderColor = if (isSelected) styleColors.minimalistPrimary else null,
+                                        borderWidth = if (isSelected) 1.5.dp else 1.dp
+                                    )
+                                    .clickable { onSelectAppEmojiFont(font.id) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .testTag("emoji_app_font_${font.fileName}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete Font",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = font.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    FontSpecimenText(
+                                        fontId = font.id,
+                                        text = "😀 🥰 🚀 🌈 🎨 ✨",
+                                        renderEngine = renderEngine,
+                                        color = previewColor,
+                                        fontSize = 18.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (font.source == FontSource.IMPORTED && !font.isDefaultMandatory && onDeleteFont != null) {
+                                    IconButton(
+                                        onClick = { onDeleteFont(font.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete Emoji Font",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected Emoji Font",
+                                        tint = styleColors.minimalistPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
-                        if (isSelected) {
-                            Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = styleColors.minimalistPrimary,
-                                modifier = Modifier.size(18.dp)
+                    }
+                }
+            }
+        } else {
+            // Preview-only vertical font list: renders specimen preview cleanly so multiple fonts fit simultaneously
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
+            ) {
+                items(
+                    items = fontsRecentToOld,
+                    key = { it.id },
+                    contentType = { "font_row" }
+                ) { font ->
+                    val isSelected = font.id == activeFontId
+                    val samplePreview = remember(font.id) {
+                        when (font.classification) {
+                            FontClassification.COLOR_EMOJI -> "😀 🥰 🚀 🌈 🎨 ✨"
+                            FontClassification.MIXED_TEXT_COLOR_EMOJI -> "Aa Bb 123 😀 🚀 🎨"
+                            FontClassification.SYMBOL_UNICODE -> "★ ✦ ◆ ♛ ♫ ☀ Aa 123"
+                            else -> "Aa Bb Cc 123"
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neumorphicRaised(
+                                cornerRadius = 14.dp,
+                                surfaceOverride = if (isSelected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                                selectedBorderColor = if (isSelected) styleColors.minimalistPrimary else null,
+                                borderWidth = if (isSelected) 1.5.dp else 1.dp
                             )
+                            .clickable { onSelectFont(font.id) }
+                            .testTag("editor_font_item_${font.fileName}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FontSpecimenText(
+                                fontId = font.id,
+                                text = samplePreview,
+                                renderEngine = renderEngine,
+                                color = previewColor,
+                                fontSize = 20.sp,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (font.source == FontSource.IMPORTED && !font.isDefaultMandatory && onDeleteFont != null) {
+                                IconButton(
+                                    onClick = { onDeleteFont(font.id) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete Font",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = styleColors.minimalistPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -293,7 +293,7 @@ fun FormatToolPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 2.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FormatBottomActionItem(
@@ -301,6 +301,7 @@ fun FormatToolPanel(
                 selected = selectedLayer.flipHorizontal,
                 enabled = layerEnabled,
                 tag = "format_flip_h_button",
+                modifier = Modifier.weight(1f),
                 onClick = { onFlipHorizontal(selectedLayer.id) },
                 iconContent = { tint -> FormatFlipHorizontalIcon(tint = tint) }
             )
@@ -309,6 +310,7 @@ fun FormatToolPanel(
                 selected = selectedLayer.flipVertical,
                 enabled = layerEnabled,
                 tag = "format_flip_v_button",
+                modifier = Modifier.weight(1f),
                 onClick = { onFlipVertical(selectedLayer.id) },
                 iconContent = { tint -> FormatFlipVerticalIcon(tint = tint) }
             )
@@ -317,6 +319,7 @@ fun FormatToolPanel(
                 selected = selectedLayer.fitSnapshot?.mode == "FIT",
                 enabled = layerEnabled,
                 tag = "format_fit_button",
+                modifier = Modifier.weight(1f),
                 onClick = onFitToCanvas,
                 iconContent = { tint -> FormatFitBoxIcon(tint = tint) }
             )
@@ -325,6 +328,7 @@ fun FormatToolPanel(
                 selected = selectedLayer.fitSnapshot?.mode == "FILL",
                 enabled = layerEnabled,
                 tag = "format_fill_button",
+                modifier = Modifier.weight(1f),
                 onClick = onFillCanvas,
                 iconContent = { tint -> FormatFillBoxIcon(tint = tint) }
             )
@@ -386,6 +390,7 @@ private fun FormatBottomActionItem(
     selected: Boolean,
     enabled: Boolean,
     tag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     iconContent: @Composable (Color) -> Unit
 ) {
@@ -398,19 +403,19 @@ private fun FormatBottomActionItem(
         MaterialTheme.colorScheme.onSurface
     }
     val tileMod = if (selected) {
-        Modifier.neumorphicRaised(
+        modifier.neumorphicRaised(
             cornerRadius = 12.dp,
             surfaceOverride = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f),
             selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.70f)
         )
     } else {
-        Modifier.neumorphicRaised(cornerRadius = 12.dp)
+        modifier.neumorphicRaised(cornerRadius = 12.dp)
     }
     Column(
         modifier = tileMod
             .clickable(enabled = enabled, onClick = onClick)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
             .semantics { contentDescription = label }
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,

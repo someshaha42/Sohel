@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1540,19 +1542,94 @@ fun AdjustToolPanel(
                 AdjustParam.WARMTH -> adj.warmth
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            val adjustPages = remember { AdjustParam.entries.chunked(4) }
+            val adjustPagerState = rememberPagerState(pageCount = { adjustPages.size })
+            val adjustScope = rememberCoroutineScope()
+            val styleColors = StudioStyleTheme.colors
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                AdjustParam.entries.forEach { param ->
-                    FilterChip(
-                        selected = activeParam == param,
-                        onClick = { activeParam = param },
-                        label = { Text(param.label) },
-                        modifier = Modifier.testTag("adjust_param_${param.name.lowercase()}")
-                    )
+                HorizontalPager(
+                    state = adjustPagerState,
+                    modifier = Modifier.fillMaxWidth()
+                ) { pageIdx ->
+                    val pageParams = adjustPages[pageIdx]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        pageParams.forEach { param ->
+                            val isParamSelected = activeParam == param
+                            val tint = if (isParamSelected) {
+                                styleColors.minimalistPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .neumorphicRaised(
+                                        cornerRadius = 12.dp,
+                                        surfaceOverride = if (isParamSelected) {
+                                            styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
+                                        } else {
+                                            styleColors.neuSurface
+                                        },
+                                        selectedBorderColor = if (isParamSelected) {
+                                            styleColors.minimalistPrimary.copy(alpha = 0.72f)
+                                        } else {
+                                            styleColors.glassBorderSubtle
+                                        },
+                                        borderWidth = 1.dp
+                                    )
+                                    .clickable { activeParam = param }
+                                    .minimumInteractiveComponentSize()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    .testTag("adjust_param_${param.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = param.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isParamSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = tint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        repeat(4 - pageParams.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (adjustPages.size > 1) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(adjustPages.size) { dotIdx ->
+                            val isCur = adjustPagerState.currentPage == dotIdx
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isCur) 7.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isCur) StudioAzure
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    )
+                                    .clickable {
+                                        adjustScope.launch { adjustPagerState.animateScrollToPage(dotIdx) }
+                                    }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2275,61 +2352,73 @@ fun EmojiSettingsPanel(
             }
 
             if (emojiSourceMode == EmojiSourceMode.APPLICATION) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(
-                        items = fontsRecentToOld,
-                        key = { it.id },
-                        contentType = { "emoji_font" }
-                    ) { font ->
-                        val isSelected = font.id == appEmojiFontId
-                        val sample = if (font.classification == FontClassification.COLOR_EMOJI || font.hasEmojiCoverage) {
-                            "😀 🚀 🌈 ✨"
-                        } else {
-                            "★ ✦ ♥ ♫ 😀"
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isSelected) StudioAzure.copy(alpha = 0.16f)
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                )
-                                .border(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .clickable { onSelectAppEmojiFont(font.id) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("emoji_app_font_${font.fileName}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = font.displayName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                FontSpecimenText(
-                                    fontId = font.id,
-                                    text = sample,
-                                    renderEngine = renderEngine,
-                                    color = previewColor,
-                                    fontSize = 18.sp,
-                                    maxLines = 1
-                                )
+                val emojiFonts = remember(fontsRecentToOld) {
+                    fontsRecentToOld.filter { it.isEmojiCapableFont() }
+                }
+                if (emojiFonts.isEmpty()) {
+                    Text(
+                        text = "No Emoji fonts found. Import a Color Emoji font (.ttf / .otf / .zip) from the Font tab to use here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = emojiFonts,
+                            key = { it.id },
+                            contentType = { "emoji_font" }
+                        ) { font ->
+                            val isSelected = font.id == appEmojiFontId
+                            val sample = if (font.classification == FontClassification.COLOR_EMOJI || font.hasEmojiCoverage) {
+                                "😀 🚀 🌈 ✨"
+                            } else {
+                                "★ ✦ ♥ ♫ 😀"
                             }
-                            if (isSelected) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = "Active", tint = StudioAzure)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) StudioAzure.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSelectAppEmojiFont(font.id) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("emoji_app_font_${font.fileName}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = font.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    FontSpecimenText(
+                                        fontId = font.id,
+                                        text = sample,
+                                        renderEngine = renderEngine,
+                                        color = previewColor,
+                                        fontSize = 18.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Active", tint = StudioAzure)
+                                }
                             }
                         }
                     }
@@ -2922,23 +3011,53 @@ fun SpacingToolPanel(
             }
         }
 
+        val spacingStyleColors = StudioStyleTheme.colors
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = spacingMode == SpacingSubMode.LETTER,
-                onClick = { spacingMode = SpacingSubMode.LETTER },
-                label = { Text("Letter Spacing") },
-                modifier = Modifier.testTag("spacing_mode_letter_chip")
-            )
-            FilterChip(
-                selected = spacingMode == SpacingSubMode.WORD,
-                onClick = { spacingMode = SpacingSubMode.WORD },
-                label = { Text("Word Spacing") },
-                modifier = Modifier.testTag("spacing_mode_word_chip")
-            )
+            listOf(
+                Triple(SpacingSubMode.LETTER, "Letter Spacing", "spacing_mode_letter_chip"),
+                Triple(SpacingSubMode.WORD, "Word Spacing", "spacing_mode_word_chip")
+            ).forEach { (mode, label, tag) ->
+                val selected = spacingMode == mode
+                val tint = if (selected) spacingStyleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .neumorphicRaised(
+                            cornerRadius = 12.dp,
+                            surfaceOverride = if (selected) {
+                                spacingStyleColors.minimalistPrimary.copy(alpha = if (spacingStyleColors.isDark) 0.22f else 0.14f)
+                            } else {
+                                spacingStyleColors.neuSurface
+                            },
+                            selectedBorderColor = if (selected) {
+                                spacingStyleColors.minimalistPrimary.copy(alpha = 0.72f)
+                            } else {
+                                spacingStyleColors.glassBorderSubtle
+                            },
+                            borderWidth = 1.dp
+                        )
+                        .clickable { spacingMode = mode }
+                        .minimumInteractiveComponentSize()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag(tag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = tint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         when (spacingMode) {

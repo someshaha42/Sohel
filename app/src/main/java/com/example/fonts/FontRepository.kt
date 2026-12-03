@@ -21,7 +21,8 @@ class FontRepository(
     private val importedDir = File(context.filesDir, "imported_fonts")
     private val unwrappedDir = File(context.filesDir, "imported_fonts/unwrapped")
     private val registryFile = File(importedDir, "registry.json")
-    private val bundledRegistryFile = File(importedDir, "bundled_registry.json")
+    private val bundledRegistryFile = File(importedDir, "bundled_registry_v2.json")
+    private val emojiClassifierMarkerFile = File(importedDir, "emoji_classifier_v2.flag")
     private val historyFile = File(importedDir, "import_history.json")
     private val archiveExtractor = FontArchiveExtractor(context)
 
@@ -45,9 +46,35 @@ class FontRepository(
         unwrappedDir.mkdirs()
 
         val bundled = scanBundledFontsDirectory()
-        val imported = loadImportedRegistry().filter { meta ->
+        val rawImported = loadImportedRegistry().filter { meta ->
             File(meta.storagePath).exists() &&
                 (meta.renderablePath == null || File(meta.renderablePath).exists())
+        }
+        val imported = if (!emojiClassifierMarkerFile.exists() && rawImported.isNotEmpty()) {
+            val refreshed = rawImported.map { meta ->
+                val targetFile = File(meta.renderablePath ?: meta.storagePath)
+                val bytes = runCatching { targetFile.readBytes() }.getOrNull() ?: return@map meta
+                val inspection = TrueTypeTableParser.inspectBytes(bytes, meta.fileName)
+                if (inspection.isValid) {
+                    meta.copy(
+                        classification = inspection.classification,
+                        colorTableType = inspection.colorTableType,
+                        hasEmojiCoverage = inspection.hasEmojiCoverage,
+                        unicodeCoverageCount = inspection.unicodeCoverageCount,
+                        bitmapStrikePpem = inspection.bitmapStrikePpem
+                    )
+                } else {
+                    meta
+                }
+            }
+            saveImportedRegistry(refreshed)
+            runCatching { emojiClassifierMarkerFile.writeText("v2") }
+            refreshed
+        } else {
+            if (!emojiClassifierMarkerFile.exists()) {
+                runCatching { emojiClassifierMarkerFile.writeText("v2") }
+            }
+            rawImported
         }
         val combined = bundled + imported
         renderEngine.registerFonts(combined)

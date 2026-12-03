@@ -183,32 +183,60 @@ fun PixelLabElementsPanel(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Sub-tabs matching PixelLab Tab 3 (Hexagon): Stickers | Import | Shapes | Draw
+        val styleColors = StudioStyleTheme.colors
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ElementsSubTab.entries.forEach { tab ->
+                val selected = resolvedTab == tab
                 val icon = when (tab) {
                     ElementsSubTab.STICKERS -> Icons.Rounded.EmojiEmotions
                     ElementsSubTab.IMPORT -> Icons.Rounded.PhotoLibrary
                     ElementsSubTab.SHAPES -> Icons.Rounded.Category
                     ElementsSubTab.DRAW -> Icons.Rounded.Brush
                 }
-                FilterChip(
-                    selected = resolvedTab == tab,
-                    onClick = {
-                        activeSubTab = tab
-                        onSetDrawingMode(tab == ElementsSubTab.DRAW)
-                    },
-                    leadingIcon = {
-                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = { Text(tab.label, fontWeight = FontWeight.SemiBold) },
-                    modifier = Modifier.testTag("elements_tab_${tab.name.lowercase()}")
-                )
+                val tint = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .neumorphicRaised(
+                            cornerRadius = 12.dp,
+                            surfaceOverride = if (selected) {
+                                styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
+                            } else {
+                                styleColors.neuSurface
+                            },
+                            selectedBorderColor = if (selected) {
+                                styleColors.minimalistPrimary.copy(alpha = 0.72f)
+                            } else {
+                                styleColors.glassBorderSubtle
+                            },
+                            borderWidth = 1.dp
+                        )
+                        .clickable {
+                            activeSubTab = tab
+                            onSetDrawingMode(tab == ElementsSubTab.DRAW)
+                        }
+                        .minimumInteractiveComponentSize()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("elements_tab_${tab.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = tint,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 

@@ -56,7 +56,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.FormatAlignCenter
@@ -74,7 +73,6 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -86,7 +84,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -94,7 +91,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -123,8 +119,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -146,7 +150,6 @@ import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CropToolPanel
 import com.example.ui.components.DrawerDragCloseHandle
 import com.example.ui.components.EditorCanvasViewport
-import com.example.ui.components.EmojiSettingsPanel
 import com.example.ui.components.FilterToolPanel
 import com.example.ui.components.FloatingEyedropperOverlay
 import com.example.ui.components.FontBrowserToolPanel
@@ -176,10 +179,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-private enum class ThreeDotSheetSection(val title: String) {
-    NONE(""),
-    EMOJI("Emoji")
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -231,7 +230,6 @@ fun EditorScreen(
 
     var showTopAddMenu by remember { mutableStateOf(false) }
     var showThreeDotMenu by remember { mutableStateOf(false) }
-    var activeThreeDotSection by remember { mutableStateOf(ThreeDotSheetSection.NONE) }
     var showExportDialog by remember { mutableStateOf(false) }
     var pendingHideTab by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -265,9 +263,8 @@ fun EditorScreen(
             }
             isInlineTextEditing -> {
                 viewModel.confirmTextBox()
-            }
-            activeThreeDotSection != ThreeDotSheetSection.NONE -> {
-                activeThreeDotSection = ThreeDotSheetSection.NONE
+                focusManager.clearFocus()
+                keyboardController?.hide()
             }
             showTopAddMenu -> showTopAddMenu = false
             showThreeDotMenu -> showThreeDotMenu = false
@@ -461,15 +458,7 @@ fun EditorScreen(
                                         onDismissRequest = { showThreeDotMenu = false }
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("1. Emoji") },
-                                            leadingIcon = { Icon(Icons.Rounded.EmojiEmotions, contentDescription = null) },
-                                            onClick = {
-                                                showThreeDotMenu = false
-                                                activeThreeDotSection = ThreeDotSheetSection.EMOJI
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("2. My Projects") },
+                                            text = { Text("My Projects") },
                                             leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
                                             modifier = Modifier.testTag("menu_my_projects"),
                                             onClick = {
@@ -509,9 +498,6 @@ fun EditorScreen(
         var canvasRightInRoot by remember { mutableFloatStateOf(0f) }
         var canvasTopInRoot by remember { mutableFloatStateOf(0f) }
         var canvasBottomInRoot by remember { mutableFloatStateOf(0f) }
-        var zoomBtnOffset by remember { mutableStateOf(Offset.Zero) }
-        var zoomBtnDragged by remember { mutableStateOf(false) }
-        var zoomBtnSize by remember { mutableStateOf(IntSize.Zero) }
         var layersBtnOffset by remember { mutableStateOf(Offset.Zero) }
         var layersBtnDragged by remember { mutableStateOf(false) }
         var layersBtnSize by remember { mutableStateOf(IntSize.Zero) }
@@ -671,8 +657,13 @@ fun EditorScreen(
                                 )
                                 .clickable { viewModel.resetCanvasViewport() }
                         ) {
+                            val zoomPctText = if (canvasZoom < 0.01f) {
+                                String.format(java.util.Locale.US, "%.2f%% ✕", canvasZoom * 100f)
+                            } else {
+                                "${(canvasZoom * 100).roundToInt()}% ✕"
+                            }
                             Text(
-                                text = "${(canvasZoom * 100).roundToInt()}% ✕",
+                                text = zoomPctText,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
@@ -720,8 +711,12 @@ fun EditorScreen(
                                     fonts = fonts,
                                     fontsRecentToOld = fontsRecentToOld,
                                     selectedFontId = selectedFontId,
+                                    emojiSourceMode = document.emojiSourceMode,
+                                    appEmojiFontId = document.appEmojiFontId,
                                     renderEngine = viewModel.fontRenderEngine,
                                     onSelectFont = { viewModel.applyFontGloballyAndToSelection(it) },
+                                    onSelectEmojiSourceMode = { viewModel.setEmojiSourceMode(it) },
+                                    onSelectAppEmojiFont = { viewModel.setAppEmojiFont(it) },
                                     onUpdateTextSize = { sz ->
                                         viewModel.updateSelectedTextLayerTransient { it.copy(fontSizeSp = sz) }
                                     },
@@ -1108,9 +1103,9 @@ fun EditorScreen(
 
                                 if (dockTools.isNotEmpty()) {
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        val cols = (maxWidth / 64.dp).toInt().coerceIn(2, 4)
+                                        val cols = 4
                                         val rowsPerPage = 1
-                                        val pageSize = cols.coerceAtLeast(1)
+                                        val pageSize = cols
                                         val pages = dockTools.chunked(pageSize)
 
                                         if (pages.size <= 1) {
@@ -1186,13 +1181,10 @@ fun EditorScreen(
                     }
             }
 
-            // Movable Floating Zoom & Layers Buttons (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
+            // Movable Floating Layers Button in Top-Right Canvas Corner (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
             run {
                 val margin10Px = with(density) { 10.dp.toPx() }
-                val gap8Px = with(density) { 8.dp.toPx() }
                 val fallbackBtnPx = with(density) { 52.dp.toPx() }
-                val zW = if (zoomBtnSize.width > 0) zoomBtnSize.width.toFloat() else fallbackBtnPx
-                val zH = if (zoomBtnSize.height > 0) zoomBtnSize.height.toFloat() else fallbackBtnPx
                 val lW = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx
                 val lH = if (layersBtnSize.height > 0) layersBtnSize.height.toFloat() else fallbackBtnPx
                 val canvasRightLocal = if (canvasRightInRoot > 0f) (canvasRightInRoot - rootOriginInRoot.x) else availWpx
@@ -1200,39 +1192,14 @@ fun EditorScreen(
                 val canvasBottomLocal = if (canvasBottomInRoot > 0f) {
                     (canvasBottomInRoot - rootOriginInRoot.y).coerceIn(canvasTopLocal, availHpx)
                 } else availHpx
-                val availableCanvasH = (canvasBottomLocal - canvasTopLocal).coerceAtLeast(0f)
-                val stackVertically = availableCanvasH >= margin10Px * 2f + zH + gap8Px + lH
 
-                val defaultZoomPos = Offset(
-                    x = (canvasRightLocal - zW - margin10Px).coerceIn(0f, (availWpx - zW).coerceAtLeast(0f)),
+                val defaultLayersPos = Offset(
+                    x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
                     y = (canvasTopLocal + margin10Px).coerceIn(
                         canvasTopLocal,
-                        (canvasBottomLocal - zH - margin10Px).coerceAtLeast(canvasTopLocal)
-                    ).coerceIn(0f, (availHpx - zH).coerceAtLeast(0f))
+                        (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
+                    ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
                 )
-                val defaultLayersPos = if (stackVertically) {
-                    Offset(
-                        x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
-                        y = (canvasTopLocal + margin10Px + zH + gap8Px).coerceIn(
-                            canvasTopLocal,
-                            (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
-                        ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
-                    )
-                } else {
-                    Offset(
-                        x = (canvasRightLocal - zW - margin10Px - gap8Px - lW).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
-                        y = (canvasTopLocal + margin10Px).coerceIn(
-                            canvasTopLocal,
-                            (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
-                        ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
-                    )
-                }
-                val effectiveZoomPos = if (zoomBtnDragged) {
-                    Offset(
-                        zoomBtnOffset.x.coerceIn(0f, (availWpx - zW).coerceAtLeast(0f)),
-                        zoomBtnOffset.y.coerceIn(0f, (availHpx - zH).coerceAtLeast(0f))
-                    )
-                } else defaultZoomPos
 
                 val effectiveLayersPos = if (layersBtnDragged) {
                     Offset(
@@ -1240,37 +1207,6 @@ fun EditorScreen(
                         layersBtnOffset.y.coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
                     )
                 } else defaultLayersPos
-
-                FloatingCanvasCornerButton(
-                    icon = Icons.Rounded.ZoomIn,
-                    label = "Zoom",
-                    highlighted = isZoomMode,
-                    tag = "top_zoom_button",
-                    modifier = Modifier
-                        .offset { IntOffset(effectiveZoomPos.x.roundToInt(), effectiveZoomPos.y.roundToInt()) }
-                        .onSizeChanged { zoomBtnSize = it }
-                        .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
-                        .pointerInput(availWpx, availHpx) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    if (!zoomBtnDragged) {
-                                        zoomBtnOffset = defaultZoomPos
-                                        zoomBtnDragged = true
-                                    }
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val w = if (zoomBtnSize.width > 0) zoomBtnSize.width.toFloat() else fallbackBtnPx
-                                    val h = if (zoomBtnSize.height > 0) zoomBtnSize.height.toFloat() else fallbackBtnPx
-                                    zoomBtnOffset = Offset(
-                                        x = (zoomBtnOffset.x + dragAmount.x).coerceIn(0f, (availWpx - w).coerceAtLeast(0f)),
-                                        y = (zoomBtnOffset.y + dragAmount.y).coerceIn(0f, (availHpx - h).coerceAtLeast(0f))
-                                    )
-                                }
-                            )
-                        },
-                    onClick = { viewModel.toggleZoomMode() }
-                )
 
                 FloatingCanvasCornerButton(
                     icon = Icons.Rounded.Layers,
@@ -1428,37 +1364,6 @@ fun EditorScreen(
                     },
                     onClose = { viewModel.setShowProjectsDrawer(false) }
                 )
-            }
-        }
-    }
-
-    // 3-Dot Bottom Sheet (Emoji Settings)
-    if (activeThreeDotSection != ThreeDotSheetSection.NONE) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { activeThreeDotSection = ThreeDotSheetSection.NONE },
-            sheetState = sheetState,
-            containerColor = styleColors.glassFillStrong
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                EmojiSettingsPanel(
-                    emojiSourceMode = document.emojiSourceMode,
-                    appEmojiFontId = document.appEmojiFontId,
-                    fontsRecentToOld = fontsRecentToOld,
-                    renderEngine = viewModel.fontRenderEngine,
-                    onSelectMode = { viewModel.setEmojiSourceMode(it) },
-                    onSelectAppEmojiFont = { viewModel.setAppEmojiFont(it) }
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -1796,8 +1701,8 @@ private fun BottomDockPageGrid(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         val rowChunks = pageItems.chunked(cols)
         for (r in 0 until rows) {
@@ -1805,7 +1710,7 @@ private fun BottomDockPageGrid(
             if (rowItems.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     rowItems.forEach { item ->
@@ -1814,10 +1719,12 @@ private fun BottomDockPageGrid(
                             label = item.label,
                             selected = item.selected,
                             tag = item.tag,
-                            modifier = Modifier.onTwoSecondHold(
-                                key = item.id,
-                                enabled = holdHideEnabled
-                            ) { onRequestHideTab(item.id, item.label) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .onTwoSecondHold(
+                                    key = item.id,
+                                    enabled = holdHideEnabled
+                                ) { onRequestHideTab(item.id, item.label) },
                             onClick = item.onClick
                         )
                     }
@@ -1993,41 +1900,49 @@ private fun BottomToolItem(
 ) {
     val style = StudioStyleTheme.colors
     val tint = if (selected) style.minimalistPrimary else MaterialTheme.colorScheme.onSurface
-    val itemModifier = if (selected) {
-        modifier
-            .widthIn(min = 68.dp)
-            .neumorphicRaised(
-                cornerRadius = 12.dp,
-                surfaceOverride = style.minimalistPrimary.copy(alpha = if (style.isDark) 0.22f else 0.14f),
-                selectedBorderColor = style.minimalistPrimary.copy(alpha = 0.72f)
-            )
-    } else {
-        modifier
-            .widthIn(min = 68.dp)
-            .clip(RoundedCornerShape(12.dp))
+    val surfaceColor = when {
+        selected -> style.minimalistPrimary.copy(alpha = if (style.isDark) 0.24f else 0.14f)
+        style.isDark -> Color.White.copy(alpha = 0.08f)
+        else -> style.neuSurface
     }
+    val borderColor = if (selected) {
+        style.minimalistPrimary.copy(alpha = 0.72f)
+    } else {
+        style.glassBorderSubtle
+    }
+    val itemModifier = modifier
+        .height(54.dp)
+        .neumorphicRaised(
+            cornerRadius = 12.dp,
+            surfaceOverride = surfaceColor,
+            selectedBorderColor = borderColor,
+            borderWidth = 1.dp
+        )
     Column(
         modifier = itemModifier
             .focusable()
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = tint,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun FullScreenTextInputOverlay(
     text: String,
@@ -2039,9 +1954,28 @@ private fun FullScreenTextInputOverlay(
     onConfirm: () -> Unit
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
+    var textFieldValue by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = text,
+                selection = TextRange(text.length)
+            )
+        )
+    }
+    LaunchedEffect(text) {
+        if (text != textFieldValue.text) {
+            textFieldValue = TextFieldValue(
+                text = text,
+                selection = TextRange(text.length)
+            )
+        }
+    }
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
         keyboardController?.show()
+    }
+    BackHandler {
+        onConfirm()
     }
 
     val composeTextAlign = when (align) {
@@ -2064,6 +1998,18 @@ private fun FullScreenTextInputOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.78f))
+            .onPreInterceptKeyBeforeSoftKeyboard { keyEvent ->
+                val isBackKey = keyEvent.key == Key.Back ||
+                    keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK
+                if (isBackKey) {
+                    if (keyEvent.type == KeyEventType.KeyUp) {
+                        onConfirm()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures {
                     focusRequester.requestFocus()
@@ -2133,8 +2079,13 @@ private fun FullScreenTextInputOverlay(
             contentAlignment = Alignment.Center
         ) {
             BasicTextField(
-                value = text,
-                onValueChange = onTextChange,
+                value = textFieldValue,
+                onValueChange = { next ->
+                    textFieldValue = next
+                    if (next.text != text) {
+                        onTextChange(next.text)
+                    }
+                },
                 textStyle = TextStyle(
                     color = Color.White,
                     fontSize = 28.sp,
@@ -2151,7 +2102,7 @@ private fun FullScreenTextInputOverlay(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = boxAlignment
                     ) {
-                        if (text.isEmpty()) {
+                        if (textFieldValue.text.isEmpty()) {
                             Text(
                                 text = "Type text...",
                                 color = Color.White.copy(alpha = 0.42f),

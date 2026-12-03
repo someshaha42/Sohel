@@ -427,10 +427,15 @@ data class LayerAccentStyle(
                 configuredEffects = seedConfigured + canon
             )
         } else {
-            copy(
+            val baseReopen = copy(
                 mode = canon,
                 configuredEffects = seedConfigured + canon
             )
+            if (canon == LayerAccentMode.OUTLINE && baseReopen.outlineWidth <= 0.05f) {
+                baseReopen.copy(outlineWidth = 6f)
+            } else {
+                baseReopen
+            }
         }
     }
 

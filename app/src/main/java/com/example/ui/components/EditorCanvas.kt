@@ -241,12 +241,12 @@ fun EditorCanvasViewport(
                 } else if (!isEyedropperActive) {
                     val allowViewportTransform = !isCropMode
                     Modifier
-                        // Viewport-wide 2-finger pinch-zoom ONLY (no rotation, no pan) when a layer is selected
+                        // Viewport-wide 2-finger pinch-zoom when a layer is selected, or unlimited empty-canvas zoom/pan when no layer is selected
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             if (!allowViewportTransform) return@pointerInput
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                var twoFingerActive = false
+                                var twoFingerLayerActive = false
                                 try {
                                     do {
                                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
@@ -254,12 +254,12 @@ fun EditorCanvasViewport(
                                         val targetId = liveSelectedId
                                         val targetLayer = liveSelectedLayer
                                         if (pressedCount >= 2 && targetId != null && targetLayer != null && !targetLayer.locked) {
-                                            if (!twoFingerActive) {
-                                                twoFingerActive = true
+                                            if (!twoFingerLayerActive) {
+                                                twoFingerLayerActive = true
                                                 onBeginTransformTransaction()
                                             }
                                             val zoom = event.calculateZoom()
-                                            val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                            val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                                             val safeW = canvasBoxWpx.coerceAtLeast(1f)
                                             val safeH = canvasBoxHpx.coerceAtLeast(1f)
                                             val locks = liveLocks
@@ -287,12 +287,19 @@ fun EditorCanvasViewport(
                                                 )
                                             }
                                             event.changes.forEach { it.consume() }
-                                        } else if (twoFingerActive && pressedCount < 2) {
+                                        } else if (pressedCount >= 2 && targetId == null) {
+                                            val zoom = event.calculateZoom()
+                                            val pan = event.calculatePan()
+                                            if (zoom != 1f || pan != Offset.Zero) {
+                                                onCanvasViewportTransform(zoom, pan.x, pan.y)
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        } else if (twoFingerLayerActive && pressedCount < 2) {
                                             event.changes.forEach { it.consume() }
                                         }
                                     } while (event.changes.any { it.pressed })
                                 } finally {
-                                    if (twoFingerActive) {
+                                    if (twoFingerLayerActive) {
                                         onEndTransformTransaction()
                                     }
                                 }
@@ -300,6 +307,7 @@ fun EditorCanvasViewport(
                         }
                         // Unified Main-pass:
                         // - Quick-tap empty canvas dismisses selection
+                        // - Single-finger drag on empty canvas (no layer selected) pans viewport
                         // - Single-finger drag anywhere on canvas/screen moves the currently selected layer smoothly 1:1 along one locked cardinal axis
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             val safeDensity = viewportDensity.coerceAtLeast(1f)
@@ -314,6 +322,7 @@ fun EditorCanvasViewport(
                                 var childConsumedOrMulti = down.isConsumed
                                 var releasedChange: PointerInputChange? = null
                                 var gestureStarted = false
+                                var viewportPanStarted = false
                                 var lockedAxis = DragAxis.NONE
                                 var switchAccumPerpPx = 0f
 
@@ -325,7 +334,7 @@ fun EditorCanvasViewport(
                                             childConsumedOrMulti = true
                                             break
                                         }
-                                        if (!gestureStarted && event.changes.any { it.isConsumed }) {
+                                        if (!gestureStarted && !viewportPanStarted && event.changes.any { it.isConsumed }) {
                                             childConsumedOrMulti = true
                                             break
                                         }
@@ -360,6 +369,7 @@ fun EditorCanvasViewport(
                                             !targetLayer.locked &&
                                             !liveEditingFillMedia &&
                                             !liveLocks.positionLocked
+                                        val canPanEmptyViewport = allowViewportTransform && targetId == null
 
                                         if (!pastDragSlop) {
                                             totalPan += delta
@@ -374,7 +384,7 @@ fun EditorCanvasViewport(
                                                     onBeginTransformTransaction()
                                                     val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
                                                         .coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
-                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                                                     onTransformFillMedia(
                                                         (totalPan.x / safeCanvasZ) / span,
                                                         (totalPan.y / safeCanvasZ) / span,
@@ -385,7 +395,7 @@ fun EditorCanvasViewport(
                                                 } else if (canDragSelectedFromViewport) {
                                                     gestureStarted = true
                                                     onBeginTransformTransaction()
-                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                                                     val safeW = canvasBoxWpx.coerceAtLeast(1f)
                                                     val safeH = canvasBoxHpx.coerceAtLeast(1f)
                                                     if (abs(totalPan.x) >= abs(totalPan.y)) {
@@ -399,6 +409,10 @@ fun EditorCanvasViewport(
                                                     }
                                                     switchAccumPerpPx = 0f
                                                     active.consume()
+                                                } else if (canPanEmptyViewport) {
+                                                    viewportPanStarted = true
+                                                    onCanvasViewportTransform(1f, totalPan.x, totalPan.y)
+                                                    active.consume()
                                                 }
                                             }
                                         } else {
@@ -409,7 +423,7 @@ fun EditorCanvasViewport(
                                                 active.consume()
                                                 val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
                                                     .coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
-                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                                                 onTransformFillMedia(
                                                     (delta.x / safeCanvasZ) / span,
                                                     (delta.y / safeCanvasZ) / span,
@@ -418,7 +432,7 @@ fun EditorCanvasViewport(
                                                 )
                                             } else if (gestureStarted && canDragSelectedFromViewport) {
                                                 active.consume()
-                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                                                 val safeW = canvasBoxWpx.coerceAtLeast(1f)
                                                 val safeH = canvasBoxHpx.coerceAtLeast(1f)
                                                 when (lockedAxis) {
@@ -462,10 +476,13 @@ fun EditorCanvasViewport(
                                                     }
                                                     DragAxis.NONE -> Unit
                                                 }
+                                            } else if (viewportPanStarted && canPanEmptyViewport) {
+                                                active.consume()
+                                                onCanvasViewportTransform(1f, delta.x, delta.y)
                                             }
                                         }
                                     }
-                                    if (!gestureStarted && !childConsumedOrMulti && !pastTapSlop && releasedChange != null) {
+                                    if (!gestureStarted && !viewportPanStarted && !childConsumedOrMulti && !pastTapSlop && releasedChange != null) {
                                         releasedChange.consume()
                                         onEmptyCanvasTap()
                                     }
@@ -823,7 +840,7 @@ private fun RenderCanvasLayerNode(
                             val rad = Math.toRadians(totalRotDeg.toDouble())
                             val dxCanvasPx = (unscaledX * cos(rad) - unscaledY * sin(rad)).toFloat()
                             val dyCanvasPx = (unscaledX * sin(rad) + unscaledY * cos(rad)).toFloat()
-                            val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                            val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                             Offset(dxCanvasPx * safeCanvasZ, dyCanvasPx * safeCanvasZ)
                         },
                         onGestureStart = {
@@ -833,7 +850,7 @@ private fun RenderCanvasLayerNode(
                         onGestureEnd = { onEndTransformTransaction() },
                         onAxisMove = { screenDx, screenDy ->
                             if (!liveLocks.positionLocked) {
-                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(0.25f)
+                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
                                 val dxCanvasPx = screenDx / safeCanvasZ
                                 val dyCanvasPx = screenDy / safeCanvasZ
                                 onTransformLayer(

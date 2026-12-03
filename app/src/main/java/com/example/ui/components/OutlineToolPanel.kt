@@ -73,6 +73,7 @@ import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private const val DEFAULT_OUTLINE_WIDTH = 6f
 private const val DEFAULT_OUTLINE_BG_SIZE = 12f
 private const val DEFAULT_OUTLINE_BG_CORNER = 14f
 
@@ -261,10 +262,16 @@ fun OutlineToolPanel(
                             sliderTag = "outline_thickness_slider",
                             onValueChange = { w ->
                                 stageAccent { prev ->
-                                    prev.copy(
+                                    val clamped = w.coerceIn(0f, 28f)
+                                    val updated = prev.copy(
                                         mode = LayerAccentMode.OUTLINE,
-                                        outlineWidth = w.coerceIn(0f, 28f)
+                                        outlineWidth = clamped
                                     )
+                                    if (clamped > 0.05f && !updated.isEffectActive(LayerAccentMode.OUTLINE)) {
+                                        updated.withEffectEnabled(LayerAccentMode.OUTLINE, true)
+                                    } else {
+                                        updated
+                                    }
                                 }
                             },
                             onCommit = {}
@@ -774,7 +781,7 @@ private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): Lay
     val resolvedAccentOpacity = if (keepSharedAccentColor) base.accentOpacity else 1f
     return when (mode) {
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> base.copy(
-            outlineWidth = 0f,
+            outlineWidth = if (base.outlineWidth > 0.05f) base.outlineWidth else DEFAULT_OUTLINE_WIDTH,
             accentColorArgb = resolvedAccentColor,
             accentOpacity = resolvedAccentOpacity,
             outlineEnabled = true
