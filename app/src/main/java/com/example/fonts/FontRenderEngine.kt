@@ -19,15 +19,10 @@ import android.text.TextPaint
 import android.text.style.MetricAffectingSpan
 import android.util.LruCache
 import androidx.core.graphics.ColorUtils
-import com.example.data.Emboss3DRenderer
-import com.example.data.GlowRenderer
-import com.example.data.ShadowRenderer
 import com.example.model.EmojiSourceMode
-import com.example.model.GlowStyleType
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
 import com.example.model.LayerFillStyle
-import com.example.model.ShadowColorMode
 import com.example.model.TextAlignOption
 import com.example.model.TextLayer
 import com.example.model.TextStylePreset
@@ -484,26 +479,6 @@ class FontRenderEngine(private val context: Context) {
                     accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
                 LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
                 LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
-                LayerAccentMode.SHADOW -> {
-                    val sp = ShadowRenderer.computeDirectionalPadding(
-                        styleType = accent.shadowStyleType,
-                        intensity = accent.shadowIntensity,
-                        angleDeg = accent.shadowAngleDeg,
-                        contentHeightPx = inkH,
-                        effectScale = scaleRatio
-                    )
-                    maxOf(sp.left, sp.right) * 2f
-                }
-                LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(
-                    embossType = accent.embossType,
-                    intensity = accent.embossDepth,
-                    effectScale = scaleRatio
-                ) * 2f
-                LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
-                    styleType = accent.glowStyleType,
-                    intensity = accent.glowTabIntensity,
-                    effectScale = scaleRatio
-                ) * 2f
                 LayerAccentMode.THREE_D ->
                     abs(cos(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.NONE -> 0f
@@ -513,26 +488,6 @@ class FontRenderEngine(private val context: Context) {
                     accent.outlineWidth.coerceAtLeast(0f) * scaleRatio * 2f
                 LayerAccentMode.BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 1.4f
                 LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
-                LayerAccentMode.SHADOW -> {
-                    val sp = ShadowRenderer.computeDirectionalPadding(
-                        styleType = accent.shadowStyleType,
-                        intensity = accent.shadowIntensity,
-                        angleDeg = accent.shadowAngleDeg,
-                        contentHeightPx = inkH,
-                        effectScale = scaleRatio
-                    )
-                    maxOf(sp.top, sp.bottom) * 2f
-                }
-                LayerAccentMode.EMBOSS -> Emboss3DRenderer.computePadPx(
-                    embossType = accent.embossType,
-                    intensity = accent.embossDepth,
-                    effectScale = scaleRatio
-                ) * 2f
-                LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
-                    styleType = accent.glowStyleType,
-                    intensity = accent.glowTabIntensity,
-                    effectScale = scaleRatio
-                ) * 2f
                 LayerAccentMode.THREE_D ->
                     abs(sin(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
                 LayerAccentMode.NONE -> 0f
@@ -776,46 +731,7 @@ class FontRenderEngine(private val context: Context) {
             )
         }
 
-        // 2. Soft Glow (directly behind shadows, 3D, and glyphs)
-        if (LayerAccentMode.GLOW in activeEffects) {
-            drawOuterGlowTabAccent(
-                canvas = canvas,
-                layer = layer,
-                accent = accent,
-                baseTextPaint = textPaint,
-                layoutWidth = layoutWidth,
-                alignment = alignment,
-                safeLineMult = safeLineMult,
-                inkW = metrics.inkWidth,
-                inkH = metrics.inkHeight,
-                inkCenterX = inkCenterX,
-                inkCenterY = inkCenterY,
-                scaleRatio = scaleRatio,
-                emojiSourceMode = emojiSourceMode,
-                appEmojiFontId = appEmojiFontId,
-                layerAlpha = layerAlpha
-            )
-        }
-
-        // 3. Shadow (projected directly from text glyph silhouette, never wrapping background)
-        if (LayerAccentMode.SHADOW in activeEffects) {
-            drawUnifiedShadowAccent(
-                canvas = canvas,
-                layer = layer,
-                accent = accent,
-                baseTextPaint = textPaint,
-                layoutWidth = layoutWidth,
-                alignment = alignment,
-                safeLineMult = safeLineMult,
-                metrics = metrics,
-                scaleRatio = scaleRatio,
-                emojiSourceMode = emojiSourceMode,
-                appEmojiFontId = appEmojiFontId,
-                layerAlpha = layerAlpha
-            )
-        }
-
-        // 4. 3D Extrusion
+        // 2. 3D Extrusion
         if (LayerAccentMode.THREE_D in activeEffects) {
             drawThreeDExtrusionAccent(
                 canvas = canvas,
@@ -893,57 +809,10 @@ class FontRenderEngine(private val context: Context) {
                 .draw(canvas)
         }
 
-        // 6. Foreground (with optional Fill Color / Texture strictly masked to text glyphs + 3D Emboss)
+        // 4. Foreground (with optional Fill Color / Texture strictly masked to text glyphs)
         val hasActiveFill = fillStyle.fillColorArgb != null ||
             (fillStyle.hasActiveTexture() && fillMediaBmp != null && !fillMediaBmp.isRecycled)
-        val drawEmbossSurface = LayerAccentMode.EMBOSS in activeEffects
-        if (drawEmbossSurface) {
-            val strokeAllow = if (layer.strokeWidth > 0f && !isPureColorEmojiFont) {
-                (layer.strokeWidth * scaleRatio).coerceAtMost(24f * scaleRatio)
-            } else 0f
-            val presetPad = PresetStyleRenderer.measureExtraPadPx(layer.preset, scaleRatio)
-            val rawW = ceil(metrics.inkWidth + strokeAllow * 2f + presetPad * 2f + 16f * scaleRatio)
-                .toInt().coerceIn(8, 2048)
-            val rawH = ceil(metrics.inkHeight + strokeAllow * 2f + presetPad * 2f + 16f * scaleRatio)
-                .toInt().coerceIn(8, 2048)
-            val rawBmp = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888)
-            val rawCanvas = Canvas(rawBmp)
-            rawCanvas.translate(rawW * 0.5f - inkCenterX, rawH * 0.5f - inkCenterY)
-            drawForegroundGlyphsWithFill(
-                canvas = rawCanvas,
-                layer = layer,
-                isPureColorEmojiFont = isPureColorEmojiFont,
-                styledText = styledText,
-                staticLayout = staticLayout,
-                textPaint = textPaint,
-                layoutWidth = layoutWidth,
-                alignment = alignment,
-                effectiveFontSizePx = effectiveFontSizePx,
-                layerAlpha = layerAlpha,
-                safeLineMult = safeLineMult,
-                metrics = metrics,
-                fillStyle = fillStyle,
-                fillMediaBmp = fillMediaBmp,
-                presetPadPx = presetPad + strokeAllow,
-                hasActiveFill = hasActiveFill
-            )
-            val embossed = Emboss3DRenderer.applyEmboss(
-                sourceBmp = rawBmp,
-                embossType = accent.embossType,
-                intensity = accent.embossDepth,
-                angleDeg = accent.embossAngleDeg,
-                colorArgb = accent.embossHighlightColorArgb,
-                effectScale = scaleRatio
-            )
-            rawBmp.recycle()
-            canvas.drawBitmap(
-                embossed.bitmap,
-                inkCenterX - embossed.bitmap.width * 0.5f,
-                inkCenterY - embossed.bitmap.height * 0.5f,
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            )
-            embossed.bitmap.recycle()
-        } else if (drawReverseOutlineForeground || drawReverseBgForeground) {
+        if (drawReverseOutlineForeground || drawReverseBgForeground) {
             val revFillPaint = TextPaint(textPaint).apply {
                 style = Paint.Style.FILL
                 color = contrastingFillColor(accentColorInt)
@@ -1383,193 +1252,6 @@ class FontRenderEngine(private val context: Context) {
                 .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
                 .build()
                 .draw(canvas)
-        }
-    }
-
-    private fun drawUnifiedShadowAccent(
-        canvas: Canvas,
-        layer: TextLayer,
-        accent: LayerAccentStyle,
-        baseTextPaint: TextPaint,
-        layoutWidth: Int,
-        alignment: Layout.Alignment,
-        safeLineMult: Float,
-        metrics: TextInkMetrics,
-        scaleRatio: Float,
-        emojiSourceMode: EmojiSourceMode,
-        appEmojiFontId: String?,
-        layerAlpha: Int
-    ) {
-        val effOpacity = layer.opacity.coerceIn(0f, 1f)
-        if (effOpacity <= 0.004f || accent.shadowIntensity <= 0.1f) return
-
-        val rawText = layer.text.ifEmpty { " " }
-        val maskText = buildStyledSpannable(
-            text = rawText,
-            layerFontId = layer.fontId,
-            layerAlpha = 255,
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId,
-            forStrokePass = false,
-            overrideColorForMask = true
-        )
-        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
-        val maskW = ceil(metrics.inkWidth + maskMargin * 2f).toInt().coerceIn(8, 2048)
-        val maskH = ceil(metrics.inkHeight + maskMargin * 2f).toInt().coerceIn(8, 2048)
-        val maskSrc = Bitmap.createBitmap(maskW, maskH, Bitmap.Config.ARGB_8888)
-        val mc = Canvas(maskSrc)
-        val drawOriginLeft = metrics.minInkLeft - maskMargin
-        val drawOriginTop = metrics.minInkTop - maskMargin
-        mc.translate(-drawOriginLeft, -drawOriginTop)
-
-        val maskPaint = TextPaint(baseTextPaint).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.BLACK
-            alpha = 255
-            clearShadowLayer()
-        }
-        StaticLayout.Builder
-            .obtain(maskText, 0, maskText.length, maskPaint, layoutWidth)
-            .setAlignment(alignment)
-            .setLineSpacing(0f, safeLineMult)
-            .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-            .build()
-            .draw(mc)
-
-        val alphaMask = maskSrc.extractAlpha()
-        maskSrc.recycle()
-
-        try {
-            ShadowRenderer.drawShadow(
-                canvas = canvas,
-                alphaMask = alphaMask,
-                contentW = maskW,
-                contentH = maskH,
-                styleType = accent.shadowStyleType,
-                intensity = accent.shadowIntensity,
-                angleDeg = accent.shadowAngleDeg,
-                colorArgb = accent.shadowColorArgb,
-                opacityMultiplier = effOpacity,
-                effectScale = scaleRatio,
-                drawLeft = drawOriginLeft,
-                drawTop = drawOriginTop
-            )
-        } finally {
-            alphaMask.recycle()
-        }
-    }
-
-    private fun extractGlyphAlphaMask(
-        layer: TextLayer,
-        baseTextPaint: TextPaint,
-        layoutWidth: Int,
-        alignment: Layout.Alignment,
-        safeLineMult: Float,
-        metrics: TextInkMetrics,
-        scaleRatio: Float,
-        emojiSourceMode: EmojiSourceMode,
-        appEmojiFontId: String?
-    ): Triple<Bitmap, Int, Int>? {
-        val rawText = layer.text.ifEmpty { " " }
-        val maskText = buildStyledSpannable(
-            text = rawText,
-            layerFontId = layer.fontId,
-            layerAlpha = 255,
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId,
-            forStrokePass = false,
-            overrideColorForMask = true
-        )
-        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
-        val maskW = ceil(metrics.inkWidth + maskMargin * 2f).toInt().coerceIn(8, 2048)
-        val maskH = ceil(metrics.inkHeight + maskMargin * 2f).toInt().coerceIn(8, 2048)
-        val maskSrc = Bitmap.createBitmap(maskW, maskH, Bitmap.Config.ARGB_8888)
-        val mc = Canvas(maskSrc)
-        val drawOriginLeft = metrics.minInkLeft - maskMargin
-        val drawOriginTop = metrics.minInkTop - maskMargin
-        mc.translate(-drawOriginLeft, -drawOriginTop)
-
-        val maskPaint = TextPaint(baseTextPaint).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.BLACK
-            alpha = 255
-            clearShadowLayer()
-        }
-        StaticLayout.Builder
-            .obtain(maskText, 0, maskText.length, maskPaint, layoutWidth)
-            .setAlignment(alignment)
-            .setLineSpacing(0f, safeLineMult)
-            .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-            .build()
-            .draw(mc)
-
-        val alphaMask = maskSrc.extractAlpha()
-        maskSrc.recycle()
-        return Triple(alphaMask, maskW, maskH)
-    }
-
-    private fun drawOuterGlowTabAccent(
-        canvas: Canvas,
-        layer: TextLayer,
-        accent: LayerAccentStyle,
-        baseTextPaint: TextPaint,
-        layoutWidth: Int,
-        alignment: Layout.Alignment,
-        safeLineMult: Float,
-        inkW: Float,
-        inkH: Float,
-        inkCenterX: Float,
-        inkCenterY: Float,
-        scaleRatio: Float,
-        emojiSourceMode: EmojiSourceMode,
-        appEmojiFontId: String?,
-        layerAlpha: Int
-    ) {
-        val effOpacity = layer.opacity.coerceIn(0f, 1f)
-        if (effOpacity <= 0.004f || accent.glowTabIntensity <= 0.1f) return
-        val metrics = computeTextInkMetrics(
-            layer = layer,
-            effectiveFontSizePx = baseTextPaint.textSize,
-            maxWidthPx = layoutWidth.toFloat(),
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId,
-            exactWrapWidthPx = layoutWidth.toFloat()
-        )
-        val maskMargin = ceil(4f * scaleRatio).toInt().coerceIn(2, 24)
-        val drawOriginLeft = metrics.minInkLeft - maskMargin
-        val drawOriginTop = metrics.minInkTop - maskMargin
-        val maskTriple = extractGlyphAlphaMask(
-            layer = layer,
-            baseTextPaint = baseTextPaint,
-            layoutWidth = layoutWidth,
-            alignment = alignment,
-            safeLineMult = safeLineMult,
-            metrics = metrics,
-            scaleRatio = scaleRatio,
-            emojiSourceMode = emojiSourceMode,
-            appEmojiFontId = appEmojiFontId
-        ) ?: return
-        val (alphaMask, maskW, maskH) = maskTriple
-        try {
-            GlowRenderer.drawSoftGlow(
-                canvas = canvas,
-                alphaMask = alphaMask,
-                contentW = maskW,
-                contentH = maskH,
-                intensity = accent.glowTabIntensity,
-                angleDeg = accent.glowAngleDeg,
-                colorArgb = accent.glowTabColorArgb,
-                opacityMultiplier = effOpacity,
-                effectScale = scaleRatio,
-                drawLeft = drawOriginLeft,
-                drawTop = drawOriginTop
-            )
-        } finally {
-            alphaMask.recycle()
         }
     }
 

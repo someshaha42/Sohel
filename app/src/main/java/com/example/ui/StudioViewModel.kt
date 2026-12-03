@@ -27,7 +27,6 @@ import com.example.model.BackgroundConfig
 import com.example.model.BackgroundMode
 import com.example.model.CanvasDimensions
 import com.example.model.CanvasFitSnapshot
-import com.example.model.CornerPinOffsets
 import com.example.model.EditorLayer
 import com.example.model.EmojiSourceMode
 import com.example.model.ExportCropMode
@@ -45,7 +44,6 @@ import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
 import com.example.model.ProjectDocument
-import com.example.model.PuppetPinPoint
 import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextCaseTransformer
@@ -100,7 +98,6 @@ enum class ToolDrawerTab(val label: String) {
     LINE_SPACING("Line Spacing"),
     ADJUST("Adjust"),
     ROTATE("Rotate"),
-    CORNER_PIN("Corner Pin"),
     THREE_D("3D"),
     FILTER("Filter"),
     TEXTURE("Texture")
@@ -124,13 +121,7 @@ enum class EyedropperTarget {
     FILTER_ACCENT,
     OUTLINE_3D_COLOR,
     OUTLINE_3D_GRADIENT_END,
-    OUTLINE_3D_RIM,
-    EMBOSS_HIGHLIGHT,
-    EMBOSS_SHADOW,
-    SHADOW_COLOR_1,
-    SHADOW_COLOR_2,
-    GLOW_COLOR_1,
-    GLOW_COLOR_2
+    OUTLINE_3D_RIM
 }
 
 /**
@@ -231,7 +222,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val undoStack = ArrayDeque<ProjectDocument>()
     private val redoStack = ArrayDeque<ProjectDocument>()
     private var activeTransactionBaseline: ProjectDocument? = null
-    private var locksBeforeCornerPin: TransformLockState? = null
 
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
@@ -311,12 +301,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _pendingCropQueue = MutableStateFlow<List<PendingImportPhoto>>(emptyList())
     val pendingCropQueue: StateFlow<List<PendingImportPhoto>> = _pendingCropQueue.asStateFlow()
 
-    private val _isCornerPinMode = MutableStateFlow(false)
-    val isCornerPinMode: StateFlow<Boolean> = _isCornerPinMode.asStateFlow()
-
-    private val _isCornerPinAddPointMode = MutableStateFlow(false)
-    val isCornerPinAddPointMode: StateFlow<Boolean> = _isCornerPinAddPointMode.asStateFlow()
-
     private val _isEditingFillMedia = MutableStateFlow(false)
     val isEditingFillMedia: StateFlow<Boolean> = _isEditingFillMedia.asStateFlow()
 
@@ -389,52 +373,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _statusBanner.value = null
     }
 
-    fun toggleCornerPinMode() {
-        endTransformTransaction()
-        if (_isInlineTextEditing.value) {
-            if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
-                confirmTextBox()
-            } else {
-                _isInlineTextEditing.value = false
-            }
-        }
-        val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
-        if (selected == null) {
-            _isCornerPinMode.value = false
-            restoreLocksAfterCornerPin()
-            return
-        }
-        val next = !_isCornerPinMode.value
-        _isCornerPinAddPointMode.value = false
-        _isEditingFillMedia.value = false
-        _activeToolDrawer.value = ToolDrawerTab.NONE
-        if (next) {
-            if (locksBeforeCornerPin == null) {
-                locksBeforeCornerPin = _transformLocks.value
-            }
-            _transformLocks.value = TransformLockState(
-                stretchLocked = true,
-                zoomLocked = true,
-                rotationLocked = true,
-                positionLocked = true
-            )
-            _isCornerPinMode.value = true
-        } else {
-            _isCornerPinMode.value = false
-            restoreLocksAfterCornerPin()
-        }
-        val selectedNow = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
-        if (selectedNow !is TextLayer) {
-            _draftText.value = ""
-            lastAppliedCaseMode = null
-        }
-    }
-
     fun openToolDrawer(tab: ToolDrawerTab) {
-        if (tab == ToolDrawerTab.CORNER_PIN) {
-            toggleCornerPinMode()
-            return
-        }
         endTransformTransaction()
         if (_isInlineTextEditing.value) {
             if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
@@ -442,15 +381,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 _isInlineTextEditing.value = false
             }
-        }
-        if (_isCornerPinMode.value) {
-            _isCornerPinMode.value = false
-            _isCornerPinAddPointMode.value = false
-            restoreLocksAfterCornerPin()
         }
         val prevTab = _activeToolDrawer.value
         val nextTab = if (prevTab == tab) ToolDrawerTab.NONE else tab
-        _isCornerPinAddPointMode.value = false
         val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
         _isEditingFillMedia.value = when (nextTab) {
             ToolDrawerTab.TEXTURE -> selected != null &&
@@ -473,13 +406,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeToolDrawer() {
         endTransformTransaction()
-        _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _activeOutlineDetailMode.value = null
-        if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
-            _isCornerPinMode.value = false
-            restoreLocksAfterCornerPin()
-        }
         _activeToolDrawer.value = ToolDrawerTab.NONE
         val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
         if (selected !is TextLayer) {
@@ -488,62 +416,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun confirmCornerPin() {
-        endTransformTransaction()
-        _isCornerPinAddPointMode.value = false
-        if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
-            _isCornerPinMode.value = false
-            restoreLocksAfterCornerPin()
-            _activeToolDrawer.value = ToolDrawerTab.NONE
-        }
-    }
-
-    fun toggleSelectedLayerCornerPinEnabled(enabled: Boolean? = null) {
-        val selId = _document.value.selectedLayerId ?: return
-        val target = findLayerRecursive(_document.value.layers, selId) ?: return
-        if (target.locked) return
-        commitChange { doc ->
-            doc.copy(
-                layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                    if (layer.locked) layer
-                    else layer.withEffectToggles(cornerPinEnabled = enabled ?: !layer.cornerPinEnabled)
-                }
-            )
-        }
-    }
-
-    fun resetSelectedLayerCornerPin() {
-        val selId = _document.value.selectedLayerId ?: return
-        val target = findLayerRecursive(_document.value.layers, selId) ?: return
-        if (target.locked) return
-        commitChange { doc ->
-            doc.copy(
-                layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                    if (layer.locked) layer
-                    else layer
-                        .withExtraTransforms(cornerPin = CornerPinOffsets())
-                        .withEffectToggles(cornerPinEnabled = true)
-                }
-            )
-        }
-    }
-
-    private fun restoreLocksAfterCornerPin() {
-        locksBeforeCornerPin?.let { saved ->
-            _transformLocks.value = saved
-        }
-        locksBeforeCornerPin = null
-    }
-
     fun onEmptyCanvasAreaTapped() {
         _showProjectsDrawer.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
         if (_isInlineTextEditing.value) {
             confirmTextBox()
-            return
-        }
-        if (_isCornerPinMode.value) {
-            confirmCornerPin()
             return
         }
         val currentTab = _activeToolDrawer.value
@@ -559,7 +436,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         endTransformTransaction()
-        _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _draftText.value = ""
         lastAppliedCaseMode = null
@@ -581,12 +457,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         endTransformTransaction()
-        _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
-        if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
-            _isCornerPinMode.value = false
-            restoreLocksAfterCornerPin()
-        }
         _activeToolDrawer.value = ToolDrawerTab.NONE
         _draftText.value = ""
         lastAppliedCaseMode = null
@@ -704,24 +575,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             EyedropperTarget.FILTER_ACCENT,
             EyedropperTarget.OUTLINE_3D_COLOR,
             EyedropperTarget.OUTLINE_3D_GRADIENT_END,
-            EyedropperTarget.OUTLINE_3D_RIM,
-            EyedropperTarget.EMBOSS_HIGHLIGHT,
-            EyedropperTarget.EMBOSS_SHADOW,
-            EyedropperTarget.SHADOW_COLOR_1,
-            EyedropperTarget.SHADOW_COLOR_2,
-            EyedropperTarget.GLOW_COLOR_1,
-            EyedropperTarget.GLOW_COLOR_2 -> {
+            EyedropperTarget.OUTLINE_3D_RIM -> {
                 fun updateAccentColor(accent: LayerAccentStyle): LayerAccentStyle = when (currentTarget) {
                     EyedropperTarget.FILTER_ACCENT -> accent.copy(accentColorArgb = opaqueLong)
                     EyedropperTarget.OUTLINE_3D_COLOR -> accent.copy(threeDColorArgb = opaqueLong)
                     EyedropperTarget.OUTLINE_3D_GRADIENT_END -> accent.copy(threeDGradientEndArgb = opaqueLong)
                     EyedropperTarget.OUTLINE_3D_RIM -> accent.copy(threeDRimColorArgb = opaqueLong)
-                    EyedropperTarget.EMBOSS_HIGHLIGHT -> accent.copy(embossHighlightColorArgb = opaqueLong)
-                    EyedropperTarget.EMBOSS_SHADOW -> accent.copy(embossShadowColorArgb = opaqueLong)
-                    EyedropperTarget.SHADOW_COLOR_1 -> accent.copy(shadowColorArgb = opaqueLong)
-                    EyedropperTarget.SHADOW_COLOR_2 -> accent.copy(shadowGradientEndArgb = opaqueLong)
-                    EyedropperTarget.GLOW_COLOR_1 -> accent.copy(glowTabColorArgb = opaqueLong)
-                    EyedropperTarget.GLOW_COLOR_2 -> accent.copy(glowTabGradientEndArgb = opaqueLong)
                     else -> accent
                 }
                 if (_activeToolDrawer.value == ToolDrawerTab.OUTLINE && selId != null) {
@@ -836,7 +695,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createNewProject() {
         activeTransactionBaseline = null
-        restoreLocksAfterCornerPin()
         autoSaveThumbJob?.cancel()
         hasSavedCurrentProjectOnce = false
         undoStack.clear()
@@ -850,10 +708,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
-        _isCornerPinMode.value = false
         _outlineDraftAccents.value = emptyMap()
         _activeOutlineDetailMode.value = null
-        _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
         _draftText.value = ""
@@ -880,7 +736,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             background = rawLoaded.background.copy(checkerboardPreviewEnabled = false)
         )
         activeTransactionBaseline = null
-        restoreLocksAfterCornerPin()
         autoSaveThumbJob?.cancel()
         hasSavedCurrentProjectOnce = true
         undoStack.clear()
@@ -894,10 +749,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
-        _isCornerPinMode.value = false
         _outlineDraftAccents.value = emptyMap()
         _activeOutlineDetailMode.value = null
-        _isCornerPinAddPointMode.value = false
         _isEditingFillMedia.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
         _draftText.value = ""
@@ -1094,12 +947,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _activeOutlineDetailMode.value = null
         }
         if (layerId == null) {
-            _isCornerPinAddPointMode.value = false
-            if (_isCornerPinMode.value || _activeToolDrawer.value == ToolDrawerTab.CORNER_PIN) {
-                _isCornerPinMode.value = false
-                restoreLocksAfterCornerPin()
-                _activeToolDrawer.value = ToolDrawerTab.NONE
-            } else if (_activeToolDrawer.value == ToolDrawerTab.THREE_D ||
+            if (_activeToolDrawer.value == ToolDrawerTab.THREE_D ||
                 _activeToolDrawer.value == ToolDrawerTab.CROP ||
                 _activeToolDrawer.value == ToolDrawerTab.FILTER ||
                 _activeToolDrawer.value == ToolDrawerTab.TEXTURE
@@ -1158,11 +1006,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _isMultiSelectMode.value = false
         }
         if (targetLayer is TextLayer) {
-            if (_isCornerPinMode.value) {
-                _isCornerPinMode.value = false
-                _isCornerPinAddPointMode.value = false
-                restoreLocksAfterCornerPin()
-            }
             selectLayer(layerId)
             _activeToolDrawer.value = ToolDrawerTab.NONE
             _isInlineTextEditing.value = true
@@ -2055,69 +1898,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun toggleCornerPinAddPointMode() {
-        _isCornerPinAddPointMode.value = !_isCornerPinAddPointMode.value
-    }
-
-    fun addPuppetPinToLayer(layerId: String, anchorX: Float, anchorY: Float) {
-        val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
-        if (targetLayer.locked) return
-        val newPin = PuppetPinPoint(
-            anchorX = anchorX.coerceIn(0.02f, 0.98f),
-            anchorY = anchorY.coerceIn(0.02f, 0.98f)
-        )
-        commitChange { doc ->
-            doc.copy(
-                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    if (layer.locked) layer
-                    else {
-                        val nextPins = (layer.cornerPin.puppetPins + newPin).takeLast(12)
-                        layer.withExtraTransforms(cornerPin = layer.cornerPin.copy(puppetPins = nextPins))
-                    }
-                }
-            )
-        }
-    }
-
-    fun updatePuppetPinDragTransient(
-        layerId: String,
-        pinId: String,
-        deltaDxRatio: Float,
-        deltaDyRatio: Float
-    ) {
-        val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
-        if (targetLayer.locked) return
-        beginTransformTransaction()
-        _document.value = _document.value.copy(
-            layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
-                if (layer.locked) layer
-                else {
-                    val updatedPins = layer.cornerPin.puppetPins.map { pin ->
-                        if (pin.id == pinId) {
-                            pin.copy(
-                                dx = (pin.dx + deltaDxRatio).coerceIn(-1.2f, 1.2f),
-                                dy = (pin.dy + deltaDyRatio).coerceIn(-1.2f, 1.2f)
-                            )
-                        } else pin
-                    }
-                    layer.withExtraTransforms(cornerPin = layer.cornerPin.copy(puppetPins = updatedPins))
-                }
-            }
-        )
-    }
-
-    fun clearPuppetPins(layerId: String) {
-        val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
-        if (targetLayer.locked || targetLayer.cornerPin.puppetPins.isEmpty()) return
-        commitChange { doc ->
-            doc.copy(
-                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    layer.withExtraTransforms(cornerPin = layer.cornerPin.copy(puppetPins = emptyList()))
-                }
-            )
-        }
-    }
-
     fun setSelectedLayerBlendMode(mode: LayerBlendMode) {
         val selId = _document.value.selectedLayerId ?: return
         commitChange { doc ->
@@ -2394,11 +2174,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (_isInlineTextEditing.value) {
             _isInlineTextEditing.value = false
         }
-        if (_isCornerPinMode.value) {
-            _isCornerPinMode.value = false
-            _isCornerPinAddPointMode.value = false
-            restoreLocksAfterCornerPin()
-        }
         _isMultiSelectMode.value = false
         selectLayer(layerId)
         _activeToolDrawer.value = ToolDrawerTab.TEXTURE
@@ -2474,45 +2249,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         fillMediaRotationDeg = (f.fillMediaRotationDeg + effRot) % 360f
                     )
                 )
-            }
-        )
-    }
-
-    fun updateSelectedLayerCornerPinTransient(
-        layerId: String,
-        cornerIndex: Int,
-        deltaDxRatio: Float,
-        deltaDyRatio: Float
-    ) {
-        val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
-        if (targetLayer.locked) return
-        beginTransformTransaction()
-        _document.value = _document.value.copy(
-            layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
-                if (layer.locked) return@mapLayerRecursive layer
-                val cp = layer.cornerPin
-                val nextCp = when (cornerIndex) {
-                    0 -> cp.copy(
-                        tlDx = (cp.tlDx + deltaDxRatio).coerceIn(-1.6f, 1.6f),
-                        tlDy = (cp.tlDy + deltaDyRatio).coerceIn(-1.6f, 1.6f)
-                    )
-                    1 -> cp.copy(
-                        trDx = (cp.trDx + deltaDxRatio).coerceIn(-1.6f, 1.6f),
-                        trDy = (cp.trDy + deltaDyRatio).coerceIn(-1.6f, 1.6f)
-                    )
-                    2 -> cp.copy(
-                        brDx = (cp.brDx + deltaDxRatio).coerceIn(-1.6f, 1.6f),
-                        brDy = (cp.brDy + deltaDyRatio).coerceIn(-1.6f, 1.6f)
-                    )
-                    3 -> cp.copy(
-                        blDx = (cp.blDx + deltaDxRatio).coerceIn(-1.6f, 1.6f),
-                        blDy = (cp.blDy + deltaDyRatio).coerceIn(-1.6f, 1.6f)
-                    )
-                    else -> cp
-                }
-                layer
-                    .withExtraTransforms(cornerPin = nextCp)
-                    .withEffectToggles(cornerPinEnabled = true)
             }
         )
     }
@@ -2692,8 +2428,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             bottom = effNormB * boxHpx,
             boxW = boxWpx,
             boxH = boxHpx,
-            transform3D = target.transform3D,
-            cornerPin = target.cornerPin
+            transform3D = target.transform3D
         )
 
         val sx = target.scale * target.stretchX
@@ -2920,8 +2655,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             bottom = effNormB * boxHpx,
             boxW = boxWpx,
             boxH = boxHpx,
-            transform3D = target.transform3D,
-            cornerPin = target.effectiveCornerPin
+            transform3D = target.transform3D
         )
 
         val sx1 = target.stretchX.coerceAtLeast(0.05f)

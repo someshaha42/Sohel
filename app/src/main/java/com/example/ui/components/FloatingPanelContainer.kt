@@ -434,8 +434,6 @@ fun FloatingPreviewWindow(
                 fontRenderEngine = fontRenderEngine,
                 isZoomMode = false,
                 isCropMode = false,
-                isCornerPinMode = false,
-                isCornerPinAddPointMode = false,
                 isEditingFillMedia = false,
                 isPreviewMirror = true,
                 canvasZoom = canvasZoom,

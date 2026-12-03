@@ -303,8 +303,7 @@ class MediaStorageManager(private val context: Context) {
 
         when (layer) {
             is GroupLayer -> {
-                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
-                    !layer.transform3D.isIdentity() ||
+                val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     !layer.effectiveLiveCrop.isFull() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
@@ -371,8 +370,7 @@ class MediaStorageManager(private val context: Context) {
                         val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                             boxW = boxPx,
                             boxH = boxPx,
-                            transform3D = layer.transform3D,
-                            cornerPin = layer.effectiveCornerPin
+                            transform3D = layer.transform3D
                         )
                         LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                     }
@@ -382,7 +380,6 @@ class MediaStorageManager(private val context: Context) {
                         boxW = boxPx,
                         boxH = boxPx,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.effectiveCornerPin,
                         blendMode = layer.blendMode,
                         alphaInt = layerAlphaInt,
                         padRatioX = effPadRatioX,
@@ -441,8 +438,7 @@ class MediaStorageManager(private val context: Context) {
                         }
                     }
                     val tintArgb = layer.tintColorArgb
-                    val requiresPrepared = !layer.effectiveCornerPin.isIdentity() ||
-                        !layer.transform3D.isIdentity() ||
+                    val requiresPrepared = !layer.transform3D.isIdentity() ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
                         layer.effectStyle.hasEffects()
@@ -535,8 +531,7 @@ class MediaStorageManager(private val context: Context) {
                             val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                                 boxW = drawW,
                                 boxH = drawH,
-                                transform3D = layer.transform3D,
-                                cornerPin = layer.effectiveCornerPin
+                                transform3D = layer.transform3D
                             )
                             LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                         }
@@ -546,7 +541,6 @@ class MediaStorageManager(private val context: Context) {
                             boxW = drawW,
                             boxH = drawH,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.effectiveCornerPin,
                             blendMode = layer.blendMode,
                             alphaInt = layerAlphaInt,
                             padRatioX = padRatioX,
@@ -573,8 +567,7 @@ class MediaStorageManager(private val context: Context) {
                     appEmojiFontId = document.appEmojiFontId,
                     exactWrapWidthPx = exactWrapWpx
                 )
-                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
-                    !layer.transform3D.isIdentity() ||
+                val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill()
 
@@ -639,27 +632,6 @@ class MediaStorageManager(private val context: Context) {
                                     com.example.model.LayerAccentMode.BACKGROUND,
                                     com.example.model.LayerAccentMode.REVERSE_BACKGROUND ->
                                         layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
-                                    com.example.model.LayerAccentMode.SHADOW -> ShadowRenderer.computeSymPadPx(
-                                        styleType = layer.accent.shadowStyleType,
-                                        intensity = layer.accent.shadowIntensity,
-                                        angleDeg = layer.accent.shadowAngleDeg,
-                                        contentHeightPx = 56f,
-                                        effectScale = 1f
-                                    )
-                                    com.example.model.LayerAccentMode.EMBOSS -> {
-                                        Emboss3DRenderer.computePadPx(
-                                            embossType = layer.accent.embossType,
-                                            intensity = layer.accent.embossDepth,
-                                            effectScale = 1f
-                                        )
-                                    }
-                                    com.example.model.LayerAccentMode.GLOW -> {
-                                        GlowRenderer.computeGlowPadPx(
-                                            styleType = layer.accent.glowStyleType,
-                                            intensity = layer.accent.glowTabIntensity,
-                                            effectScale = 1f
-                                        )
-                                    }
                                     com.example.model.LayerAccentMode.THREE_D ->
                                         layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                     com.example.model.LayerAccentMode.NONE -> 0f
@@ -705,8 +677,7 @@ class MediaStorageManager(private val context: Context) {
                         val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                             boxW = boxW,
                             boxH = boxH,
-                            transform3D = layer.transform3D,
-                            cornerPin = layer.effectiveCornerPin
+                            transform3D = layer.transform3D
                         )
                         LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                     }
@@ -716,7 +687,6 @@ class MediaStorageManager(private val context: Context) {
                         boxW = boxW,
                         boxH = boxH,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.effectiveCornerPin,
                         blendMode = layer.blendMode,
                         alphaInt = layerAlphaInt,
                         padRatioX = padRatioX,

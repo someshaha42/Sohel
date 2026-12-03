@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Colorize
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
@@ -48,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -60,11 +58,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.EmbossType
-import com.example.model.GlowStyleType
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
-import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
 import com.example.model.ThreeDColorMode
 import com.example.model.ThreeDStyleType
@@ -73,7 +68,6 @@ import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
-import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
 import kotlin.math.abs
@@ -85,10 +79,7 @@ private const val DEFAULT_OUTLINE_BG_CORNER = 14f
 private val OUTLINE_CARD_GRID_MODES = listOf(
     LayerAccentMode.OUTLINE,
     LayerAccentMode.BACKGROUND,
-    LayerAccentMode.THREE_D,
-    LayerAccentMode.EMBOSS,
-    LayerAccentMode.SHADOW,
-    LayerAccentMode.GLOW
+    LayerAccentMode.THREE_D
 )
 
 private val QUICK_ANGLE_PRESETS = listOf(45f, 90f, 135f, 225f, 315f)
@@ -97,10 +88,7 @@ private enum class OutlinePaletteTarget {
     ACCENT,
     THREE_D_COLOR_1,
     THREE_D_COLOR_2,
-    THREE_D_RIM,
-    EMBOSS_COLOR,
-    SHADOW_COLOR_1,
-    GLOW_COLOR_1
+    THREE_D_RIM
 }
 
 @Composable
@@ -152,13 +140,10 @@ fun OutlineToolPanel(
     ) {
         val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE ||
             activeUiMode == LayerAccentMode.BACKGROUND ||
-            activeUiMode == LayerAccentMode.THREE_D ||
-            activeUiMode == LayerAccentMode.EMBOSS ||
-            activeUiMode == LayerAccentMode.SHADOW ||
-            activeUiMode == LayerAccentMode.GLOW
+            activeUiMode == LayerAccentMode.THREE_D
 
         if (activeUiMode == null || !isSupportedOutlineTabMode) {
-            // 3-per-row OutlineModeCard Grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow, Glow
+            // 3-per-row OutlineModeCard Grid: Outline, Background, 3D
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -191,9 +176,6 @@ fun OutlineToolPanel(
             val modeTitle = when (activeUiMode) {
                 LayerAccentMode.BACKGROUND -> "Background"
                 LayerAccentMode.THREE_D -> "3D"
-                LayerAccentMode.EMBOSS -> "3D Emboss"
-                LayerAccentMode.SHADOW -> "Shadow"
-                LayerAccentMode.GLOW -> "Glow"
                 else -> "Outline"
             }
 
@@ -384,45 +366,6 @@ fun OutlineToolPanel(
                             onLaunchEyedropper = onLaunchEyedropper
                         )
                     }
-
-                    LayerAccentMode.EMBOSS -> {
-                        EmbossControlsSection(
-                            accent = currentAccent,
-                            onUpdateAccent = { updater ->
-                                stageAccent { prev ->
-                                    updater(prev).copy(mode = LayerAccentMode.EMBOSS)
-                                }
-                            },
-                            onCommit = {},
-                            onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.EMBOSS_COLOR }
-                        )
-                    }
-
-                    LayerAccentMode.SHADOW -> {
-                        ShadowControlsSection(
-                            accent = currentAccent,
-                            onUpdateAccent = { updater ->
-                                stageAccent { prev ->
-                                    updater(prev).copy(mode = LayerAccentMode.SHADOW)
-                                }
-                            },
-                            onCommit = {},
-                            onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.SHADOW_COLOR_1 }
-                        )
-                    }
-
-                    LayerAccentMode.GLOW -> {
-                        GlowControlsSection(
-                            accent = currentAccent,
-                            onUpdateAccent = { updater ->
-                                stageAccent { prev ->
-                                    updater(prev).copy(mode = LayerAccentMode.GLOW)
-                                }
-                            },
-                            onCommit = {},
-                            onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.GLOW_COLOR_1 }
-                        )
-                    }
                 }
             }
         }
@@ -435,9 +378,6 @@ fun OutlineToolPanel(
             OutlinePaletteTarget.THREE_D_COLOR_1 -> currentAccent.threeDColorArgb
             OutlinePaletteTarget.THREE_D_COLOR_2 -> currentAccent.threeDGradientEndArgb
             OutlinePaletteTarget.THREE_D_RIM -> currentAccent.threeDRimColorArgb
-            OutlinePaletteTarget.EMBOSS_COLOR -> currentAccent.embossHighlightColorArgb
-            OutlinePaletteTarget.SHADOW_COLOR_1 -> currentAccent.shadowColorArgb
-            OutlinePaletteTarget.GLOW_COLOR_1 -> currentAccent.glowTabColorArgb
         }
         ColorPalettePickerDialog(
             initialArgb = initialSeed,
@@ -448,288 +388,11 @@ fun OutlineToolPanel(
                         OutlinePaletteTarget.THREE_D_COLOR_1 -> prev.copy(threeDColorArgb = chosenArgb)
                         OutlinePaletteTarget.THREE_D_COLOR_2 -> prev.copy(threeDGradientEndArgb = chosenArgb)
                         OutlinePaletteTarget.THREE_D_RIM -> prev.copy(threeDRimColorArgb = chosenArgb)
-                        OutlinePaletteTarget.EMBOSS_COLOR -> prev.copy(embossHighlightColorArgb = chosenArgb)
-                        OutlinePaletteTarget.SHADOW_COLOR_1 -> prev.copy(shadowColorArgb = chosenArgb)
-                        OutlinePaletteTarget.GLOW_COLOR_1 -> prev.copy(glowTabColorArgb = chosenArgb)
                     }
                 }
                 activePaletteTarget = null
             },
             onDismiss = { activePaletteTarget = null }
-        )
-    }
-}
-
-private sealed class EffectPreviewKind {
-    data class Emboss(val type: EmbossType) : EffectPreviewKind()
-    data class Shadow(val style: ShadowStyleType) : EffectPreviewKind()
-    data class Glow(val style: GlowStyleType) : EffectPreviewKind()
-}
-
-@Composable
-private fun EffectPreviewAaCard(
-    label: String,
-    selected: Boolean,
-    tag: String,
-    previewKind: EffectPreviewKind,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val style = StudioStyleTheme.colors
-    val cardBg = if (style.isDark) Color(0xFF1A223D) else Color(0xFFF4F7FD)
-    val previewWellBg = if (style.isDark) Color(0xFF212B4A) else Color(0xFFFFFFFF)
-    val selectedBorder = if (selected) MinimalistRoyalBlue else style.glassBorderSubtle
-
-    Column(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .neumorphicRaised(
-                cornerRadius = 13.dp,
-                surfaceOverride = cardBg,
-                selectedBorderColor = selectedBorder,
-                borderWidth = if (selected) 2.dp else 1.dp
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-            .semantics { contentDescription = label }
-            .testTag(tag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(previewWellBg),
-            contentAlignment = Alignment.Center
-        ) {
-            when (previewKind) {
-                is EffectPreviewKind.Emboss -> EmbossAaPreview(previewKind.type, style.isDark)
-                is EffectPreviewKind.Shadow -> ShadowAaPreview(previewKind.style, style.isDark)
-                is EffectPreviewKind.Glow -> GlowAaPreview(previewKind.style)
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                lineHeight = 12.sp
-            ),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (selected) MinimalistRoyalBlue else MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun EmbossAaPreview(embossType: EmbossType, isDark: Boolean) {
-    val faceColor = Color.White
-    val darkRim = if (isDark) Color(0xFF0A1020) else Color(0xFF475569)
-    val lightRim = Color.White
-    Box(contentAlignment = Alignment.Center) {
-        when (embossType) {
-            EmbossType.OUTER_EMBOSS_3D -> {
-                for (step in 4 downTo 1) {
-                    Text(
-                        text = "Aa",
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = darkRim.copy(alpha = 0.25f + (4 - step) * 0.14f),
-                        modifier = Modifier.offset((step * 0.7f).dp, (step * 0.85f).dp)
-                    )
-                }
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = lightRim.copy(alpha = 0.92f),
-                    modifier = Modifier.offset((-0.8).dp, (-0.8).dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF3B4863),
-                    style = TextStyle(drawStyle = Stroke(width = 2.2f, join = StrokeJoin.Round))
-                )
-                Text("Aa", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = faceColor)
-            }
-            EmbossType.OUTER_EMBOSS_SOFT -> {
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = darkRim.copy(alpha = 0.18f),
-                    style = TextStyle(drawStyle = Stroke(width = 9f, join = StrokeJoin.Round)),
-                    modifier = Modifier.offset(1.4.dp, 1.8.dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = darkRim.copy(alpha = 0.34f),
-                    style = TextStyle(drawStyle = Stroke(width = 4.5f, join = StrokeJoin.Round)),
-                    modifier = Modifier.offset(0.9.dp, 1.2.dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = lightRim.copy(alpha = 0.85f),
-                    modifier = Modifier.offset((-0.7).dp, (-0.7).dp)
-                )
-                Text("Aa", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = faceColor)
-            }
-            EmbossType.OUTER_EMBOSS_CLASSIC -> {
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF1E293B).copy(alpha = 0.82f),
-                    modifier = Modifier.offset(1.5.dp, 1.5.dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = lightRim,
-                    modifier = Modifier.offset((-1.1).dp, (-1.1).dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF64748B),
-                    style = TextStyle(drawStyle = Stroke(width = 2.0f, join = StrokeJoin.Round))
-                )
-                Text("Aa", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = faceColor)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShadowAaPreview(styleType: ShadowStyleType, isDark: Boolean) {
-    val faceColor = Color.White
-    val outlineCol = if (isDark) Color(0xFF0F172A) else Color(0xFF334155)
-    val shadowCol = Color(0xFF090D16)
-    Box(contentAlignment = Alignment.Center) {
-        when (styleType) {
-            ShadowStyleType.DROP_SHADOW -> {
-                Text(
-                    text = "Aa",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = shadowCol.copy(alpha = 0.35f),
-                    style = TextStyle(drawStyle = Stroke(width = 4f, join = StrokeJoin.Round)),
-                    modifier = Modifier.offset(2.2.dp, 2.5.dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = shadowCol.copy(alpha = 0.65f),
-                    modifier = Modifier.offset(2.0.dp, 2.3.dp)
-                )
-            }
-            ShadowStyleType.LONG_SHADOW -> {
-                for (i in 7 downTo 1) {
-                    val alpha = (0.48f * (1f - i / 8.5f)).coerceAtLeast(0.08f)
-                    Text(
-                        text = "Aa",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = shadowCol.copy(alpha = alpha),
-                        modifier = Modifier.offset((i * 0.72f).dp, (i * 0.72f).dp)
-                    )
-                }
-            }
-            ShadowStyleType.PERSPECTIVE_SHADOW -> {
-                Text(
-                    text = "Aa",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = shadowCol.copy(alpha = 0.38f),
-                    modifier = Modifier
-                        .offset(3.5.dp, 3.8.dp)
-                        .graphicsLayer {
-                            scaleY = 0.56f
-                            rotationZ = -8f
-                        }
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = shadowCol.copy(alpha = 0.22f),
-                    style = TextStyle(drawStyle = Stroke(width = 5f, join = StrokeJoin.Round)),
-                    modifier = Modifier
-                        .offset(3.8.dp, 4.2.dp)
-                        .graphicsLayer {
-                            scaleY = 0.56f
-                            rotationZ = -8f
-                        }
-                )
-            }
-            ShadowStyleType.SOFT_SHADOW -> {
-                Text(
-                    text = "Aa",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = shadowCol.copy(alpha = 0.16f),
-                    style = TextStyle(drawStyle = Stroke(width = 11f, join = StrokeJoin.Round)),
-                    modifier = Modifier.offset(1.5.dp, 2.0.dp)
-                )
-                Text(
-                    text = "Aa",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = shadowCol.copy(alpha = 0.28f),
-                    style = TextStyle(drawStyle = Stroke(width = 6f, join = StrokeJoin.Round)),
-                    modifier = Modifier.offset(1.3.dp, 1.8.dp)
-                )
-            }
-        }
-        Text(
-            text = "Aa",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = outlineCol,
-            style = TextStyle(drawStyle = Stroke(width = 2.4f, join = StrokeJoin.Round))
-        )
-        Text("Aa", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = faceColor)
-    }
-}
-
-@Composable
-private fun GlowAaPreview(styleType: GlowStyleType) {
-    val glowColor = when (styleType) {
-        GlowStyleType.SOFT_GLOW -> MinimalistRoyalBlue
-    }
-    Box(contentAlignment = Alignment.Center) {
-        Text(
-            text = "Aa",
-            fontSize = 21.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = glowColor.copy(alpha = 0.28f),
-            style = TextStyle(drawStyle = Stroke(width = 14f, join = StrokeJoin.Round))
-        )
-        Text(
-            text = "Aa",
-            fontSize = 21.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = glowColor.copy(alpha = 0.72f),
-            style = TextStyle(drawStyle = Stroke(width = 7.5f, join = StrokeJoin.Round))
-        )
-        Text(
-            text = "Aa",
-            fontSize = 21.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White
         )
     }
 }
@@ -772,302 +435,10 @@ fun EffectTogglePill(
     }
 }
 
-/**
- * Consistent, compact, mobile-friendly 3-controller block shared across Emboss, Shadow, and Glow:
- *  - Intensity (0%–100%)
- *  - Angle (0°–360°)
- *  - Color (color swatch pill opening the Color Palette)
- */
-@Composable
-private fun SharedEffectControllersBlock(
-    intensity: Float,
-    angleDeg: Float,
-    colorArgb: Long,
-    tagPrefix: String,
-    onIntensityChange: (Float) -> Unit,
-    onAngleChange: (Float) -> Unit,
-    onOpenPalette: () -> Unit,
-    onCommit: () -> Unit
-) {
-    val style = StudioStyleTheme.colors
-    val badgeBg = if (style.isDark) Color(0xFF141B34) else Color.White
-    val safeIntensity = intensity.coerceIn(0f, 100f)
-    val wrappedAngle = ((angleDeg % 360f) + 360f) % 360f
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassSurface(
-                shape = RoundedCornerShape(14.dp),
-                tintOverride = if (style.isDark) Color(0xFF19213C).copy(alpha = 0.88f) else Color(0xFFF6F9FF).copy(alpha = 0.92f)
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        // 1. Intensity (0%..100%)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Intensity",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.width(64.dp)
-            )
-            InfiniteSlider(
-                value = safeIntensity,
-                onValueChange = { next -> onIntensityChange(next.coerceIn(0f, 100f)) },
-                onValueChangeFinished = onCommit,
-                minValue = 0f,
-                maxValue = 100f,
-                sensitivityPerFullSwipe = 100f,
-                accessibilityLabel = "Intensity",
-                formattedValue = "${safeIntensity.roundToInt()}%",
-                horizontalInset = 2.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("${tagPrefix}_intensity_slider")
-            )
-            Box(
-                modifier = Modifier
-                    .widthIn(min = 50.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(badgeBg)
-                    .border(1.dp, style.glassBorderSubtle, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "${safeIntensity.roundToInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
-        }
 
-        // 2. Angle (0°..360°)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Angle",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.width(64.dp)
-            )
-            InfiniteSlider(
-                value = wrappedAngle,
-                onValueChange = { next -> onAngleChange(((next % 360f) + 360f) % 360f) },
-                onValueChangeFinished = onCommit,
-                minValue = 0f,
-                maxValue = 360f,
-                wrapPeriod = 360f,
-                sensitivityPerFullSwipe = 360f,
-                accessibilityLabel = "Angle",
-                formattedValue = "${wrappedAngle.roundToInt()}°",
-                horizontalInset = 2.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("${tagPrefix}_angle_slider")
-            )
-            Box(
-                modifier = Modifier
-                    .widthIn(min = 50.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(badgeBg)
-                    .border(1.dp, style.glassBorderSubtle, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "${wrappedAngle.roundToInt()}°",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
-        }
 
-        // 3. Color (Color Palette Picker Pill)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Color",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(badgeBg)
-                    .border(1.dp, style.glassBorderSubtle, RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenPalette)
-                    .padding(start = 6.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
-                    .semantics { contentDescription = "Choose Color" }
-                    .testTag("${tagPrefix}_color_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(Color(colorArgb.toInt()))
-                        .border(1.dp, style.glassBorderSubtle, CircleShape)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Open Color Palette",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-    }
-}
 
-@Composable
-private fun EmbossControlsSection(
-    accent: LayerAccentStyle,
-    onUpdateAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit,
-    onCommit: () -> Unit,
-    onOpenPalette: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        EmbossType.entries.forEach { embossType ->
-            EffectPreviewAaCard(
-                label = embossType.label,
-                selected = accent.embossType == embossType,
-                tag = "outline_emboss_type_${embossType.name.lowercase()}",
-                previewKind = EffectPreviewKind.Emboss(embossType),
-                onClick = {
-                    onUpdateAccent { it.copy(embossType = embossType) }
-                    onCommit()
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-
-    SharedEffectControllersBlock(
-        intensity = accent.embossDepth,
-        angleDeg = accent.embossAngleDeg,
-        colorArgb = accent.embossHighlightColorArgb,
-        tagPrefix = "outline_emboss",
-        onIntensityChange = { intensity ->
-            onUpdateAccent { it.copy(embossDepth = intensity.coerceIn(0f, 100f)) }
-        },
-        onAngleChange = { angle ->
-            onUpdateAccent { it.copy(embossAngleDeg = angle) }
-        },
-        onOpenPalette = onOpenPalette,
-        onCommit = onCommit
-    )
-}
-
-@Composable
-private fun ShadowControlsSection(
-    accent: LayerAccentStyle,
-    onUpdateAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit,
-    onCommit: () -> Unit,
-    onOpenPalette: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        ShadowStyleType.entries.forEach { styleType ->
-            EffectPreviewAaCard(
-                label = styleType.label,
-                selected = accent.shadowStyleType == styleType,
-                tag = "outline_shadow_style_${styleType.name.lowercase()}",
-                previewKind = EffectPreviewKind.Shadow(styleType),
-                onClick = {
-                    onUpdateAccent { it.copy(shadowStyleType = styleType) }
-                    onCommit()
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-
-    SharedEffectControllersBlock(
-        intensity = accent.shadowIntensity,
-        angleDeg = accent.shadowAngleDeg,
-        colorArgb = accent.shadowColorArgb,
-        tagPrefix = "outline_shadow",
-        onIntensityChange = { intensity ->
-            onUpdateAccent { it.copy(shadowIntensity = intensity.coerceIn(0f, 100f)) }
-        },
-        onAngleChange = { angle ->
-            onUpdateAccent { it.copy(shadowAngleDeg = angle) }
-        },
-        onOpenPalette = onOpenPalette,
-        onCommit = onCommit
-    )
-}
-
-@Composable
-private fun GlowControlsSection(
-    accent: LayerAccentStyle,
-    onUpdateAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit,
-    onCommit: () -> Unit,
-    onOpenPalette: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        GlowStyleType.entries.forEach { styleType ->
-            EffectPreviewAaCard(
-                label = styleType.label,
-                selected = accent.glowStyleType == styleType,
-                tag = "outline_glow_style_${styleType.name.lowercase()}",
-                previewKind = EffectPreviewKind.Glow(styleType),
-                onClick = {
-                    onUpdateAccent { it.copy(glowStyleType = styleType) }
-                    onCommit()
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        repeat((3 - GlowStyleType.entries.size).coerceAtLeast(0)) {
-            Spacer(modifier = Modifier.weight(1f))
-        }
-    }
-
-    SharedEffectControllersBlock(
-        intensity = accent.glowTabIntensity,
-        angleDeg = accent.glowAngleDeg,
-        colorArgb = accent.glowTabColorArgb,
-        tagPrefix = "outline_glow",
-        onIntensityChange = { intensity ->
-            onUpdateAccent { it.copy(glowTabIntensity = intensity.coerceIn(0f, 100f)) }
-        },
-        onAngleChange = { angle ->
-            onUpdateAccent { it.copy(glowAngleDeg = angle) }
-        },
-        onOpenPalette = onOpenPalette,
-        onCommit = onCommit
-    )
-}
 
 @Composable
 private fun ThreeDControlsSection(
@@ -1434,28 +805,6 @@ private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): Lay
             threeDRimColorArgb = 0xFF000000L,
             threeDEnabled = true
         )
-        LayerAccentMode.EMBOSS -> base.copy(
-            embossType = EmbossType.OUTER_EMBOSS_3D,
-            embossDepth = 70f,
-            embossAngleDeg = 135f,
-            embossHighlightColorArgb = 0xFFFAF6F0L,
-            embossEnabled = true
-        )
-        LayerAccentMode.SHADOW -> base.copy(
-            shadowStyleType = ShadowStyleType.DROP_SHADOW,
-            shadowIntensity = 70f,
-            shadowAngleDeg = 135f,
-            shadowColorArgb = 0xFF000000L,
-            shadowEnabled = true
-        )
-        LayerAccentMode.GLOW -> base.copy(
-            glowStyleType = GlowStyleType.SOFT_GLOW,
-            glowTabIntensity = 70f,
-            glowAngleDeg = 180f,
-            glowTabColorArgb = 0xFF1E6BFFL,
-            glowTabOpacity = 1f,
-            glowTabEnabled = true
-        )
         else -> base
     }
 }
@@ -1760,132 +1109,6 @@ private fun OutlineModeCard(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFFF6D1F)
-                    )
-                }
-            }
-            LayerAccentMode.EMBOSS -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        for (step in 4 downTo 1) {
-                            Text(
-                                text = "3D",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF042D5C),
-                                modifier = Modifier.offset(
-                                    x = (step * 0.65f).dp,
-                                    y = (step * 0.75f).dp
-                                )
-                            )
-                        }
-                        Text(
-                            text = "3D",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.offset(x = (-0.9).dp, y = (-0.9).dp)
-                        )
-                        Text(
-                            text = "3D",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            style = TextStyle(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF7CE8FF),
-                                        Color(0xFF159CF8),
-                                        Color(0xFF0861BD)
-                                    )
-                                )
-                            )
-                        )
-                    }
-                    Text(
-                        text = "3D Emboss",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            LayerAccentMode.SHADOW -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        for (step in 4 downTo 1) {
-                            Text(
-                                text = "Aa",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF050811).copy(alpha = 0.42f - step * 0.06f),
-                                modifier = Modifier.offset(
-                                    x = (step * 0.9f).dp,
-                                    y = (step * 1.0f).dp
-                                )
-                            )
-                        }
-                        Text(
-                            text = "Aa",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                    }
-                    Text(
-                        text = "Shadow",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            LayerAccentMode.GLOW -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Aa",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF00E5FF).copy(alpha = 0.45f),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                drawStyle = Stroke(width = 10f, join = StrokeJoin.Round)
-                            )
-                        )
-                        Text(
-                            text = "Aa",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF1E6BFF).copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                drawStyle = Stroke(width = 5f, join = StrokeJoin.Round)
-                            )
-                        )
-                        Text(
-                            text = "Aa",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                    }
-                    Text(
-                        text = "Glow",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

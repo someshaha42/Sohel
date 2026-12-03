@@ -16,7 +16,6 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
-import com.example.model.CornerPinOffsets
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.Layer3DTransform
@@ -165,10 +164,7 @@ object LayerEffectsHelper {
             android.graphics.Color.alpha(effectStyle.glowColorArgb.toInt()) > 0
         val accent = effectStyle.accent
         val activeEffects = accent.effectiveEnabledEffects()
-        val isUnifiedEmbossForFilledText = !applyOuterStrokeAndShadow &&
-            hasFill &&
-            LayerAccentMode.EMBOSS in activeEffects
-        val hasAccent = (applyOuterStrokeAndShadow && activeEffects.isNotEmpty()) || isUnifiedEmbossForFilledText
+        val hasAccent = applyOuterStrokeAndShadow && activeEffects.isNotEmpty()
 
         if (!hasFill && !hasStroke && !hasGlow && !hasAccent) {
             return EffectBitmapResult(sourceBmp, padPx = 0f, recycledSource = false)
@@ -205,31 +201,12 @@ object LayerEffectsHelper {
 
         var accentPad = 0f
         if (hasAccent) {
-            val effectsToMeasure = if (applyOuterStrokeAndShadow) activeEffects else setOf(LayerAccentMode.EMBOSS)
-            for (effectMode in effectsToMeasure) {
+            for (effectMode in activeEffects) {
                 val p = when (effectMode) {
                     LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE ->
                         if (accentOutlinePx > 0f) accentOutlinePx * 1.45f + 4f else 0f
                     LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND ->
                         accentBgPadPx.coerceAtLeast(0f) + 8f
-                    LayerAccentMode.SHADOW -> ShadowRenderer.computeSymPadPx(
-                        styleType = accent.shadowStyleType,
-                        intensity = accent.shadowIntensity,
-                        angleDeg = accent.shadowAngleDeg,
-                        contentHeightPx = h.toFloat(),
-                        effectScale = effectScale
-                    )
-                    LayerAccentMode.EMBOSS ->
-                        Emboss3DRenderer.computePadPx(
-                            embossType = accent.embossType,
-                            intensity = accent.embossDepth,
-                            effectScale = effectScale
-                        )
-                    LayerAccentMode.GLOW -> GlowRenderer.computeGlowPadPx(
-                        styleType = accent.glowStyleType,
-                        intensity = accent.glowTabIntensity,
-                        effectScale = effectScale
-                    )
                     LayerAccentMode.THREE_D ->
                         (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
                     LayerAccentMode.NONE -> 0f
@@ -412,42 +389,7 @@ object LayerEffectsHelper {
                     canvas.drawRoundRect(bgRect, corner, corner, bgPaint)
                 }
 
-                // 2) Soft Glow (via independent GlowRenderer)
-                if (LayerAccentMode.GLOW in activeEffects) {
-                    GlowRenderer.drawSoftGlow(
-                        canvas = canvas,
-                        alphaMask = alphaMask,
-                        contentW = w,
-                        contentH = h,
-                        intensity = accent.glowTabIntensity,
-                        angleDeg = accent.glowAngleDeg,
-                        colorArgb = accent.glowTabColorArgb,
-                        opacityMultiplier = accent.glowTabOpacity,
-                        effectScale = effectScale,
-                        drawLeft = nomLeft,
-                        drawTop = nomTop
-                    )
-                }
-
-                // 3) Shadow (rendered strictly from foreground alpha mask via ShadowRenderer)
-                if (LayerAccentMode.SHADOW in activeEffects) {
-                    ShadowRenderer.drawShadow(
-                        canvas = canvas,
-                        alphaMask = alphaMask,
-                        contentW = w,
-                        contentH = h,
-                        styleType = accent.shadowStyleType,
-                        intensity = accent.shadowIntensity,
-                        angleDeg = accent.shadowAngleDeg,
-                        colorArgb = accent.shadowColorArgb,
-                        opacityMultiplier = 1f,
-                        effectScale = effectScale,
-                        drawLeft = nomLeft,
-                        drawTop = nomTop
-                    )
-                }
-
-                // 4) 3D Extrusion
+                // 2) 3D Extrusion
                 if (LayerAccentMode.THREE_D in activeEffects) {
                     val depthPx = (accent.threeDDepth.coerceIn(0f, 140f) * effectScale)
                     if (depthPx > 0.25f) {
@@ -532,27 +474,6 @@ object LayerEffectsHelper {
                     }
                 }
             }
-
-            // 6) Outer Emboss foreground surface
-            if (LayerAccentMode.EMBOSS in activeEffects && (applyOuterStrokeAndShadow || isUnifiedEmbossForFilledText)) {
-                hideForegroundForReverseAccent = true
-                val embossed = Emboss3DRenderer.applyEmboss(
-                    sourceBmp = filledSrc,
-                    embossType = accent.embossType,
-                    intensity = accent.embossDepth,
-                    angleDeg = accent.embossAngleDeg,
-                    colorArgb = accent.embossHighlightColorArgb,
-                    effectScale = effectScale,
-                    maxOutputDim = safeMaxDim
-                )
-                canvas.drawBitmap(
-                    embossed.bitmap,
-                    nomLeft - embossed.padPx,
-                    nomTop - embossed.padPx,
-                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                )
-                embossed.bitmap.recycle()
-            }
         }
 
         // 3. Outer Stroke via radially stepped alpha-tinted stamps
@@ -593,7 +514,7 @@ object LayerEffectsHelper {
 
     /**
      * Draws [bmp] mapped into [boxW]x[boxH] (with extra margin [padRatioX]/[padRatioY] >= 1f)
-     * applying both 4-corner CornerPin/3D perspective and optional smooth Puppet Deformation Mesh.
+     * applying 3D perspective.
      */
     fun drawBitmapWithEffectsAndWarp(
         canvas: Canvas,
@@ -601,7 +522,6 @@ object LayerEffectsHelper {
         boxW: Float,
         boxH: Float,
         transform3D: Layer3DTransform,
-        cornerPin: CornerPinOffsets,
         blendMode: LayerBlendMode,
         alphaInt: Int,
         padRatioX: Float = 1f,
@@ -612,21 +532,7 @@ object LayerEffectsHelper {
             blendMode,
             alphaInt
         )
-        if (cornerPin.puppetPins.isNotEmpty()) {
-            val cols = 14
-            val rows = 14
-            val verts = LayerTransformMatrix.buildWarpedMeshVerts(
-                cols = cols,
-                rows = rows,
-                boxW = boxW,
-                boxH = boxH,
-                transform3D = transform3D,
-                cornerPin = cornerPin,
-                padRatioX = padRatioX,
-                padRatioY = padRatioY
-            )
-            canvas.drawBitmapMesh(bmp, cols, rows, verts, 0, null, 0, paint)
-        } else if (padRatioX > 1.001f || padRatioY > 1.001f) {
+        if (padRatioX > 1.001f || padRatioY > 1.001f) {
             val m = LayerTransformMatrix.buildPaddedBitmapDrawMatrix(
                 bitmapWidth = bmp.width,
                 bitmapHeight = bmp.height,
@@ -634,8 +540,7 @@ object LayerEffectsHelper {
                 padRatioY = padRatioY,
                 boxW = boxW,
                 boxH = boxH,
-                transform3D = transform3D,
-                cornerPin = cornerPin
+                transform3D = transform3D
             )
             canvas.drawBitmap(bmp, m, paint)
         } else {
@@ -644,8 +549,7 @@ object LayerEffectsHelper {
                 bitmapHeight = bmp.height,
                 boxW = boxW,
                 boxH = boxH,
-                transform3D = transform3D,
-                cornerPin = cornerPin
+                transform3D = transform3D
             )
             canvas.drawBitmap(bmp, m, paint)
         }

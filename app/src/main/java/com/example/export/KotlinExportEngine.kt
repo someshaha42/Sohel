@@ -475,7 +475,7 @@ class KotlinExportEngine(private val context: Context) {
     }
 
     private fun needsAntiAliasSafetyMargin(layer: EditorLayer): Boolean {
-        if (layer.rotationDeg % 90f != 0f || !layer.transform3D.isIdentity() || !layer.effectiveCornerPin.isIdentity()) {
+        if (layer.rotationDeg % 90f != 0f || !layer.transform3D.isIdentity()) {
             return true
         }
         if (layer.effectStyle.hasEffects()) return true
@@ -630,8 +630,7 @@ class KotlinExportEngine(private val context: Context) {
 
         when (layer) {
             is GroupLayer -> {
-                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
-                    !layer.transform3D.isIdentity() ||
+                val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     !layer.effectiveLiveCrop.isFull() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
@@ -705,8 +704,7 @@ class KotlinExportEngine(private val context: Context) {
                         val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                             boxW = boxPx,
                             boxH = boxPx,
-                            transform3D = layer.transform3D,
-                            cornerPin = layer.effectiveCornerPin
+                            transform3D = layer.transform3D
                         )
                         LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                     }
@@ -716,7 +714,6 @@ class KotlinExportEngine(private val context: Context) {
                         boxW = boxPx,
                         boxH = boxPx,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.effectiveCornerPin,
                         blendMode = layer.blendMode,
                         alphaInt = layerAlphaInt,
                         padRatioX = ratios.first,
@@ -754,8 +751,7 @@ class KotlinExportEngine(private val context: Context) {
                         }
                     }
                     val tintArgb = layer.tintColorArgb
-                    val requiresPrepared = !layer.effectiveCornerPin.isIdentity() ||
-                        !layer.transform3D.isIdentity() ||
+                    val requiresPrepared = !layer.transform3D.isIdentity() ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
                         layer.effectStyle.hasEffects()
@@ -882,8 +878,7 @@ class KotlinExportEngine(private val context: Context) {
                             val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                                 boxW = drawW,
                                 boxH = drawH,
-                                transform3D = layer.transform3D,
-                                cornerPin = layer.effectiveCornerPin
+                                transform3D = layer.transform3D
                             )
                             LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                         }
@@ -893,7 +888,6 @@ class KotlinExportEngine(private val context: Context) {
                             boxW = drawW,
                             boxH = drawH,
                             transform3D = layer.transform3D,
-                            cornerPin = layer.effectiveCornerPin,
                             blendMode = layer.blendMode,
                             alphaInt = layerAlphaInt,
                             padRatioX = ratios.first,
@@ -920,8 +914,7 @@ class KotlinExportEngine(private val context: Context) {
                     appEmojiFontId = document.appEmojiFontId,
                     exactWrapWidthPx = exactWrapWpx
                 )
-                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
-                    !layer.transform3D.isIdentity() ||
+                val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill()
 
@@ -983,27 +976,6 @@ class KotlinExportEngine(private val context: Context) {
                                         LayerAccentMode.BACKGROUND,
                                         LayerAccentMode.REVERSE_BACKGROUND ->
                                             layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
-                                        LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
-                                            styleType = layer.accent.shadowStyleType,
-                                            intensity = layer.accent.shadowIntensity,
-                                            angleDeg = layer.accent.shadowAngleDeg,
-                                            contentHeightPx = 56f,
-                                            effectScale = 1f
-                                        )
-                                        LayerAccentMode.EMBOSS -> {
-                                            com.example.data.Emboss3DRenderer.computePadPx(
-                                                embossType = layer.accent.embossType,
-                                                intensity = layer.accent.embossDepth,
-                                                effectScale = 1f
-                                            )
-                                        }
-                                        LayerAccentMode.GLOW -> {
-                                            com.example.data.GlowRenderer.computeGlowPadPx(
-                                                styleType = layer.accent.glowStyleType,
-                                                intensity = layer.accent.glowTabIntensity,
-                                                effectScale = 1f
-                                            )
-                                        }
                                         LayerAccentMode.THREE_D ->
                                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                         LayerAccentMode.NONE -> 0f
@@ -1052,8 +1024,7 @@ class KotlinExportEngine(private val context: Context) {
                         val bounds = LayerTransformMatrix.computeMeshBoundingBox(
                             boxW = boxW,
                             boxH = boxH,
-                            transform3D = layer.transform3D,
-                            cornerPin = layer.effectiveCornerPin
+                            transform3D = layer.transform3D
                         )
                         LayerEffectsHelper.clipLiveCropRect(canvas, layer.effectiveLiveCrop, bounds)
                     }
@@ -1063,7 +1034,6 @@ class KotlinExportEngine(private val context: Context) {
                         boxW = boxW,
                         boxH = boxH,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.effectiveCornerPin,
                         blendMode = layer.blendMode,
                         alphaInt = layerAlphaInt,
                         padRatioX = ratios.first,

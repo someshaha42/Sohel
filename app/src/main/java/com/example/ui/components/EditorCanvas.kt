@@ -104,7 +104,6 @@ import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
-import com.example.ui.theme.StudioTeal
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -121,8 +120,6 @@ fun EditorCanvasViewport(
     fontRenderEngine: FontRenderEngine,
     isZoomMode: Boolean,
     isCropMode: Boolean = false,
-    isCornerPinMode: Boolean = false,
-    isCornerPinAddPointMode: Boolean = false,
     isEditingFillMedia: Boolean = false,
     isPreviewMirror: Boolean = false,
     isCreatorViewActive: Boolean = false,
@@ -172,9 +169,6 @@ fun EditorCanvasViewport(
         canvasHpx: Float
     ) -> Unit = { _, _, _, _, _, _ -> },
     onTextLetterSpacingDrag: (layerId: String, deltaEm: Float) -> Unit = { _, _ -> },
-    onCornerPinDrag: (layerId: String, cornerIndex: Int, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit = { _, _, _, _ -> },
-    onAddPuppetPin: (layerId: String, anchorXNorm: Float, anchorYNorm: Float) -> Unit = { _, _, _ -> },
-    onPuppetPinDrag: (layerId: String, pinId: String, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit = { _, _, _, _ -> },
     onTransformFillMedia: (dxRatio: Float, dyRatio: Float, scaleFactor: Float, rotDeltaDeg: Float) -> Unit = { _, _, _, _ -> },
     onBeginTransformTransaction: () -> Unit = {},
     onEndTransformTransaction: () -> Unit = {},
@@ -196,7 +190,6 @@ fun EditorCanvasViewport(
     val liveCanvasZoom by rememberUpdatedState(canvasZoom)
     val liveLocks by rememberUpdatedState(transformLocks)
     val liveEditingFillMedia by rememberUpdatedState(isEditingFillMedia)
-    val liveCornerPinMode by rememberUpdatedState(isCornerPinMode)
     val viewportDensity = LocalDensity.current.density
 
     BoxWithConstraints(
@@ -213,7 +206,7 @@ fun EditorCanvasViewport(
                                 onCanvasViewportTransform(zoom, pan.x, pan.y)
                             }
                         }
-                        .pointerInput(isZoomMode, isCornerPinMode) {
+                        .pointerInput(isZoomMode) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
                                 var totalPan = Offset.Zero
@@ -246,10 +239,10 @@ fun EditorCanvasViewport(
                             }
                         }
                 } else if (!isEyedropperActive) {
-                    val allowViewportTransform = !isCropMode && !isCornerPinMode
+                    val allowViewportTransform = !isCropMode
                     Modifier
                         // Viewport-wide 2-finger pinch-zoom ONLY (no rotation, no pan) when a layer is selected
-                        .pointerInput(isZoomMode, isEyedropperActive, isCropMode, isCornerPinMode) {
+                        .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             if (!allowViewportTransform) return@pointerInput
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -308,7 +301,7 @@ fun EditorCanvasViewport(
                         // Unified Main-pass:
                         // - Quick-tap empty canvas dismisses selection
                         // - Single-finger drag anywhere on canvas/screen moves the currently selected layer smoothly 1:1 along one locked cardinal axis
-                        .pointerInput(isZoomMode, isEyedropperActive, isCropMode, isCornerPinMode) {
+                        .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             val safeDensity = viewportDensity.coerceAtLeast(1f)
                             val initialDragSlopPx = (6f * safeDensity).coerceAtLeast(4f)
                             val axisSwitchThresholdPx = (20f * safeDensity).coerceAtLeast(14f)
@@ -490,7 +483,6 @@ fun EditorCanvasViewport(
         val highlightBorderColor = when {
             isEyedropperActive -> StudioAmber
             isCropMode -> StudioEmerald
-            isCornerPinMode -> StudioAzure
             isZoomMode -> StudioAzure
             else -> null
         }
@@ -566,8 +558,6 @@ fun EditorCanvasViewport(
                             fontRenderEngine = fontRenderEngine,
                             isZoomMode = isZoomMode,
                             isCropMode = isCropMode,
-                            isCornerPinMode = isCornerPinMode,
-                            isCornerPinAddPointMode = isCornerPinAddPointMode,
                             isEditingFillMedia = isEditingFillMedia,
                             isPreviewMirror = isPreviewMirror,
                             isCreatorViewActive = isCreatorViewActive,
@@ -583,9 +573,6 @@ fun EditorCanvasViewport(
                             onAnchoredStretch = onAnchoredStretch,
                             onTextWidthReflow = onTextWidthReflow,
                             onTextLetterSpacingDrag = onTextLetterSpacingDrag,
-                            onCornerPinDrag = onCornerPinDrag,
-                            onAddPuppetPin = onAddPuppetPin,
-                            onPuppetPinDrag = onPuppetPinDrag,
                             onTransformFillMedia = onTransformFillMedia,
                             onBeginTransformTransaction = onBeginTransformTransaction,
                             onEndTransformTransaction = onEndTransformTransaction,
@@ -617,8 +604,6 @@ fun EditorCanvasViewport(
                             fontRenderEngine = fontRenderEngine,
                             isZoomMode = true,
                             isCropMode = false,
-                            isCornerPinMode = false,
-                            isCornerPinAddPointMode = false,
                             isEditingFillMedia = false,
                             isPreviewMirror = true,
                             isCreatorViewActive = false,
@@ -634,9 +619,6 @@ fun EditorCanvasViewport(
                             onAnchoredStretch = { _, _, _, _, _, _, _, _, _ -> },
                             onTextWidthReflow = { _, _, _, _, _, _ -> },
                             onTextLetterSpacingDrag = { _, _ -> },
-                            onCornerPinDrag = { _, _, _, _ -> },
-                            onAddPuppetPin = { _, _, _ -> },
-                            onPuppetPinDrag = { _, _, _, _ -> },
                             onTransformFillMedia = { _, _, _, _ -> },
                             onBeginTransformTransaction = {},
                             onEndTransformTransaction = {},
@@ -719,8 +701,6 @@ private fun RenderCanvasLayerNode(
     fontRenderEngine: FontRenderEngine,
     isZoomMode: Boolean,
     isCropMode: Boolean,
-    isCornerPinMode: Boolean,
-    isCornerPinAddPointMode: Boolean,
     isEditingFillMedia: Boolean,
     isPreviewMirror: Boolean,
     isCreatorViewActive: Boolean,
@@ -761,9 +741,6 @@ private fun RenderCanvasLayerNode(
         canvasHpx: Float
     ) -> Unit,
     onTextLetterSpacingDrag: (layerId: String, deltaEm: Float) -> Unit = { _, _ -> },
-    onCornerPinDrag: (layerId: String, cornerIndex: Int, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit,
-    onAddPuppetPin: (layerId: String, anchorXNorm: Float, anchorYNorm: Float) -> Unit,
-    onPuppetPinDrag: (layerId: String, pinId: String, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit,
     onTransformFillMedia: (dxRatio: Float, dyRatio: Float, scaleFactor: Float, rotDeltaDeg: Float) -> Unit,
     onBeginTransformTransaction: () -> Unit,
     onEndTransformTransaction: () -> Unit,
@@ -781,7 +758,6 @@ private fun RenderCanvasLayerNode(
     val isMultiSelected = !isPreviewMirror &&
         (interactiveTargetId in selectedSet) &&
         !isEyedropperActive && !isZoomMode
-    val isBeingCornerPinned = !isPreviewMirror && isCornerPinMode && isPrimarySelected && parentGroup == null
     val isBeingCropped = !isPreviewMirror && isCropMode && isPrimarySelected && parentGroup == null
     val isFillMediaEditActive = !isPreviewMirror &&
         isEditingFillMedia &&
@@ -790,7 +766,6 @@ private fun RenderCanvasLayerNode(
         !interactiveTarget.fillStyle.fillMediaUri.isNullOrBlank()
     val showDots = (isPrimarySelected || isMultiSelected) &&
         !isBeingCropped &&
-        !isBeingCornerPinned &&
         !isFillMediaEditActive
     val hideSelectionVisuals = isCreatorViewActive && !isPreviewMirror
     val dotAccent = if (isPrimarySelected) StudioAzure else StudioEmerald
@@ -804,7 +779,7 @@ private fun RenderCanvasLayerNode(
     // Gesture-only interaction:
     // - 1 finger: smooth 1:1 movement strictly locked to one cardinal axis at a time
     // - 2 fingers: uniform zoom ONLY (no rotation, no diagonal drift)
-    val bodyGestureModifier = if (!isPreviewMirror && !isZoomMode && !isEyedropperActive && !isCornerPinMode && !effectiveLocked) {
+    val bodyGestureModifier = if (!isPreviewMirror && !isZoomMode && !isEyedropperActive && !effectiveLocked) {
         if ((layer is GroupLayer && layer.isExpanded && parentGroup == null) || isBeingCropped) {
             Modifier
         } else if (isFillMediaEditActive) {
@@ -916,9 +891,7 @@ private fun RenderCanvasLayerNode(
             is GroupLayer -> {
                 val childForwardParent = if (layer.isExpanded) null else layer
                 val useOffscreenGroup = !layer.isExpanded && (
-                    !layer.cornerPin.isIdentity() ||
-                        !layer.transform3D.isIdentity() ||
-                        isBeingCornerPinned ||
+                    !layer.transform3D.isIdentity() ||
                         !layer.liveCrop.isFull() ||
                         isBeingCropped ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
@@ -993,11 +966,7 @@ private fun RenderCanvasLayerNode(
                     val effPadRatioX = preparedGroupPair.second
                     val effPadRatioY = preparedGroupPair.third
 
-                    val blurredGhost = remember(styledGroupBmp, isBeingCornerPinned) {
-                        if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledGroupBmp) else null
-                    }
                     val effectiveLiveCrop = layer.effectiveLiveCrop
-                    val effectiveCornerPin = layer.effectiveCornerPin
                     val groupEffNorm = remember(effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
                         computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
                     }
@@ -1009,10 +978,10 @@ private fun RenderCanvasLayerNode(
                             groupEffNorm.bottom * boxPx
                         )
                     }
-                    val meshBounds = remember(boxPx, layer.transform3D, effectiveCornerPin) {
-                        LayerTransformMatrix.computeMeshBoundingBox(boxPx, boxPx, layer.transform3D, effectiveCornerPin)
+                    val meshBounds = remember(boxPx, layer.transform3D) {
+                        LayerTransformMatrix.computeMeshBoundingBox(boxPx, boxPx, layer.transform3D)
                     }
-                    val hitBounds = remember(groupEffLocalRect, boxPx, layer.transform3D, effectiveCornerPin, meshBounds) {
+                    val hitBounds = remember(groupEffLocalRect, boxPx, layer.transform3D) {
                         val effQuad = LayerTransformMatrix.mapQuadForRect(
                             left = groupEffLocalRect.left,
                             top = groupEffLocalRect.top,
@@ -1020,18 +989,9 @@ private fun RenderCanvasLayerNode(
                             bottom = groupEffLocalRect.bottom,
                             boxW = boxPx,
                             boxH = boxPx,
-                            transform3D = layer.transform3D,
-                            cornerPin = effectiveCornerPin
+                            transform3D = layer.transform3D
                         )
-                        val qb = LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
-                        if (effectiveCornerPin.puppetPins.isNotEmpty() && effectiveLiveCrop.isFull()) {
-                            LayerTransformMatrix.LocalBounds(
-                                minX = minOf(qb.minX, meshBounds.minX),
-                                minY = minOf(qb.minY, meshBounds.minY),
-                                maxX = maxOf(qb.maxX, meshBounds.maxX),
-                                maxY = maxOf(qb.maxY, meshBounds.maxY)
-                            )
-                        } else qb
+                        LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1047,27 +1007,10 @@ private fun RenderCanvasLayerNode(
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawIntoCanvas { canvas ->
                                     val nc = canvas.nativeCanvas
-                                    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
-                                    if (isBeingCornerPinned && blurredGhost != null) {
-                                        paint.alpha = 115
-                                        nc.drawBitmap(
-                                            blurredGhost,
-                                            null,
-                                            RectF(
-                                                -size.width * (effPadRatioX - 1f) * 0.5f,
-                                                -size.height * (effPadRatioY - 1f) * 0.5f,
-                                                size.width * (effPadRatioX + 1f) * 0.5f,
-                                                size.height * (effPadRatioY + 1f) * 0.5f
-                                            ),
-                                            paint
-                                        )
-                                        paint.alpha = 255
-                                    }
                                     val localBounds = LayerTransformMatrix.computeMeshBoundingBox(
                                         size.width,
                                         size.height,
-                                        layer.transform3D,
-                                        effectiveCornerPin
+                                        layer.transform3D
                                     )
                                     val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
                                         nc.save().also {
@@ -1080,7 +1023,6 @@ private fun RenderCanvasLayerNode(
                                         boxW = size.width,
                                         boxH = size.height,
                                         transform3D = layer.transform3D,
-                                        cornerPin = effectiveCornerPin,
                                         blendMode = layer.blendMode,
                                         alphaInt = paintAlphaInt,
                                         padRatioX = effPadRatioX,
@@ -1146,25 +1088,6 @@ private fun RenderCanvasLayerNode(
                             )
                         }
 
-                        if (isBeingCornerPinned && !effectiveLocked) {
-                            CornerPinHandlesOverlay(
-                                targetLayer = layer,
-                                boxWpx = boxPx,
-                                boxHpx = boxPx,
-                                canvasWpx = canvasWpx,
-                                canvasHpx = canvasHpx,
-                                canvasZoom = canvasZoom,
-                                isAddPointMode = isCornerPinAddPointMode,
-                                hideVisuals = hideSelectionVisuals,
-                                onBeginTransaction = onBeginTransformTransaction,
-                                onEndTransaction = onEndTransformTransaction,
-                                onDragCorner = { cornerIdx, dDxRatio, dDyRatio ->
-                                    onCornerPinDrag(layer.id, cornerIdx, dDxRatio, dDyRatio)
-                                },
-                                onAddPuppetPin = { ax, ay -> onAddPuppetPin(layer.id, ax, ay) },
-                                onDragPuppetPin = { pinId, dDxR, dDyR -> onPuppetPinDrag(layer.id, pinId, dDxR, dDyR) }
-                            )
-                        }
                     }
                 } else {
                     val filterExpandedChildren = isCreatorViewActive && !isPreviewMirror && layer.isExpanded && primarySelectedId != layer.id
@@ -1196,8 +1119,6 @@ private fun RenderCanvasLayerNode(
                                         fontRenderEngine = fontRenderEngine,
                                         isZoomMode = isZoomMode,
                                         isCropMode = isCropMode,
-                                        isCornerPinMode = isCornerPinMode,
-                                        isCornerPinAddPointMode = isCornerPinAddPointMode,
                                         isEditingFillMedia = isEditingFillMedia,
                                         isPreviewMirror = isPreviewMirror,
                                         isCreatorViewActive = isCreatorViewActive,
@@ -1213,9 +1134,6 @@ private fun RenderCanvasLayerNode(
                                         onAnchoredStretch = onAnchoredStretch,
                                         onTextWidthReflow = onTextWidthReflow,
                                         onTextLetterSpacingDrag = onTextLetterSpacingDrag,
-                                        onCornerPinDrag = onCornerPinDrag,
-                                        onAddPuppetPin = onAddPuppetPin,
-                                        onPuppetPinDrag = onPuppetPinDrag,
                                         onTransformFillMedia = onTransformFillMedia,
                                         onBeginTransformTransaction = onBeginTransformTransaction,
                                         onEndTransformTransaction = onEndTransformTransaction,
@@ -1258,7 +1176,6 @@ private fun RenderCanvasLayerNode(
                         LayerEffectsHelper.computeTightOpaqueBoundsNorm(bmp, cropNorm, layer.cropShape)
                     }
                     val effectiveLiveCrop = layer.effectiveLiveCrop
-                    val effectiveCornerPin = layer.effectiveCornerPin
                     val imgEffNorm = remember(tightContentNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
                         computeEffectiveNormalizedRect(tightContentNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
                     }
@@ -1272,9 +1189,7 @@ private fun RenderCanvasLayerNode(
                     }
                     val imgOriginX = (canvasWpx - boxWpx) * 0.5f
                     val imgOriginY = (canvasHpx - boxHpx) * 0.5f
-                    val needsOffscreenEffect = !effectiveCornerPin.isIdentity() ||
-                        !layer.transform3D.isIdentity() ||
-                        isBeingCornerPinned ||
+                    val needsOffscreenEffect = !layer.transform3D.isIdentity() ||
                         !effectiveLiveCrop.isFull() ||
                         isBeingCropped ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
@@ -1322,13 +1237,10 @@ private fun RenderCanvasLayerNode(
                         val prX = preparedPair.second
                         val prY = preparedPair.third
 
-                        val blurredGhost = remember(styledBmp, isBeingCornerPinned) {
-                            if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledBmp) else null
+                        val meshBounds = remember(boxWpx, boxHpx, layer.transform3D) {
+                            LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D)
                         }
-                        val meshBounds = remember(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin) {
-                            LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin)
-                        }
-                        val hitBounds = remember(imgEffLocalRect, boxWpx, boxHpx, layer.transform3D, effectiveCornerPin, meshBounds) {
+                        val hitBounds = remember(imgEffLocalRect, boxWpx, boxHpx, layer.transform3D) {
                             val effQuad = LayerTransformMatrix.mapQuadForRect(
                                 left = imgEffLocalRect.left,
                                 top = imgEffLocalRect.top,
@@ -1336,18 +1248,9 @@ private fun RenderCanvasLayerNode(
                                 bottom = imgEffLocalRect.bottom,
                                 boxW = boxWpx,
                                 boxH = boxHpx,
-                                transform3D = layer.transform3D,
-                                cornerPin = effectiveCornerPin
+                                transform3D = layer.transform3D
                             )
-                            val qb = LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
-                            if (effectiveCornerPin.puppetPins.isNotEmpty() && effectiveLiveCrop.isFull()) {
-                                LayerTransformMatrix.LocalBounds(
-                                    minX = minOf(qb.minX, meshBounds.minX),
-                                    minY = minOf(qb.minY, meshBounds.minY),
-                                    maxX = maxOf(qb.maxX, meshBounds.maxX),
-                                    maxY = maxOf(qb.maxY, meshBounds.maxY)
-                                )
-                            } else qb
+                            LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
                         }
 
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -1363,27 +1266,10 @@ private fun RenderCanvasLayerNode(
                                 Canvas(modifier = Modifier.fillMaxSize()) {
                                     drawIntoCanvas { canvas ->
                                         val nc = canvas.nativeCanvas
-                                        val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
-                                        if (isBeingCornerPinned && blurredGhost != null) {
-                                            paint.alpha = 108
-                                            nc.drawBitmap(
-                                                blurredGhost,
-                                                null,
-                                                RectF(
-                                                    -size.width * (prX - 1f) * 0.5f,
-                                                    -size.height * (prY - 1f) * 0.5f,
-                                                    size.width * (prX + 1f) * 0.5f,
-                                                    size.height * (prY + 1f) * 0.5f
-                                                ),
-                                                paint
-                                            )
-                                            paint.alpha = 255
-                                        }
                                         val localBounds = LayerTransformMatrix.computeMeshBoundingBox(
                                             size.width,
                                             size.height,
-                                            layer.transform3D,
-                                            effectiveCornerPin
+                                            layer.transform3D
                                         )
                                         val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
                                             nc.save().also {
@@ -1396,7 +1282,6 @@ private fun RenderCanvasLayerNode(
                                             boxW = size.width,
                                             boxH = size.height,
                                             transform3D = layer.transform3D,
-                                            cornerPin = effectiveCornerPin,
                                             blendMode = layer.blendMode,
                                             alphaInt = paintAlphaInt,
                                             padRatioX = prX,
@@ -1462,25 +1347,6 @@ private fun RenderCanvasLayerNode(
                                 )
                             }
 
-                            if (isBeingCornerPinned && !effectiveLocked) {
-                                CornerPinHandlesOverlay(
-                                    targetLayer = layer,
-                                    boxWpx = boxWpx,
-                                    boxHpx = boxHpx,
-                                    canvasWpx = canvasWpx,
-                                    canvasHpx = canvasHpx,
-                                    canvasZoom = canvasZoom,
-                                    isAddPointMode = isCornerPinAddPointMode,
-                                    hideVisuals = hideSelectionVisuals,
-                                    onBeginTransaction = onBeginTransformTransaction,
-                                    onEndTransaction = onEndTransformTransaction,
-                                    onDragCorner = { cornerIdx, dDxRatio, dDyRatio ->
-                                        onCornerPinDrag(layer.id, cornerIdx, dDxRatio, dDyRatio)
-                                    },
-                                    onAddPuppetPin = { ax, ay -> onAddPuppetPin(layer.id, ax, ay) },
-                                    onDragPuppetPin = { pinId, dDxR, dDyR -> onPuppetPinDrag(layer.id, pinId, dDxR, dDyR) }
-                                )
-                            }
                         }
                     } else {
                         val adjColorFilter = remember(layer.adjustments) {
@@ -1682,7 +1548,6 @@ private fun RenderCanvasLayerNode(
                 }
 
                 val effectiveLiveCrop = layer.effectiveLiveCrop
-                val effectiveCornerPin = layer.effectiveCornerPin
                 val textEffNorm = remember(tightBaseNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
                     computeEffectiveNormalizedRect(tightBaseNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
                 }
@@ -1700,9 +1565,7 @@ private fun RenderCanvasLayerNode(
 
                 val uniformZoom = (layer.scale * parentScale * canvasZoom).coerceAtLeast(1f)
                 val renderScale = uniformZoom.coerceIn(1f, (1536f / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
-                val useOffscreenText = !effectiveCornerPin.isIdentity() ||
-                    !layer.transform3D.isIdentity() ||
-                    isBeingCornerPinned ||
+                val useOffscreenText = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
                     !effectiveLiveCrop.isFull() ||
@@ -1762,27 +1625,6 @@ private fun RenderCanvasLayerNode(
                                         com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                                         com.example.model.LayerAccentMode.BACKGROUND,
                                         com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                                        com.example.model.LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
-                                            styleType = layer.accent.shadowStyleType,
-                                            intensity = layer.accent.shadowIntensity,
-                                            angleDeg = layer.accent.shadowAngleDeg,
-                                            contentHeightPx = 56f,
-                                            effectScale = 1f
-                                        )
-                                        com.example.model.LayerAccentMode.EMBOSS -> {
-                                            com.example.data.Emboss3DRenderer.computePadPx(
-                                                embossType = layer.accent.embossType,
-                                                intensity = layer.accent.embossDepth,
-                                                effectScale = 1f
-                                            )
-                                        }
-                                        com.example.model.LayerAccentMode.GLOW -> {
-                                            com.example.data.GlowRenderer.computeGlowPadPx(
-                                                styleType = layer.accent.glowStyleType,
-                                                intensity = layer.accent.glowTabIntensity,
-                                                effectScale = 1f
-                                            )
-                                        }
                                         com.example.model.LayerAccentMode.THREE_D ->
                                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                         com.example.model.LayerAccentMode.NONE -> 0f
@@ -1830,13 +1672,10 @@ private fun RenderCanvasLayerNode(
                     val prX = preparedTextPair.second
                     val prY = preparedTextPair.third
 
-                    val blurredGhost = remember(styledTextBmp, isBeingCornerPinned) {
-                        if (isBeingCornerPinned) LayerTransformMatrix.createFastBlurPreview(styledTextBmp) else null
+                    val meshBounds = remember(boxWpx, boxHpx, layer.transform3D) {
+                        LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D)
                     }
-                    val meshBounds = remember(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin) {
-                        LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D, effectiveCornerPin)
-                    }
-                    val hitBounds = remember(textEffLocalRect, boxWpx, boxHpx, layer.transform3D, effectiveCornerPin, meshBounds) {
+                    val hitBounds = remember(textEffLocalRect, boxWpx, boxHpx, layer.transform3D) {
                         val effQuad = LayerTransformMatrix.mapQuadForRect(
                             left = textEffLocalRect.left,
                             top = textEffLocalRect.top,
@@ -1844,18 +1683,9 @@ private fun RenderCanvasLayerNode(
                             bottom = textEffLocalRect.bottom,
                             boxW = boxWpx,
                             boxH = boxHpx,
-                            transform3D = layer.transform3D,
-                            cornerPin = effectiveCornerPin
+                            transform3D = layer.transform3D
                         )
-                        val qb = LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
-                        if (effectiveCornerPin.puppetPins.isNotEmpty() && effectiveLiveCrop.isFull()) {
-                            LayerTransformMatrix.LocalBounds(
-                                minX = minOf(qb.minX, meshBounds.minX),
-                                minY = minOf(qb.minY, meshBounds.minY),
-                                maxX = maxOf(qb.maxX, meshBounds.maxX),
-                                maxY = maxOf(qb.maxY, meshBounds.maxY)
-                            )
-                        } else qb
+                        LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1871,22 +1701,10 @@ private fun RenderCanvasLayerNode(
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawIntoCanvas { canvas ->
                                     val nc = canvas.nativeCanvas
-                                    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
-                                    if (isBeingCornerPinned && blurredGhost != null) {
-                                        paint.alpha = 115
-                                        nc.drawBitmap(
-                                            blurredGhost,
-                                            null,
-                                            RectF(0f, 0f, size.width, size.height),
-                                            paint
-                                        )
-                                        paint.alpha = 255
-                                    }
                                     val localBounds = LayerTransformMatrix.computeMeshBoundingBox(
                                         size.width,
                                         size.height,
-                                        layer.transform3D,
-                                        effectiveCornerPin
+                                        layer.transform3D
                                     )
                                     val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
                                         nc.save().also {
@@ -1899,7 +1717,6 @@ private fun RenderCanvasLayerNode(
                                         boxW = size.width,
                                         boxH = size.height,
                                         transform3D = layer.transform3D,
-                                        cornerPin = effectiveCornerPin,
                                         blendMode = layer.blendMode,
                                         alphaInt = paintAlphaInt,
                                         padRatioX = prX,
@@ -1964,25 +1781,6 @@ private fun RenderCanvasLayerNode(
                             )
                         }
 
-                        if (isBeingCornerPinned && !effectiveLocked) {
-                            CornerPinHandlesOverlay(
-                                targetLayer = layer,
-                                boxWpx = boxWpx,
-                                boxHpx = boxHpx,
-                                canvasWpx = canvasWpx,
-                                canvasHpx = canvasHpx,
-                                canvasZoom = canvasZoom,
-                                isAddPointMode = isCornerPinAddPointMode,
-                                hideVisuals = hideSelectionVisuals,
-                                onBeginTransaction = onBeginTransformTransaction,
-                                onEndTransaction = onEndTransformTransaction,
-                                onDragCorner = { cornerIdx, dDxRatio, dDyRatio ->
-                                    onCornerPinDrag(layer.id, cornerIdx, dDxRatio, dDyRatio)
-                                },
-                                onAddPuppetPin = { ax, ay -> onAddPuppetPin(layer.id, ax, ay) },
-                                onDragPuppetPin = { pinId, dDxR, dDyR -> onPuppetPinDrag(layer.id, pinId, dDxR, dDyR) }
-                            )
-                        }
                     }
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -2304,206 +2102,6 @@ private fun CropCornerHandle(
     }
 }
 
-@Composable
-private fun CornerPinHandlesOverlay(
-    targetLayer: EditorLayer,
-    boxWpx: Float,
-    boxHpx: Float,
-    canvasWpx: Float,
-    canvasHpx: Float,
-    canvasZoom: Float,
-    originX: Float = (canvasWpx - boxWpx.coerceAtLeast(1f)) / 2f,
-    originY: Float = (canvasHpx - boxHpx.coerceAtLeast(1f)) / 2f,
-    isAddPointMode: Boolean = false,
-    hideVisuals: Boolean = false,
-    onBeginTransaction: () -> Unit,
-    onEndTransaction: () -> Unit,
-    onDragCorner: (cornerIndex: Int, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit,
-    onAddPuppetPin: (anchorXNorm: Float, anchorYNorm: Float) -> Unit = { _, _ -> },
-    onDragPuppetPin: (pinId: String, deltaDxRatio: Float, deltaDyRatio: Float) -> Unit = { _, _, _ -> }
-) {
-    val liveLayer by rememberUpdatedState(targetLayer)
-    val liveCanvasZoom by rememberUpdatedState(canvasZoom)
-    val safeW = boxWpx.coerceAtLeast(1f)
-    val safeH = boxHpx.coerceAtLeast(1f)
-
-    val mappedPts = LayerTransformMatrix.mapCornerPoints(
-        boxW = safeW,
-        boxH = safeH,
-        transform3D = liveLayer.transform3D,
-        cornerPin = liveLayer.cornerPin
-    )
-    val meshBounds = LayerTransformMatrix.computeMeshBoundingBox(
-        boxW = safeW,
-        boxH = safeH,
-        transform3D = liveLayer.transform3D,
-        cornerPin = liveLayer.cornerPin
-    )
-    val invScaleX = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-    val invScaleY = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-    val handleSizeDp = 48.dp
-    val handleHalfPx = with(LocalDensity.current) { (handleSizeDp / 2f).toPx() }
-    val pinHandleSizeDp = 30.dp
-    val pinHalfPx = with(LocalDensity.current) { (pinHandleSizeDp / 2f).toPx() }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (!hideVisuals) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                drawRect(
-                    color = Color.White.copy(alpha = 0.45f),
-                    topLeft = Offset(originX, originY),
-                    size = Size(safeW, safeH),
-                    style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash)
-                )
-                val q = Path().apply {
-                    moveTo(originX + mappedPts[0], originY + mappedPts[1])
-                    lineTo(originX + mappedPts[2], originY + mappedPts[3])
-                    lineTo(originX + mappedPts[4], originY + mappedPts[5])
-                    lineTo(originX + mappedPts[6], originY + mappedPts[7])
-                    close()
-                }
-                drawPath(
-                    path = q,
-                    color = StudioAzure,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            }
-        }
-
-        // Layer-scoped tap target when Add Point mode is active
-        if (isAddPointMode) {
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (originX + meshBounds.minX).roundToInt(),
-                            (originY + meshBounds.minY).roundToInt()
-                        )
-                    }
-                    .size(
-                        width = with(LocalDensity.current) { meshBounds.width.coerceAtLeast(32f).toDp() },
-                        height = with(LocalDensity.current) { meshBounds.height.coerceAtLeast(32f).toDp() }
-                    )
-                    .pointerInput(liveLayer.id, safeW, safeH, meshBounds.minX, meshBounds.minY) {
-                        detectTapGestures { localInBounds ->
-                            val boxLocalX = meshBounds.minX + localInBounds.x
-                            val boxLocalY = meshBounds.minY + localInBounds.y
-                            val (ax, ay) = LayerTransformMatrix.mapBoxPointToLocalNorm(
-                                localX = boxLocalX,
-                                localY = boxLocalY,
-                                boxW = safeW,
-                                boxH = safeH,
-                                transform3D = liveLayer.transform3D,
-                                cornerPin = liveLayer.cornerPin
-                            )
-                            onAddPuppetPin(ax, ay)
-                        }
-                    }
-                    .testTag("corner_pin_add_point_surface")
-            )
-        }
-
-        // 4 independent corner pin handles directly over canvas quad corners
-        for (idx in 0 until 4) {
-            val cx = originX + mappedPts[idx * 2]
-            val cy = originY + mappedPts[idx * 2 + 1]
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (cx - handleHalfPx).roundToInt(),
-                            (cy - handleHalfPx).roundToInt()
-                        )
-                    }
-                    .size(handleSizeDp)
-                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
-                    .pointerInput(liveLayer.id, idx) {
-                        detectScaleAwareDragGestures(
-                            effectiveScaleProvider = {
-                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                                liveCanvasZoom * max(liveLayer.scale * liveLayer.stretchX * lx, liveLayer.scale * liveLayer.stretchY * ly)
-                            },
-                            onDragStart = { onBeginTransaction() },
-                            onDragEnd = { onEndTransaction() }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                            val realDx = dragAmount.x * lx
-                            val realDy = dragAmount.y * ly
-                            onDragCorner(idx, realDx / safeW, realDy / safeH)
-                        }
-                    }
-                    .testTag("corner_pin_handle_$idx"),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!hideVisuals) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(StudioAmber)
-                            .border(2.5.dp, Color.White, CircleShape)
-                    )
-                }
-            }
-        }
-
-        // Interactive Puppet Deformation Pins added via "Add Point"
-        liveLayer.cornerPin.puppetPins.forEachIndexed { idx, pin ->
-            val (px, py) = LayerTransformMatrix.mapPuppetPinToBoxPx(
-                pin = pin,
-                boxW = safeW,
-                boxH = safeH,
-                transform3D = liveLayer.transform3D,
-                cornerPin = liveLayer.cornerPin
-            )
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            (originX + px - pinHalfPx).roundToInt(),
-                            (originY + py - pinHalfPx).roundToInt()
-                        )
-                    }
-                    .size(pinHandleSizeDp)
-                    .graphicsLayer { scaleX = invScaleX; scaleY = invScaleY }
-                    .pointerInput(liveLayer.id, pin.id) {
-                        detectScaleAwareDragGestures(
-                            effectiveScaleProvider = {
-                                val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                                val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                                liveCanvasZoom * max(liveLayer.scale * liveLayer.stretchX * lx, liveLayer.scale * liveLayer.stretchY * ly)
-                            },
-                            onDragStart = { onBeginTransaction() },
-                            onDragEnd = { onEndTransaction() }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val lx = (1f / (liveLayer.scale * liveLayer.stretchX)).coerceIn(0.01f, 4f)
-                            val ly = (1f / (liveLayer.scale * liveLayer.stretchY)).coerceIn(0.01f, 4f)
-                            val realDx = dragAmount.x * lx
-                            val realDy = dragAmount.y * ly
-                            onDragPuppetPin(pin.id, realDx / safeW, realDy / safeH)
-                        }
-                    }
-                    .testTag("puppet_pin_$idx"),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!hideVisuals) {
-                    Box(
-                        modifier = Modifier
-                            .size(13.dp)
-                            .clip(CircleShape)
-                            .background(StudioTeal)
-                            .border(2.dp, Color.White, CircleShape)
-                    )
-                }
-            }
-        }
-    }
-}
 
 private fun renderGroupChildToAndroidCanvas(
     canvas: AndroidCanvas,
@@ -2583,7 +2181,7 @@ private fun renderGroupChildToAndroidCanvas(
                     LayerEffectsHelper.clipLiveCropRect(
                         canvas,
                         layer.liveCrop,
-                        LayerTransformMatrix.computeMeshBoundingBox(drawW, drawH, layer.transform3D, layer.cornerPin)
+                        LayerTransformMatrix.computeMeshBoundingBox(drawW, drawH, layer.transform3D)
                     )
                 }
                 LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
@@ -2592,7 +2190,6 @@ private fun renderGroupChildToAndroidCanvas(
                     boxW = drawW,
                     boxH = drawH,
                     transform3D = layer.transform3D,
-                    cornerPin = layer.cornerPin,
                     blendMode = layer.blendMode,
                     alphaInt = alphaInt,
                     padRatioX = prX,
@@ -2615,8 +2212,7 @@ private fun renderGroupChildToAndroidCanvas(
                 appEmojiFontId = document.appEmojiFontId,
                 exactWrapWidthPx = exactWrapPx
             )
-            val useOffscreenChildText = !layer.cornerPin.isIdentity() ||
-                !layer.transform3D.isIdentity() ||
+            val useOffscreenChildText = !layer.transform3D.isIdentity() ||
                 layer.blendMode != LayerBlendMode.NORMAL ||
                 layer.fillStyle.hasFill() ||
                 !layer.liveCrop.isFull()
@@ -2653,27 +2249,6 @@ private fun renderGroupChildToAndroidCanvas(
                                 com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
                                 com.example.model.LayerAccentMode.BACKGROUND,
                                 com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                                com.example.model.LayerAccentMode.SHADOW -> com.example.data.ShadowRenderer.computeSymPadPx(
-                                    styleType = layer.accent.shadowStyleType,
-                                    intensity = layer.accent.shadowIntensity,
-                                    angleDeg = layer.accent.shadowAngleDeg,
-                                    contentHeightPx = 56f,
-                                    effectScale = 1f
-                                )
-                                com.example.model.LayerAccentMode.EMBOSS -> {
-                                    com.example.data.Emboss3DRenderer.computePadPx(
-                                        embossType = layer.accent.embossType,
-                                        intensity = layer.accent.embossDepth,
-                                        effectScale = 1f
-                                    )
-                                }
-                                com.example.model.LayerAccentMode.GLOW -> {
-                                    com.example.data.GlowRenderer.computeGlowPadPx(
-                                        styleType = layer.accent.glowStyleType,
-                                        intensity = layer.accent.glowTabIntensity,
-                                        effectScale = 1f
-                                    )
-                                }
                                 com.example.model.LayerAccentMode.THREE_D ->
                                     layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
                                 com.example.model.LayerAccentMode.NONE -> 0f
@@ -2717,7 +2292,7 @@ private fun renderGroupChildToAndroidCanvas(
                     LayerEffectsHelper.clipLiveCropRect(
                         canvas,
                         layer.liveCrop,
-                        LayerTransformMatrix.computeMeshBoundingBox(bw, bh, layer.transform3D, layer.cornerPin)
+                        LayerTransformMatrix.computeMeshBoundingBox(bw, bh, layer.transform3D)
                     )
                 }
                 LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
@@ -2726,7 +2301,6 @@ private fun renderGroupChildToAndroidCanvas(
                     boxW = bw,
                     boxH = bh,
                     transform3D = layer.transform3D,
-                    cornerPin = layer.cornerPin,
                     blendMode = layer.blendMode,
                     alphaInt = alphaInt,
                     padRatioX = prX,
@@ -2837,8 +2411,7 @@ private fun SelectionDotHandlesOverlay(
         bottom = localRect.bottom,
         boxW = boxWpx.coerceAtLeast(1f),
         boxH = boxHpx.coerceAtLeast(1f),
-        transform3D = liveLayer.transform3D,
-        cornerPin = liveLayer.cornerPin
+        transform3D = liveLayer.transform3D
     )
     val tlX = originX + quadPts[0]; val tlY = originY + quadPts[1]
     val trX = originX + quadPts[2]; val trY = originY + quadPts[3]
@@ -2891,8 +2464,7 @@ private fun TextSelectionHandlesOverlay(
         bottom = localRect.bottom,
         boxW = boxWpx.coerceAtLeast(1f),
         boxH = boxHpx.coerceAtLeast(1f),
-        transform3D = liveLayer.transform3D,
-        cornerPin = liveLayer.cornerPin
+        transform3D = liveLayer.transform3D
     )
     val tlX = originX + quadPts[0]; val tlY = originY + quadPts[1]
     val trX = originX + quadPts[2]; val trY = originY + quadPts[3]

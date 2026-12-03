@@ -583,37 +583,6 @@ fun FilterToolPanel(
                                     modifier = Modifier.testTag("accent_bg_radius_slider")
                                 )
                             }
-                            LayerAccentMode.SHADOW -> {
-                                InfiniteSlider(
-                                    value = currentAccent.shadowDistance.coerceIn(0f, 40f),
-                                    onValueChange = { d ->
-                                        onUpdateEffectStyleTransient { prev ->
-                                            prev.copy(accent = prev.accent.copy(shadowDistance = d))
-                                        }
-                                    },
-                                    onValueChangeFinished = onEndTransaction,
-                                    label = "Distance",
-                                    minValue = 0f,
-                                    maxValue = 40f,
-                                    sensitivityPerFullSwipe = 40f,
-                                    modifier = Modifier.testTag("accent_shadow_distance_slider")
-                                )
-
-                                InfiniteSlider(
-                                    value = currentAccent.shadowBlur.coerceIn(1f, 40f),
-                                    onValueChange = { b ->
-                                        onUpdateEffectStyleTransient { prev ->
-                                            prev.copy(accent = prev.accent.copy(shadowBlur = b))
-                                        }
-                                    },
-                                    onValueChangeFinished = onEndTransaction,
-                                    label = "Blur",
-                                    minValue = 1f,
-                                    maxValue = 40f,
-                                    sensitivityPerFullSwipe = 40f,
-                                    modifier = Modifier.testTag("accent_shadow_blur_slider")
-                                )
-                            }
                             LayerAccentMode.THREE_D -> {
                                 InfiniteSlider(
                                     value = currentAccent.threeDDepth.coerceIn(0f, 120f),
@@ -630,7 +599,7 @@ fun FilterToolPanel(
                                     modifier = Modifier.testTag("accent_3d_depth_slider")
                                 )
                             }
-                            LayerAccentMode.EMBOSS, LayerAccentMode.GLOW, LayerAccentMode.NONE -> Unit
+                            LayerAccentMode.NONE -> Unit
                         }
 
                         Text(
@@ -744,24 +713,12 @@ private fun defaultAccentForMode(mode: LayerAccentMode): LayerAccentStyle {
             bgCornerRadius = 16f,
             bgPadding = 14f
         )
-        LayerAccentMode.SHADOW -> LayerAccentStyle(
-            mode = LayerAccentMode.SHADOW,
-            accentColorArgb = 0xDD000000L,
-            shadowBlur = 12f,
-            shadowDistance = 10f
-        )
         LayerAccentMode.THREE_D -> LayerAccentStyle(
             mode = LayerAccentMode.THREE_D,
             threeDDepth = 20f,
             threeDAngleDeg = 52f,
             threeDDarken = 0.25f,
             threeDColorArgb = 0xFF1A1A1AL
-        )
-        LayerAccentMode.EMBOSS -> LayerAccentStyle(
-            mode = LayerAccentMode.EMBOSS
-        )
-        LayerAccentMode.GLOW -> LayerAccentStyle(
-            mode = LayerAccentMode.GLOW
         )
     }
 }
@@ -925,21 +882,6 @@ private fun AccentPresetCard(
                     )
                 }
             }
-            LayerAccentMode.SHADOW -> {
-                Text(
-                    text = "Shadow",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.9f),
-                            offset = Offset(3f, 5f),
-                            blurRadius = 8f
-                        )
-                    )
-                )
-            }
             LayerAccentMode.THREE_D -> {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
@@ -956,24 +898,6 @@ private fun AccentPresetCard(
                         color = Color(0xFFFF6D1F)
                     )
                 }
-            }
-            LayerAccentMode.EMBOSS -> {
-                Text(
-                    text = "Emboss",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center
-                )
-            }
-            LayerAccentMode.GLOW -> {
-                Text(
-                    text = "Glow",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF00E5FF),
-                    textAlign = TextAlign.Center
-                )
             }
         }
 

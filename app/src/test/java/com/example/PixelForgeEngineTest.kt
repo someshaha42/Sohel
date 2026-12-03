@@ -32,7 +32,11 @@ import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
 import com.example.data.LayerEffectsHelper
 import com.example.export.KotlinExportEngine
-import com.example.model.EmbossType
+import com.example.model.EmbossContourPreset
+import com.example.model.EmbossDirection
+import com.example.model.EmbossStyleType
+import com.example.model.EmbossTechnique
+import com.example.model.EmbossTexturePattern
 import com.example.model.ExportCropMode
 import com.example.model.GlowStyleType
 import com.example.model.ProjectDocument
@@ -2229,10 +2233,10 @@ class PixelForgeEngineTest {
                 return h
             }
 
-            // 1. All 3 Outer Emboss styles render cleanly with independent pixel output and angle responsiveness
-            assertEquals(3, EmbossType.entries.size)
+            // 1. All 5 Photoshop Bevel & Emboss styles render cleanly with independent pixel output
+            assertEquals(5, EmbossStyleType.entries.size)
             val embossHashes = mutableSetOf<Long>()
-            EmbossType.entries.forEach { embossType ->
+            EmbossStyleType.entries.forEach { embossStyle ->
                 val layer = TextLayer(
                     text = "Aa",
                     fontId = repo.selectedFontId.value,
@@ -2241,10 +2245,17 @@ class PixelForgeEngineTest {
                     accent = LayerAccentStyle(
                         mode = LayerAccentMode.EMBOSS,
                         embossEnabled = true,
-                        embossType = embossType,
-                        embossDepth = 75f,
-                        embossAngleDeg = 135f,
-                        embossHighlightColorArgb = 0xFFFAF6F0L
+                        embossStyleType = embossStyle,
+                        embossTechnique = EmbossTechnique.SMOOTH,
+                        embossDepth = 160f,
+                        embossSizePx = 14f,
+                        embossAngleDeg = 120f,
+                        embossAltitudeDeg = 30f,
+                        embossContourEnabled = true,
+                        embossContourPreset = EmbossContourPreset.HALF_ROUND,
+                        embossTextureEnabled = true,
+                        embossTexturePattern = EmbossTexturePattern.CANVAS,
+                        embossHighlightColorArgb = 0xFFFFFFFFL
                     )
                 )
                 val bmp = android.graphics.Bitmap.createBitmap(240, 160, android.graphics.Bitmap.Config.ARGB_8888)
@@ -2252,13 +2263,13 @@ class PixelForgeEngineTest {
                 canvas.translate(120f, 80f)
                 renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
                 assertTrue(
-                    "Emboss $embossType must render pixels",
+                    "Bevel & Emboss $embossStyle must render pixels",
                     countOpaqueAndColored(bmp) > 40
                 )
                 embossHashes += bitmapHash(bmp)
                 bmp.recycle()
             }
-            assertEquals("Each Outer Emboss style must use distinct rendering", 3, embossHashes.size)
+            assertEquals("Each Bevel & Emboss style must use distinct rendering", 5, embossHashes.size)
 
             // 2. All 4 Shadow styles render cleanly with independent pixel output
             assertEquals(4, ShadowStyleType.entries.size)
@@ -2341,8 +2352,9 @@ class PixelForgeEngineTest {
                     shadowAngleDeg = 135f,
                     shadowColorArgb = 0xFF000000L,
                     embossEnabled = true,
-                    embossType = EmbossType.OUTER_EMBOSS_SOFT,
-                    embossDepth = 70f
+                    embossStyleType = EmbossStyleType.INNER_BEVEL,
+                    embossDepth = 120f,
+                    embossSizePx = 12f
                 )
             )
             val combinedBmp = android.graphics.Bitmap.createBitmap(280, 200, android.graphics.Bitmap.Config.ARGB_8888)
@@ -2352,12 +2364,24 @@ class PixelForgeEngineTest {
             assertTrue("Simultaneous multi-effect layer must render pixels", countOpaqueAndColored(combinedBmp) > 60)
             combinedBmp.recycle()
 
-            // 5. Raster LayerEffectsHelper applies Emboss / Shadow / Soft Glow without error
+            // 5. Raster LayerEffectsHelper applies Bevel & Emboss / Shadow / Soft Glow without error
             val src = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.WHITE)
             }
             listOf(
-                LayerAccentStyle(mode = LayerAccentMode.EMBOSS, embossEnabled = true, embossType = EmbossType.OUTER_EMBOSS_CLASSIC, embossDepth = 70f),
+                LayerAccentStyle(
+                    mode = LayerAccentMode.EMBOSS,
+                    embossEnabled = true,
+                    embossStyleType = EmbossStyleType.PILLOW_EMBOSS,
+                    embossTechnique = EmbossTechnique.CHISEL_SOFT,
+                    embossDirection = EmbossDirection.DOWN,
+                    embossDepth = 150f,
+                    embossSizePx = 12f,
+                    embossContourEnabled = true,
+                    embossContourPreset = EmbossContourPreset.RING,
+                    embossTextureEnabled = true,
+                    embossTexturePattern = EmbossTexturePattern.GRID
+                ),
                 LayerAccentStyle(mode = LayerAccentMode.SHADOW, shadowEnabled = true, shadowStyleType = ShadowStyleType.LONG_SHADOW, shadowIntensity = 75f),
                 LayerAccentStyle(mode = LayerAccentMode.GLOW, glowTabEnabled = true, glowStyleType = GlowStyleType.SOFT_GLOW, glowTabIntensity = 75f)
             ).forEach { accent ->

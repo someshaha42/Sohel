@@ -5,7 +5,6 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
-import com.example.data.ShadowRenderer
 import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
 import com.example.model.GroupLayer
@@ -186,8 +185,7 @@ object CombinedBoundsCalculator {
         return when (layer) {
             is GroupLayer -> {
                 if (!hasVisibleLeafDescendant(layer)) return WorldRect.EMPTY
-                val requiresOffscreen = !layer.effectiveCornerPin.isIdentity() ||
-                    !layer.transform3D.isIdentity() ||
+                val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     !layer.effectiveLiveCrop.isFull() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
@@ -253,7 +251,6 @@ object CombinedBoundsCalculator {
                         boxW = boxPx,
                         boxH = boxPx,
                         transform3D = layer.transform3D,
-                        cornerPin = layer.effectiveCornerPin,
                         liveCrop = layer.effectiveLiveCrop,
                         worldMatrix = layerMatrix
                     )
@@ -290,7 +287,6 @@ object CombinedBoundsCalculator {
                     boxW = drawW,
                     boxH = drawH,
                     transform3D = layer.transform3D,
-                    cornerPin = layer.effectiveCornerPin,
                     liveCrop = layer.effectiveLiveCrop,
                     worldMatrix = layerMatrix
                 )
@@ -331,7 +327,6 @@ object CombinedBoundsCalculator {
                     boxW = boxW,
                     boxH = boxH,
                     transform3D = layer.transform3D,
-                    cornerPin = layer.effectiveCornerPin,
                     liveCrop = layer.effectiveLiveCrop,
                     worldMatrix = layerMatrix
                 )
@@ -396,35 +391,6 @@ object CombinedBoundsCalculator {
                     val p = accent.bgPadding.coerceAtLeast(0f) * s + 6f
                     l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
                 }
-                LayerAccentMode.SHADOW -> {
-                    val sp = ShadowRenderer.computeDirectionalPadding(
-                        styleType = accent.shadowStyleType,
-                        intensity = accent.shadowIntensity,
-                        angleDeg = accent.shadowAngleDeg,
-                        contentHeightPx = 72f * s,
-                        effectScale = s
-                    )
-                    l = max(l, sp.left)
-                    r = max(r, sp.right)
-                    t = max(t, sp.top)
-                    b = max(b, sp.bottom)
-                }
-                LayerAccentMode.EMBOSS -> {
-                    val p = com.example.data.Emboss3DRenderer.computePadPx(
-                        embossType = accent.embossType,
-                        intensity = accent.embossDepth,
-                        effectScale = s
-                    )
-                    l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
-                }
-                LayerAccentMode.GLOW -> {
-                    val p = com.example.data.GlowRenderer.computeGlowPadPx(
-                        styleType = accent.glowStyleType,
-                        intensity = accent.glowTabIntensity,
-                        effectScale = s
-                    )
-                    l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
-                }
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceAtLeast(0f) * s
                     val blur = accent.threeDBlur.coerceAtLeast(0f) * s * 1.45f
@@ -463,30 +429,6 @@ object CombinedBoundsCalculator {
         val accent = layer.accent
         for (effectMode in accent.effectiveEnabledEffects()) {
             when (effectMode) {
-                LayerAccentMode.SHADOW -> {
-                    val sp = ShadowRenderer.computeDirectionalPadding(
-                        styleType = accent.shadowStyleType,
-                        intensity = accent.shadowIntensity,
-                        angleDeg = accent.shadowAngleDeg,
-                        contentHeightPx = effectiveFontSizePx * 1.25f,
-                        effectScale = scaleRatio
-                    )
-                    l = max(l, sp.left)
-                    r = max(r, sp.right)
-                    t = max(t, sp.top)
-                    b = max(b, sp.bottom)
-                }
-                LayerAccentMode.GLOW -> {
-                    val extraSym = com.example.data.GlowRenderer.computeGlowPadPx(
-                        styleType = accent.glowStyleType,
-                        intensity = accent.glowTabIntensity,
-                        effectScale = scaleRatio
-                    )
-                    l = max(l, extraSym)
-                    r = max(r, extraSym)
-                    t = max(t, extraSym)
-                    b = max(b, extraSym)
-                }
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceIn(0f, 160f) * scaleRatio
                     val rad = Math.toRadians(accent.threeDAngleDeg.toDouble())
@@ -508,13 +450,12 @@ object CombinedBoundsCalculator {
         boxW: Float,
         boxH: Float,
         transform3D: com.example.model.Layer3DTransform,
-        cornerPin: com.example.model.CornerPinOffsets,
         liveCrop: com.example.model.ImageCropRect,
         worldMatrix: Matrix
     ): WorldRect {
         val safeW = boxW.coerceAtLeast(1f)
         val safeH = boxH.coerceAtLeast(1f)
-        val hasWarp = !transform3D.isIdentity() || !cornerPin.isIdentity()
+        val hasWarp = !transform3D.isIdentity()
 
         val pts: FloatArray = if (!hasWarp) {
             floatArrayOf(
@@ -523,8 +464,8 @@ object CombinedBoundsCalculator {
                 localCenterRect.maxX, localCenterRect.maxY,
                 localCenterRect.minX, localCenterRect.maxY
             )
-        } else if (cornerPin.puppetPins.isEmpty()) {
-            // Map rect expressed in [0..boxW] x [0..boxH] through 3D & cornerPin, then shift back by (-boxW/2, -boxH/2)
+        } else {
+            // Map rect expressed in [0..boxW] x [0..boxH] through 3D, then shift back by (-boxW/2, -boxH/2)
             val quad = LayerTransformMatrix.mapQuadForRect(
                 left = localCenterRect.minX + safeW * 0.5f,
                 top = localCenterRect.minY + safeH * 0.5f,
@@ -532,55 +473,13 @@ object CombinedBoundsCalculator {
                 bottom = localCenterRect.maxY + safeH * 0.5f,
                 boxW = safeW,
                 boxH = safeH,
-                transform3D = transform3D,
-                cornerPin = cornerPin
+                transform3D = transform3D
             )
             for (i in 0 until 4) {
                 quad[i * 2] -= safeW * 0.5f
                 quad[i * 2 + 1] -= safeH * 0.5f
             }
             quad
-        } else {
-            val mesh = LayerTransformMatrix.buildWarpedMeshVerts(
-                cols = 10,
-                rows = 10,
-                boxW = safeW,
-                boxH = safeH,
-                transform3D = transform3D,
-                cornerPin = cornerPin
-            )
-            val cropBounds = if (!liveCrop.isFull()) {
-                val mb = LayerTransformMatrix.computeMeshBoundingBox(safeW, safeH, transform3D, cornerPin)
-                val lc = liveCrop.normalized()
-                val cl = mb.minX + lc.left * mb.width - safeW * 0.5f
-                val ct = mb.minY + lc.top * mb.height - safeH * 0.5f
-                val cr = mb.minX + lc.right * mb.width - safeW * 0.5f
-                val cb = mb.minY + lc.bottom * mb.height - safeH * 0.5f
-                floatArrayOf(cl, ct, cr, ct, cr, cb, cl, cb)
-            } else {
-                val padX = max(0f, max(-localCenterRect.minX - safeW * 0.5f, localCenterRect.maxX - safeW * 0.5f))
-                val padY = max(0f, max(-localCenterRect.minY - safeH * 0.5f, localCenterRect.maxY - safeH * 0.5f))
-                val shifted = FloatArray(mesh.size)
-                for (i in mesh.indices step 2) {
-                    shifted[i] = mesh[i] - safeW * 0.5f
-                    shifted[i + 1] = mesh[i + 1] - safeH * 0.5f
-                }
-                if (padX > 0f || padY > 0f) {
-                    var mx0 = Float.POSITIVE_INFINITY; var mx1 = Float.NEGATIVE_INFINITY
-                    var my0 = Float.POSITIVE_INFINITY; var my1 = Float.NEGATIVE_INFINITY
-                    for (i in shifted.indices step 2) {
-                        mx0 = min(mx0, shifted[i]); mx1 = max(mx1, shifted[i])
-                        my0 = min(my0, shifted[i + 1]); my1 = max(my1, shifted[i + 1])
-                    }
-                    floatArrayOf(
-                        mx0 - padX, my0 - padY,
-                        mx1 + padX, my0 - padY,
-                        mx1 + padX, my1 + padY,
-                        mx0 - padX, my1 + padY
-                    )
-                } else shifted
-            }
-            cropBounds
         }
 
         worldMatrix.mapPoints(pts)

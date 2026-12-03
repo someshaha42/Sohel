@@ -40,7 +40,11 @@ import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.model.CanvasDimensions
-import com.example.model.EmbossType
+import com.example.model.EmbossContourPreset
+import com.example.model.EmbossDirection
+import com.example.model.EmbossStyleType
+import com.example.model.EmbossTechnique
+import com.example.model.EmbossTexturePattern
 import com.example.model.GlowStyleType
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
@@ -1671,52 +1675,68 @@ class ComposeRegressionTest {
                 kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
         )
 
-        // 2. Emboss detail: Opacity ON/OFF + Apply + 3 Outer Emboss types + shared Intensity/Angle/Color controllers
+        // 2. Emboss detail: Full Photoshop Bevel & Emboss + Contour + Texture (mobile-friendly, no Type 1/2/3 cards)
         composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed().assertTextContains("Opacity ON")
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed().assertTextContains("Apply")
-        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_effect_preview").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_3d").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_soft").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_classic").assertDoesNotExist()
 
-        val emb3d = composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_3d").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val embSoft = composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_soft").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val embClassic = composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_classic").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        assertTrue(
-            "3 Outer Emboss cards must sit in a single row",
-            kotlin.math.abs(emb3d.positionInRoot.y - embSoft.positionInRoot.y) < 4f &&
-                kotlin.math.abs(emb3d.positionInRoot.y - embClassic.positionInRoot.y) < 4f
-        )
-        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_soft").performScrollTo().performClick()
+        // Sub-tab switcher: Bevel & Emboss | Contour | Texture
+        composeRule.onNodeWithTag("emboss_subtab_bevel_emboss").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_subtab_contour").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_subtab_texture").performScrollTo().assertIsDisplayed()
+
+        // Structure & Shading controls
+        composeRule.onNodeWithTag("emboss_style_outer_bevel").performScrollTo().performClick()
+        composeRule.onNodeWithTag("emboss_technique_chisel_hard").performScrollTo().performClick()
+        composeRule.onNodeWithTag("emboss_direction_down").performScrollTo().performClick()
+        composeRule.onNodeWithTag("emboss_depth_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_size_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_soften_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_light_dial").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_highlight_mode_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_highlight_color_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_shadow_mode_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_shadow_color_button").performScrollTo().assertIsDisplayed()
+
+        // Switch to Contour sub-tab & select a curve
+        composeRule.onNodeWithTag("emboss_subtab_contour").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(
-            EmbossType.OUTER_EMBOSS_SOFT,
-            vm.outlineDraftAccents.value[textId]?.embossType
-        )
+        composeRule.onNodeWithTag("emboss_contour_preset_ring").performScrollTo().performClick()
+        composeRule.onNodeWithTag("emboss_contour_range_slider").performScrollTo().assertIsDisplayed()
+
+        // Switch to Texture sub-tab & select a pattern
+        composeRule.onNodeWithTag("emboss_subtab_texture").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("emboss_texture_pattern_dots").performScrollTo().performClick()
+        composeRule.onNodeWithTag("emboss_texture_scale_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("emboss_texture_depth_slider").performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+
+        val draft = vm.outlineDraftAccents.value[textId]
+        assertEquals(EmbossStyleType.OUTER_BEVEL, draft?.embossStyleType)
+        assertEquals(EmbossTechnique.CHISEL_HARD, draft?.embossTechnique)
+        assertEquals(EmbossDirection.DOWN, draft?.embossDirection)
+        assertEquals(true, draft?.embossContourEnabled)
+        assertEquals(EmbossContourPreset.RING, draft?.embossContourPreset)
+        assertEquals(true, draft?.embossTextureEnabled)
+        assertEquals(EmbossTexturePattern.DOTS, draft?.embossTexturePattern)
         assertFalse(
             "Emboss change stays staged in draft until Apply",
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer)
                 .accent.isEffectActive(LayerAccentMode.EMBOSS)
         )
 
-        composeRule.onNodeWithTag("outline_emboss_intensity_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_angle_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_emboss_color_button").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("outline_emboss_depth_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_bevel_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_highlight_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_shadow_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_gloss_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_colormode_auto").assertDoesNotExist()
-
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(
-            EmbossType.OUTER_EMBOSS_SOFT,
-            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent.embossType
-        )
+        val appliedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertEquals(EmbossStyleType.OUTER_BEVEL, appliedAccent.embossStyleType)
+        assertEquals(EmbossTechnique.CHISEL_HARD, appliedAccent.embossTechnique)
+        assertEquals(EmbossContourPreset.RING, appliedAccent.embossContourPreset)
+        assertEquals(EmbossTexturePattern.DOTS, appliedAccent.embossTexturePattern)
 
         // 3. Shadow detail: Opacity ON/OFF, Apply, 4 styles (Drop, Long, Perspective, Soft), shared Intensity/Angle/Color controllers
         composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
@@ -2096,7 +2116,7 @@ class ComposeRegressionTest {
             "Re-entering Shadow must preserve user's OFF toggle",
             vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW)
         )
-        composeRule.onNodeWithTag("outline_shadow_distance_slider").performScrollTo().performTouchInput {
+        composeRule.onNodeWithTag("outline_shadow_intensity_slider").performScrollTo().performTouchInput {
             down(center)
             moveBy(Offset(80f, 0f))
             up()

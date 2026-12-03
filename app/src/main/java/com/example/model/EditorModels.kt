@@ -261,34 +261,6 @@ data class Layer3DTransform(
 }
 
 @Serializable
-data class PuppetPinPoint(
-    val id: String = UUID.randomUUID().toString(),
-    val anchorX: Float,
-    val anchorY: Float,
-    val dx: Float = 0f,
-    val dy: Float = 0f
-)
-
-@Serializable
-data class CornerPinOffsets(
-    val tlDx: Float = 0f,
-    val tlDy: Float = 0f,
-    val trDx: Float = 0f,
-    val trDy: Float = 0f,
-    val brDx: Float = 0f,
-    val brDy: Float = 0f,
-    val blDx: Float = 0f,
-    val blDy: Float = 0f,
-    val puppetPins: List<PuppetPinPoint> = emptyList()
-) {
-    fun hasCornerOffsets(): Boolean =
-        tlDx != 0f || tlDy != 0f || trDx != 0f || trDy != 0f ||
-            brDx != 0f || brDy != 0f || blDx != 0f || blDy != 0f
-
-    fun isIdentity(): Boolean = !hasCornerOffsets() && puppetPins.isEmpty()
-}
-
-@Serializable
 enum class LayerBlendMode(val label: String) {
     NORMAL("Normal"),
     MULTIPLY("Multiply"),
@@ -307,10 +279,7 @@ enum class LayerAccentMode(val label: String) {
     REVERSE_OUTLINE("Reverse Outline"),
     BACKGROUND("Background"),
     REVERSE_BACKGROUND("Reverse Background"),
-    SHADOW("Shadow"),
-    THREE_D("3D"),
-    EMBOSS("3D Emboss"),
-    GLOW("Glow")
+    THREE_D("3D")
 }
 
 @Serializable
@@ -323,41 +292,6 @@ enum class ThreeDStyleType(val label: String) {
 
 @Serializable
 enum class ThreeDColorMode(val label: String) {
-    AUTO("Auto"),
-    SOLID("Color"),
-    GRADIENT("Gradient")
-}
-
-@Serializable
-enum class EmbossType(val label: String) {
-    OUTER_EMBOSS_3D("Outer Emboss (3D)"),
-    OUTER_EMBOSS_SOFT("Outer Emboss (Soft)"),
-    OUTER_EMBOSS_CLASSIC("Outer Emboss (Classic)")
-}
-
-@Serializable
-enum class EmbossStyleType(val label: String) {
-    OUTER_EMBOSS("Outer Emboss"),
-    INNER_EMBOSS("Inner Emboss"),
-    OUTER_DEBOSS("Outer Deboss"),
-    INNER_DEBOSS("Inner Deboss")
-}
-
-@Serializable
-enum class ShadowStyleType(val label: String) {
-    DROP_SHADOW("Drop Shadow"),
-    LONG_SHADOW("Long Shadow"),
-    PERSPECTIVE_SHADOW("Perspective Shadow"),
-    SOFT_SHADOW("Soft Shadow")
-}
-
-@Serializable
-enum class GlowStyleType(val label: String) {
-    SOFT_GLOW("Soft Glow")
-}
-
-@Serializable
-enum class ShadowColorMode(val label: String) {
     AUTO("Auto"),
     SOLID("Color"),
     GRADIENT("Gradient")
@@ -379,9 +313,6 @@ data class LayerAccentStyle(
     val outlineEnabled: Boolean = true,
     val bgEnabled: Boolean = true,
     val threeDEnabled: Boolean = true,
-    val embossEnabled: Boolean = true,
-    val shadowEnabled: Boolean = true,
-    val glowTabEnabled: Boolean = true,
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
     val accentOpacity: Float = 1f,
@@ -391,23 +322,6 @@ data class LayerAccentStyle(
     val bgPaddingRight: Float? = null,
     val bgPaddingTop: Float? = null,
     val bgPaddingBottom: Float? = null,
-    val shadowBlur: Float = 12f,
-    val shadowDistance: Float = 55f,
-    val shadowSpread: Float = 0f,
-    val shadowStyleType: ShadowStyleType = ShadowStyleType.DROP_SHADOW,
-    val shadowColorMode: ShadowColorMode = ShadowColorMode.SOLID,
-    val shadowAngleDeg: Float = 135f,
-    val shadowIntensity: Float = 70f,
-    val shadowOpacity: Float = 0.85f,
-    val shadowColorArgb: Long = 0xFF000000L,
-    val shadowGradientEndArgb: Long = 0xFF00E5FFL,
-    val shadowGlowEnabled: Boolean = false,
-    val shadowGlowColorMode: ShadowColorMode = ShadowColorMode.AUTO,
-    val shadowGlowColorArgb: Long = 0xFF00E5FFL,
-    val shadowGlowGradientEndArgb: Long = 0xFFFF2EE6L,
-    val shadowGlowSize: Float = 22f,
-    val shadowGlowSpread: Float = 0.45f,
-    val shadowPerspective: Float = 0.55f,
     val threeDType: ThreeDStyleType = ThreeDStyleType.EXTRUDE,
     val threeDColorMode: ThreeDColorMode = ThreeDColorMode.SOLID,
     val threeDDepth: Float = 20f,
@@ -419,29 +333,7 @@ data class LayerAccentStyle(
     val threeDBlur: Float = 0f,
     val threeDPerspective: Float = 0.40f,
     val threeDRimWidth: Float = 0f,
-    val threeDRimColorArgb: Long = 0xFF000000L,
-    val embossType: EmbossType = EmbossType.OUTER_EMBOSS_3D,
-    val embossStyleType: EmbossStyleType = EmbossStyleType.OUTER_EMBOSS,
-    val embossColorMode: ShadowColorMode = ShadowColorMode.SOLID,
-    val embossAngleDeg: Float = 135f,
-    val embossDepth: Float = 70f,
-    val embossBevel: Float = 55f,
-    val embossSmoothness: Float = 4f,
-    val embossHighlightColorArgb: Long = 0xFFFAF6F0L,
-    val embossHighlightIntensity: Float = 0.78f,
-    val embossShadowColorArgb: Long = 0xFF000000L,
-    val embossShadowIntensity: Float = 0.72f,
-    val embossGloss: Float = 0.68f,
-    val embossContrast: Float = 0.80f,
-    val glowStyleType: GlowStyleType = GlowStyleType.SOFT_GLOW,
-    val glowTabColorMode: ShadowColorMode = ShadowColorMode.SOLID,
-    val glowTabColorArgb: Long = 0xFF1E6BFFL,
-    val glowTabGradientEndArgb: Long = 0xFF00E5FFL,
-    val glowTabIntensity: Float = 70f,
-    val glowAngleDeg: Float = 180f,
-    val glowTabBlur: Float = 18f,
-    val glowTabSpread: Float = 25f,
-    val glowTabOpacity: Float = 1f
+    val threeDRimColorArgb: Long = 0xFF000000L
 ) {
     val effectiveBgPaddingLeft: Float get() = bgPaddingLeft ?: bgPadding
     val effectiveBgPaddingRight: Float get() = bgPaddingRight ?: bgPadding
@@ -459,9 +351,6 @@ data class LayerAccentStyle(
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> outlineEnabled
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> bgEnabled
         LayerAccentMode.THREE_D -> threeDEnabled
-        LayerAccentMode.EMBOSS -> embossEnabled
-        LayerAccentMode.SHADOW -> shadowEnabled
-        LayerAccentMode.GLOW -> glowTabEnabled
     }
 
     /**
@@ -495,9 +384,6 @@ data class LayerAccentStyle(
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> copy(outlineEnabled = enabled)
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> copy(bgEnabled = enabled)
         LayerAccentMode.THREE_D -> copy(threeDEnabled = enabled)
-        LayerAccentMode.EMBOSS -> copy(embossEnabled = enabled)
-        LayerAccentMode.SHADOW -> copy(shadowEnabled = enabled)
-        LayerAccentMode.GLOW -> copy(glowTabEnabled = enabled)
     }
 
     fun withEffectEnabled(target: LayerAccentMode, enabled: Boolean): LayerAccentStyle {
@@ -583,51 +469,6 @@ data class LayerAccentStyle(
                 threeDPerspective = source.threeDPerspective,
                 threeDRimWidth = source.threeDRimWidth,
                 threeDRimColorArgb = source.threeDRimColorArgb
-            )
-            LayerAccentMode.EMBOSS -> copy(
-                embossType = source.embossType,
-                embossStyleType = source.embossStyleType,
-                embossColorMode = source.embossColorMode,
-                embossAngleDeg = source.embossAngleDeg,
-                embossDepth = source.embossDepth,
-                embossBevel = source.embossBevel,
-                embossSmoothness = source.embossSmoothness,
-                embossHighlightColorArgb = source.embossHighlightColorArgb,
-                embossHighlightIntensity = source.embossHighlightIntensity,
-                embossShadowColorArgb = source.embossShadowColorArgb,
-                embossShadowIntensity = source.embossShadowIntensity,
-                embossGloss = source.embossGloss,
-                embossContrast = source.embossContrast
-            )
-            LayerAccentMode.SHADOW -> copy(
-                shadowBlur = source.shadowBlur,
-                shadowDistance = source.shadowDistance,
-                shadowSpread = source.shadowSpread,
-                shadowStyleType = source.shadowStyleType,
-                shadowColorMode = source.shadowColorMode,
-                shadowAngleDeg = source.shadowAngleDeg,
-                shadowIntensity = source.shadowIntensity,
-                shadowOpacity = source.shadowOpacity,
-                shadowColorArgb = source.shadowColorArgb,
-                shadowGradientEndArgb = source.shadowGradientEndArgb,
-                shadowGlowEnabled = source.shadowGlowEnabled,
-                shadowGlowColorMode = source.shadowGlowColorMode,
-                shadowGlowColorArgb = source.shadowGlowColorArgb,
-                shadowGlowGradientEndArgb = source.shadowGlowGradientEndArgb,
-                shadowGlowSize = source.shadowGlowSize,
-                shadowGlowSpread = source.shadowGlowSpread,
-                shadowPerspective = source.shadowPerspective
-            )
-            LayerAccentMode.GLOW -> copy(
-                glowStyleType = source.glowStyleType,
-                glowTabColorMode = source.glowTabColorMode,
-                glowTabColorArgb = source.glowTabColorArgb,
-                glowTabGradientEndArgb = source.glowTabGradientEndArgb,
-                glowTabIntensity = source.glowTabIntensity,
-                glowAngleDeg = source.glowAngleDeg,
-                glowTabBlur = source.glowTabBlur,
-                glowTabSpread = source.glowTabSpread,
-                glowTabOpacity = source.glowTabOpacity
             )
             else -> this
         }
@@ -803,7 +644,6 @@ sealed interface EditorLayer {
     val visible: Boolean
     val locked: Boolean
     val transform3D: Layer3DTransform
-    val cornerPin: CornerPinOffsets
     val crop: ImageCropRect
     val cropShape: ImageCropShape
     val liveCrop: ImageCropRect
@@ -811,14 +651,10 @@ sealed interface EditorLayer {
     val fillStyle: LayerFillStyle
     val effectStyle: LayerEffectStyle
     val cropEnabled: Boolean
-    val cornerPinEnabled: Boolean
     val fitSnapshot: CanvasFitSnapshot?
 
     val effectiveLiveCrop: ImageCropRect
         get() = if (cropEnabled) liveCrop else ImageCropRect()
-
-    val effectiveCornerPin: CornerPinOffsets
-        get() = if (cornerPinEnabled) cornerPin else CornerPinOffsets()
 
     fun withBaseTransform(
         offsetXNorm: Float = this.offsetXNorm,
@@ -835,8 +671,7 @@ sealed interface EditorLayer {
     ): EditorLayer
 
     fun withExtraTransforms(
-        transform3D: Layer3DTransform = this.transform3D,
-        cornerPin: CornerPinOffsets = this.cornerPin
+        transform3D: Layer3DTransform = this.transform3D
     ): EditorLayer
 
     fun withUniversalCrop(
@@ -856,7 +691,6 @@ sealed interface EditorLayer {
 
     fun withEffectToggles(
         cropEnabled: Boolean = this.cropEnabled,
-        cornerPinEnabled: Boolean = this.cornerPinEnabled,
         fitSnapshot: CanvasFitSnapshot? = this.fitSnapshot
     ): EditorLayer
 }
@@ -885,13 +719,11 @@ data class ImageLayer(
     override val visible: Boolean = true,
     override val locked: Boolean = false,
     override val transform3D: Layer3DTransform = Layer3DTransform(),
-    override val cornerPin: CornerPinOffsets = CornerPinOffsets(),
     override val liveCrop: ImageCropRect = ImageCropRect(),
     override val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     override val fillStyle: LayerFillStyle = LayerFillStyle(),
     override val effectStyle: LayerEffectStyle = LayerEffectStyle(),
     override val cropEnabled: Boolean = true,
-    override val cornerPinEnabled: Boolean = true,
     override val fitSnapshot: CanvasFitSnapshot? = null
 ) : EditorLayer {
     override fun withBaseTransform(
@@ -921,9 +753,8 @@ data class ImageLayer(
     )
 
     override fun withExtraTransforms(
-        transform3D: Layer3DTransform,
-        cornerPin: CornerPinOffsets
-    ) = copy(transform3D = transform3D, cornerPin = cornerPin)
+        transform3D: Layer3DTransform
+    ) = copy(transform3D = transform3D)
 
     override fun withUniversalCrop(crop: ImageCropRect, cropShape: ImageCropShape) =
         copy(crop = crop, cropShape = cropShape)
@@ -939,11 +770,9 @@ data class ImageLayer(
 
     override fun withEffectToggles(
         cropEnabled: Boolean,
-        cornerPinEnabled: Boolean,
         fitSnapshot: CanvasFitSnapshot?
     ) = copy(
         cropEnabled = cropEnabled,
-        cornerPinEnabled = cornerPinEnabled,
         fitSnapshot = fitSnapshot
     )
 }
@@ -992,14 +821,12 @@ data class TextLayer(
     override val visible: Boolean = true,
     override val locked: Boolean = false,
     override val transform3D: Layer3DTransform = Layer3DTransform(),
-    override val cornerPin: CornerPinOffsets = CornerPinOffsets(),
     override val crop: ImageCropRect = ImageCropRect(),
     override val cropShape: ImageCropShape = ImageCropShape.RECTANGLE,
     override val liveCrop: ImageCropRect = ImageCropRect(),
     override val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     override val fillStyle: LayerFillStyle = LayerFillStyle(),
     override val cropEnabled: Boolean = true,
-    override val cornerPinEnabled: Boolean = true,
     override val fitSnapshot: CanvasFitSnapshot? = null
 ) : EditorLayer {
     val effectiveLetterSpacing: Float
@@ -1047,9 +874,8 @@ data class TextLayer(
     )
 
     override fun withExtraTransforms(
-        transform3D: Layer3DTransform,
-        cornerPin: CornerPinOffsets
-    ) = copy(transform3D = transform3D, cornerPin = cornerPin)
+        transform3D: Layer3DTransform
+    ) = copy(transform3D = transform3D)
 
     override fun withUniversalCrop(crop: ImageCropRect, cropShape: ImageCropShape) =
         copy(crop = crop, cropShape = cropShape)
@@ -1076,11 +902,9 @@ data class TextLayer(
 
     override fun withEffectToggles(
         cropEnabled: Boolean,
-        cornerPinEnabled: Boolean,
         fitSnapshot: CanvasFitSnapshot?
     ) = copy(
         cropEnabled = cropEnabled,
-        cornerPinEnabled = cornerPinEnabled,
         fitSnapshot = fitSnapshot
     )
 
@@ -1106,7 +930,6 @@ data class GroupLayer(
     override val visible: Boolean = true,
     override val locked: Boolean = false,
     override val transform3D: Layer3DTransform = Layer3DTransform(),
-    override val cornerPin: CornerPinOffsets = CornerPinOffsets(),
     override val crop: ImageCropRect = ImageCropRect(),
     override val cropShape: ImageCropShape = ImageCropShape.RECTANGLE,
     override val liveCrop: ImageCropRect = ImageCropRect(),
@@ -1114,7 +937,6 @@ data class GroupLayer(
     override val fillStyle: LayerFillStyle = LayerFillStyle(),
     override val effectStyle: LayerEffectStyle = LayerEffectStyle(),
     override val cropEnabled: Boolean = true,
-    override val cornerPinEnabled: Boolean = true,
     override val fitSnapshot: CanvasFitSnapshot? = null
 ) : EditorLayer {
     override fun withBaseTransform(
@@ -1144,9 +966,8 @@ data class GroupLayer(
     )
 
     override fun withExtraTransforms(
-        transform3D: Layer3DTransform,
-        cornerPin: CornerPinOffsets
-    ) = copy(transform3D = transform3D, cornerPin = cornerPin)
+        transform3D: Layer3DTransform
+    ) = copy(transform3D = transform3D)
 
     override fun withUniversalCrop(crop: ImageCropRect, cropShape: ImageCropShape) =
         copy(crop = crop, cropShape = cropShape)
@@ -1162,11 +983,9 @@ data class GroupLayer(
 
     override fun withEffectToggles(
         cropEnabled: Boolean,
-        cornerPinEnabled: Boolean,
         fitSnapshot: CanvasFitSnapshot?
     ) = copy(
         cropEnabled = cropEnabled,
-        cornerPinEnabled = cornerPinEnabled,
         fitSnapshot = fitSnapshot
     )
 }
