@@ -977,6 +977,8 @@ class KotlinExportEngine(private val context: Context) {
                                             layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
                                         LayerAccentMode.THREE_D ->
                                             layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
+                                        LayerAccentMode.SHADOW ->
+                                            layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
                                         LayerAccentMode.NONE -> 0f
                                     }
                                     maxRawBleed = maxOf(maxRawBleed, rawBleed)

@@ -209,6 +209,8 @@ object LayerEffectsHelper {
                         accentBgPadPx.coerceAtLeast(0f) + 8f
                     LayerAccentMode.THREE_D ->
                         (accent.threeDDepth.coerceAtLeast(0f) + accent.threeDBlur.coerceAtLeast(0f) * 1.45f + 8f) * effectScale
+                    LayerAccentMode.SHADOW ->
+                        (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 8f) * effectScale
                     LayerAccentMode.NONE -> 0f
                 }
                 accentPad = maxOf(accentPad, p)
@@ -387,6 +389,62 @@ object LayerEffectsHelper {
                     val corner = (accent.bgCornerRadius * effectScale).coerceIn(0f, min(bgRect.width(), bgRect.height()) * 0.5f)
                     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColorInt }
                     canvas.drawRoundRect(bgRect, corner, corner, bgPaint)
+                }
+
+                // 1b) Omnidirectional Soft Flat Shadow (centered behind 3D/Outline/Foreground)
+                if (LayerAccentMode.SHADOW in activeEffects) {
+                    val shColorInt = accent.shadowColorArgb.toInt()
+                    val shAlpha = Color.alpha(shColorInt)
+                    if (shAlpha > 0) {
+                        val thicknessPx = (accent.shadowThickness.coerceIn(0f, 40f) * effectScale).coerceIn(0f, 200f)
+                        val distancePx = (accent.shadowDistance.coerceIn(0f, 60f) * effectScale).coerceIn(0f, 240f)
+                        val outerBlurPx = (distancePx * 0.85f + 1.2f * effectScale).coerceIn(0.8f, 120f)
+                        val outerSpreadPx = (thicknessPx + distancePx * 0.22f).coerceIn(0f, 220f)
+
+                        fun drawDilatedSoftShadow(spread: Float, blur: Float, alphaVal: Int) {
+                            val shPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                color = shColorInt
+                                alpha = alphaVal
+                                colorFilter = PorterDuffColorFilter(shColorInt, PorterDuff.Mode.SRC_IN)
+                                maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+                            }
+                            if (spread > 0.75f) {
+                                val expandInt = ceil(spread).roundToInt().coerceIn(1, maxAllowedPad.coerceAtLeast(1).coerceAtMost(240))
+                                val dilatedW = (w + expandInt * 2).coerceIn(1, safeMaxDim)
+                                val dilatedH = (h + expandInt * 2).coerceIn(1, safeMaxDim)
+                                val dilatedMask = Bitmap.createBitmap(dilatedW, dilatedH, Bitmap.Config.ALPHA_8)
+                                val dc = Canvas(dilatedMask)
+                                val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                                val ringSteps = 16
+                                for (i in 0 until ringSteps) {
+                                    val angle = (2.0 * Math.PI * i) / ringSteps
+                                    val ox = (Math.cos(angle) * spread).toFloat()
+                                    val oy = (Math.sin(angle) * spread).toFloat()
+                                    dc.drawBitmap(alphaMask, expandInt + ox, expandInt + oy, stampPaint)
+                                }
+                                if (spread > 5f) {
+                                    val midR = spread * 0.55f
+                                    for (i in 0 until 8) {
+                                        val angle = (2.0 * Math.PI * i) / 8.0
+                                        val ox = (Math.cos(angle) * midR).toFloat()
+                                        val oy = (Math.sin(angle) * midR).toFloat()
+                                        dc.drawBitmap(alphaMask, expandInt + ox, expandInt + oy, stampPaint)
+                                    }
+                                }
+                                dc.drawBitmap(alphaMask, expandInt.toFloat(), expandInt.toFloat(), stampPaint)
+                                canvas.drawBitmap(dilatedMask, nomLeft - expandInt, nomTop - expandInt, shPaint)
+                                dilatedMask.recycle()
+                            } else {
+                                canvas.drawBitmap(alphaMask, nomLeft, nomTop, shPaint)
+                            }
+                        }
+
+                        drawDilatedSoftShadow(outerSpreadPx, outerBlurPx, shAlpha)
+                        if (distancePx > 4f * effectScale) {
+                            val innerBlurPx = (distancePx * 0.36f + 1.0f * effectScale).coerceIn(0.8f, 60f)
+                            drawDilatedSoftShadow(thicknessPx, innerBlurPx, (shAlpha * 0.62f).roundToInt().coerceIn(0, 255))
+                        }
+                    }
                 }
 
                 // 2) 3D Extrusion

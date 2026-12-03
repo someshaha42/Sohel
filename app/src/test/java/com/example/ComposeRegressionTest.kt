@@ -65,6 +65,7 @@ import com.example.ui.theme.PixelForgeTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -505,9 +506,12 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
 
-        // Tapping empty open canvas background (clear of TopBar, BottomDock, and centered layer) closes non-Corner-Pin open tab (Color -> NONE)
+        // Tapping empty open canvas background (clear of TopBar, BottomDock/Drawer, and centered layer) closes non-Corner-Pin open tab (Color -> NONE)
+        val colorDrawerTopPx = with(composeRule.density) {
+            composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().top.toPx()
+        }
         composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
-            click(Offset(width * 0.08f, height * 0.50f))
+            click(Offset(width * 0.08f, (colorDrawerTopPx - 12f).coerceAtLeast(height * 0.28f)))
         }
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
@@ -560,10 +564,12 @@ class ComposeRegressionTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_position").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("bottom_tool_pager").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_pager_dot_0").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_pager_dot_1").assertIsDisplayed()
+        // Text mode has 6 bottom tools -> fits in single 2x4 (8-slot) page without pagination
+        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_pager_dot_1").assertDoesNotExist()
     }
 
     @Test
@@ -634,21 +640,23 @@ class ComposeRegressionTest {
         // Confirming empty/already-committed state keeps 1 layer
         assertEquals(1, vm.document.value.layers.size)
 
-        // 3. Sticky Layers Drawer stays open when tapping empty canvas area
+        // 3. Single tap outside Layers Drawer exits Layer Mode cleanly while keeping selected layer selected
         composeRule.onNodeWithTag("top_zoom_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_layers_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("layers_side_drawer").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
+        val firstLayerId = vm.document.value.layers.first().id
+        composeRule.onNodeWithTag("drawer_layer_row_$firstLayerId").performClick()
+        composeRule.waitForIdle()
+        val selectedIdBeforeExit = vm.document.value.selectedLayerId
+        assertEquals(firstLayerId, selectedIdBeforeExit)
+        composeRule.onNodeWithTag("layers_drawer_outside_scrim").performTouchInput {
             click(Offset(width * 0.08f, height * 0.45f))
         }
         composeRule.waitForIdle()
-        assertTrue("Layers drawer remains sticky across empty taps", vm.showLayersDrawer.value)
-        composeRule.onNodeWithTag("layers_side_drawer").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Close Layers").performClick()
-        composeRule.waitForIdle()
-        assertFalse(vm.showLayersDrawer.value)
+        assertFalse("Single tap outside must exit Layer Mode immediately", vm.showLayersDrawer.value)
+        assertEquals("Selected object must remain selected after exiting Layer Mode", selectedIdBeforeExit, vm.document.value.selectedLayerId)
     }
 
     @Test
@@ -1100,18 +1108,17 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 3D tab & 3D panel are completely removed
+        // Position is permanent in Top Bar beside Crop; 3D tab & 3D panel are completely removed
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_position").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
         composeRule.onNodeWithTag("three_d_floating_panel").assertDoesNotExist()
 
-        // Text options keep Font/Color/Format/Outline on page 1, Spacing/Texture on page 2 (4-per-row dock), and remove Line Space & Position
+        // Text options show all 6 tools (Font, Color, Format, Outline, Spacing, Texture) in 2x4 (8-slot) dock on page 1
         composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_pager_dot_1").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_line_spacing").assertDoesNotExist()
@@ -1119,7 +1126,7 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun outlineTabExcludesNoneAndShadowAndFontTabFloatsWithMultiplePreviewOnlyRows() {
+    fun outlineTabExposesShadowAndFontTabFloatsWithMultiplePreviewOnlyRows() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         vm.addTextLayer("FONT & OUTLINE")
@@ -1138,14 +1145,14 @@ class ComposeRegressionTest {
 
         val canvasAtRest = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
 
-        // 1. Outline tab shows Outline, Background, and 3D (None, Emboss, Shadow excluded)
+        // 1. Outline tab shows Outline, Background, 3D, and Shadow (None & Emboss excluded)
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_emboss").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_stacked_tab_shadow").assertDoesNotExist()
         val canvasDuringOutline = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
@@ -1496,15 +1503,17 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Row 1 card grid displays Outline, Background, and 3D
+        // 1. 2x2 card grid displays Row 1: Outline + Background, Row 2: 3D + Shadow
         val outlineNode = composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().fetchSemanticsNode()
         val bgNode = composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed().fetchSemanticsNode()
         val threeDNode = composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().fetchSemanticsNode()
+        val shadowNode = composeRule.onNodeWithTag("outline_mode_card_shadow").assertIsDisplayed().fetchSemanticsNode()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
         assertTrue(
-            "Row 1 cards must share the first row",
+            "Row 1 cards (Outline, Background) and Row 2 cards (3D, Shadow) must form a 2x2 grid",
             kotlin.math.abs(outlineNode.positionInRoot.y - bgNode.positionInRoot.y) < 4f &&
-                kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
+                kotlin.math.abs(threeDNode.positionInRoot.y - shadowNode.positionInRoot.y) < 4f &&
+                threeDNode.positionInRoot.y > outlineNode.positionInRoot.y + 8f
         )
 
         // 2. Opening 3D defaults to AUTO shadow color mode & stays staged until Apply
@@ -1704,13 +1713,11 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(1f, StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!.fillStyle.fillMediaScale, 0.01f)
 
-        // 2. Select Text layer -> page 2 bottom_tool_texture visible for Text too & applies texture
+        // 2. Select Text layer -> bottom_tool_texture visible on Page 1 (8-slot dock) & applies texture
         composeRule.runOnUiThread {
             vm.closeToolDrawer()
             vm.selectLayer(textId)
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bottom_pager_dot_1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed().performClick()
         composeRule.runOnUiThread { vm.applyFillMediaFromUri(Uri.fromFile(texFile)) }
@@ -1885,35 +1892,35 @@ class ComposeRegressionTest {
         assertEquals("Selection box width must not grow when Outline/BG/3D increase", initialW, effectW, 1.5f)
         assertEquals("Selection box height must not grow when Outline/BG/3D increase", initialH, effectH, 1.5f)
 
-        // 4. Format tab Flip V toggles flipVertical cleanly on TextLayer
+        // 4. Position tab (permanent in Top Bar) exposes Flip H/Flip V/Fit/Fill and toggles flipVertical cleanly; Format excludes them
         composeRule.onNodeWithTag("bottom_tool_format").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("format_flip_v_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("format_flip_v_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("top_tool_position").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("position_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("position_flip_v_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue((StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).flipVertical)
-        composeRule.onNodeWithTag("format_flip_v_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("position_flip_v_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse((StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).flipVertical)
         composeRule.runOnUiThread { vm.closeToolDrawer() }
         composeRule.waitForIdle()
 
-        // 5. Bottom dock caps at 4 icons per page and supports looping swipe in both directions
+        // 5. Bottom dock shows all 6 Text tools in a 2x4 (8-slot) layout on Page 1
         composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
-        // Swiping right from Page 0 loops back to Page 1 (Spacing + Texture)
-        composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeRight() }
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
-        // Swiping right again wraps cleanly back to Page 0 (Font + Outline)
-        composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeRight() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_position").assertDoesNotExist()
     }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun photoModeExposesFormatAndOutlineTabsAndSupportsPhoto3D() {
+    fun photoModeExcludesFormatAndBottomPositionWhileExposingTopPositionAndOutlineShadowAnd3D() {
         val ctx = ApplicationProvider.getApplicationContext<Application>()
         val imgFile = java.io.File(ctx.cacheDir, "photo_format_outline_test.png")
         Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).also { bmp ->
@@ -1943,23 +1950,93 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // Swipe Page 0 -> Page 1 in Photo dock to access Format & Outline
-        composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeLeft() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("format_tool_panel").assertIsDisplayed()
+        // Photo dock removes Format & Position and shows Color, Adjust, Texture, Outline
+        composeRule.onNodeWithTag("bottom_tool_format").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_position").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_adjust").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
 
+        // Top Position tab works on Photo with Flip/Fit/Fill
+        composeRule.onNodeWithTag("top_tool_position").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("position_flip_h_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!.flipHorizontal)
+
+        // Outline Shadow exposes ONLY Thickness, Distance, and separate Color (no 3D/angle/direction)
         composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_shadow_thickness_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_distance_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_shadow_color_swatch_2").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_3d_angle_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // And Outline 3D also applies simultaneously
         composeRule.onNodeWithTag("outline_mode_card_three_d").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         val applied = StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!
+        assertTrue("Photo layer must retain active Shadow effect after Apply", applied.effectStyle.accent.isEffectActive(LayerAccentMode.SHADOW))
         assertTrue("Photo layer must retain active 3D effect after Apply", applied.effectStyle.accent.isEffectActive(LayerAccentMode.THREE_D))
+    }
+
+    @Test
+    fun layerModeSingleBackAndSingleOutsideTapExitAndPreservePopupLayerSelection() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        val firstId = vm.addTextLayer("First Layer")!!
+        val secondId = vm.addTextLayer("Second Layer")!!
+
+        var backDispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        composeRule.setContent {
+            backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open Layer Mode -> tap first layer (which opens its option popup) -> press Back ONCE
+        composeRule.onNodeWithTag("top_layers_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_layer_row_$firstId").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_layer_options_popup_$firstId").assertExists()
+
+        // Single Back press exits Layer Mode immediately AND keeps firstId selected!
+        composeRule.runOnUiThread {
+            backDispatcher!!.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertFalse("Single Back press must exit Layer Mode even with popup open", vm.showLayersDrawer.value)
+        assertEquals("Selected layer must stay selected after exiting Layer Mode", firstId, vm.document.value.selectedLayerId)
+
+        // Open Layer Mode again -> tap second layer -> single outside tap exits & keeps secondId selected
+        composeRule.onNodeWithTag("top_layers_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_layer_row_$secondId").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("layers_drawer_outside_scrim").performTouchInput {
+            click(Offset(width * 0.08f, height * 0.45f))
+        }
+        composeRule.waitForIdle()
+        assertFalse("Single outside tap must exit Layer Mode", vm.showLayersDrawer.value)
+        assertEquals("Layer selected inside Layer Mode must remain selected", secondId, vm.document.value.selectedLayerId)
     }
 }
 

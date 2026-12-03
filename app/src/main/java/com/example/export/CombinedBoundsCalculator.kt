@@ -402,6 +402,10 @@ object CombinedBoundsCalculator {
                     t = max(t, (-dy).coerceAtLeast(0f) + blur + 4f)
                     b = max(b, dy.coerceAtLeast(0f) + blur + 4f)
                 }
+                LayerAccentMode.SHADOW -> {
+                    val p = (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 8f) * s
+                    l = max(l, p); t = max(t, p); r = max(r, p); b = max(b, p)
+                }
                 LayerAccentMode.NONE -> Unit
             }
         }

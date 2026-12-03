@@ -599,6 +599,36 @@ fun FilterToolPanel(
                                     modifier = Modifier.testTag("accent_3d_depth_slider")
                                 )
                             }
+                            LayerAccentMode.SHADOW -> {
+                                InfiniteSlider(
+                                    value = currentAccent.shadowThickness.coerceIn(0f, 40f),
+                                    onValueChange = { t ->
+                                        onUpdateEffectStyleTransient { prev ->
+                                            prev.copy(accent = prev.accent.copy(shadowThickness = t))
+                                        }
+                                    },
+                                    onValueChangeFinished = onEndTransaction,
+                                    label = "Thickness",
+                                    minValue = 0f,
+                                    maxValue = 40f,
+                                    sensitivityPerFullSwipe = 40f,
+                                    modifier = Modifier.testTag("accent_shadow_thickness_slider")
+                                )
+                                InfiniteSlider(
+                                    value = currentAccent.shadowDistance.coerceIn(0f, 60f),
+                                    onValueChange = { d ->
+                                        onUpdateEffectStyleTransient { prev ->
+                                            prev.copy(accent = prev.accent.copy(shadowDistance = d))
+                                        }
+                                    },
+                                    onValueChangeFinished = onEndTransaction,
+                                    label = "Distance",
+                                    minValue = 0f,
+                                    maxValue = 60f,
+                                    sensitivityPerFullSwipe = 60f,
+                                    modifier = Modifier.testTag("accent_shadow_distance_slider")
+                                )
+                            }
                             LayerAccentMode.NONE -> Unit
                         }
 
@@ -719,6 +749,13 @@ private fun defaultAccentForMode(mode: LayerAccentMode): LayerAccentStyle {
             threeDAngleDeg = 52f,
             threeDDarken = 0.25f,
             threeDColorArgb = 0xFF1A1A1AL
+        )
+        LayerAccentMode.SHADOW -> LayerAccentStyle(
+            mode = LayerAccentMode.SHADOW,
+            shadowEnabled = true,
+            shadowColorArgb = 0xFF000000L,
+            shadowThickness = 8f,
+            shadowDistance = 14f
         )
     }
 }
@@ -896,6 +933,23 @@ private fun AccentPresetCard(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFFF6D1F)
+                    )
+                }
+            }
+            LayerAccentMode.SHADOW -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Shadow",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            shadow = androidx.compose.ui.graphics.Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = androidx.compose.ui.geometry.Offset.Zero,
+                                blurRadius = 10f
+                            )
+                        )
                     )
                 }
             }

@@ -301,6 +301,7 @@ fun LayersSideDrawer(
     onSelectLayerTexture: (String) -> Unit = {},
     onToggleLayerTextureVisibility: (String) -> Unit = {},
     onClearLayerTexture: (String) -> Unit = {},
+    isDrawerOpen: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val displayLayers = remember(layers) { layers.reversed() }
@@ -308,6 +309,12 @@ fun LayersSideDrawer(
     var popupLayerId by remember { mutableStateOf<String?>(null) }
     var isMergeCheckMode by remember { mutableStateOf(false) }
     var mergeCheckedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(isDrawerOpen) {
+        if (!isDrawerOpen) {
+            popupLayerId = null
+        }
+    }
 
     LaunchedEffect(layers) {
         val topIds = layers.map { it.id }.toSet()
@@ -330,7 +337,7 @@ fun LayersSideDrawer(
             .fillMaxHeight()
             .fillMaxWidth(0.58f)
             .glassSurface(shape = drawerShape, strong = true)
-            .pointerInput(Unit) { detectTapGestures { } }
+            .pointerInput(Unit) { detectTapGestures { popupLayerId = null } }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { drawerDragX = 0f },
@@ -892,7 +899,11 @@ private fun DrawerLayerRow(
                 alignment = Alignment.CenterStart,
                 offset = IntOffset(popupOffsetX, 0),
                 onDismissRequest = onDismissActionPopup,
-                properties = PopupProperties(focusable = true)
+                properties = PopupProperties(
+                    focusable = false,
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false
+                )
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -3241,13 +3252,18 @@ fun RotateTransformPanel(
 @Composable
 fun PositionToolPanel(
     selectedLayer: EditorLayer?,
-    onAlign: (CanvasAlignAction) -> Unit
+    onAlign: (CanvasAlignAction) -> Unit,
+    onFlipHorizontal: (String) -> Unit = {},
+    onFlipVertical: (String) -> Unit = {},
+    onFitToCanvas: () -> Unit = {},
+    onFillCanvas: () -> Unit = {}
 ) {
     val enabled = selectedLayer != null && !selectedLayer.locked
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .testTag("position_tool_panel"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -3303,6 +3319,203 @@ fun PositionToolPanel(
                 onClick = { onAlign(CanvasAlignAction.BOTTOM) }
             )
         }
+
+        // Flip H | Flip V | Fit | Fill (moved from Format)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PositionBottomActionItem(
+                label = "Flip H",
+                selected = selectedLayer?.flipHorizontal == true,
+                enabled = enabled,
+                tag = "position_flip_h_button",
+                modifier = Modifier.weight(1f),
+                onClick = { selectedLayer?.let { onFlipHorizontal(it.id) } },
+                iconContent = { tint -> PositionFlipHorizontalIcon(tint = tint) }
+            )
+            PositionBottomActionItem(
+                label = "Flip V",
+                selected = selectedLayer?.flipVertical == true,
+                enabled = enabled,
+                tag = "position_flip_v_button",
+                modifier = Modifier.weight(1f),
+                onClick = { selectedLayer?.let { onFlipVertical(it.id) } },
+                iconContent = { tint -> PositionFlipVerticalIcon(tint = tint) }
+            )
+            PositionBottomActionItem(
+                label = "Fit",
+                selected = selectedLayer?.fitSnapshot?.mode == "FIT",
+                enabled = enabled,
+                tag = "position_fit_button",
+                modifier = Modifier.weight(1f),
+                onClick = onFitToCanvas,
+                iconContent = { tint -> PositionFitBoxIcon(tint = tint) }
+            )
+            PositionBottomActionItem(
+                label = "Fill",
+                selected = selectedLayer?.fitSnapshot?.mode == "FILL",
+                enabled = enabled,
+                tag = "position_fill_button",
+                modifier = Modifier.weight(1f),
+                onClick = onFillCanvas,
+                iconContent = { tint -> PositionFillBoxIcon(tint = tint) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PositionBottomActionItem(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    iconContent: @Composable (Color) -> Unit
+) {
+    val styleColors = StudioStyleTheme.colors
+    val tint = if (!enabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    } else if (selected) {
+        styleColors.minimalistPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val tileMod = if (selected) {
+        modifier.neumorphicRaised(
+            cornerRadius = 12.dp,
+            surfaceOverride = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f),
+            selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.70f)
+        )
+    } else {
+        modifier.neumorphicRaised(cornerRadius = 12.dp)
+    }
+    Column(
+        modifier = tileMod
+            .clickable(enabled = enabled, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .semantics { contentDescription = label }
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        iconContent(tint)
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PositionFlipHorizontalIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.8.dp.toPx()
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.5f, h * 0.14f),
+            end = Offset(w * 0.5f, h * 0.86f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        val leftTri = Path().apply {
+            moveTo(w * 0.12f, h * 0.24f)
+            lineTo(w * 0.38f, h * 0.5f)
+            lineTo(w * 0.12f, h * 0.76f)
+            close()
+        }
+        drawPath(path = leftTri, color = tint, style = Stroke(width = strokePx, join = StrokeJoin.Round))
+        val rightTri = Path().apply {
+            moveTo(w * 0.88f, h * 0.24f)
+            lineTo(w * 0.62f, h * 0.5f)
+            lineTo(w * 0.88f, h * 0.76f)
+            close()
+        }
+        drawPath(path = rightTri, color = tint, style = Stroke(width = strokePx, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun PositionFlipVerticalIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.8.dp.toPx()
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.14f, h * 0.5f),
+            end = Offset(w * 0.86f, h * 0.5f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        val topTri = Path().apply {
+            moveTo(w * 0.24f, h * 0.12f)
+            lineTo(w * 0.76f, h * 0.12f)
+            lineTo(w * 0.5f, h * 0.38f)
+            close()
+        }
+        drawPath(path = topTri, color = tint, style = Stroke(width = strokePx, join = StrokeJoin.Round))
+        val botTri = Path().apply {
+            moveTo(w * 0.24f, h * 0.88f)
+            lineTo(w * 0.76f, h * 0.88f)
+            lineTo(w * 0.5f, h * 0.62f)
+            close()
+        }
+        drawPath(path = botTri, color = tint, style = Stroke(width = strokePx, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun PositionFitBoxIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.8.dp.toPx()
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.12f, h * 0.20f),
+            size = Size(w * 0.76f, h * 0.60f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = Stroke(width = strokePx)
+        )
+        drawRect(
+            color = tint.copy(alpha = 0.38f),
+            topLeft = Offset(w * 0.28f, h * 0.23f),
+            size = Size(w * 0.44f, h * 0.54f)
+        )
+    }
+}
+
+@Composable
+private fun PositionFillBoxIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val strokePx = 1.8.dp.toPx()
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.12f, h * 0.20f),
+            size = Size(w * 0.76f, h * 0.60f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = Stroke(width = strokePx)
+        )
+        drawRect(
+            color = tint.copy(alpha = 0.42f),
+            topLeft = Offset(w * 0.16f, h * 0.24f),
+            size = Size(w * 0.68f, h * 0.52f)
+        )
     }
 }
 

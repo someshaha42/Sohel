@@ -1,6 +1,9 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.MediaStorageManager
@@ -507,7 +510,7 @@ class PixelForgeEngineTest {
         vm.dismissAllOverlaysAndSelection()
 
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertTrue("Layers drawer must remain sticky across empty canvas taps", vm.showLayersDrawer.value)
+        assertFalse("Layers drawer must close cleanly", vm.showLayersDrawer.value)
         assertEquals(null, vm.document.value.selectedLayerId)
         val savedLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, id) as TextLayer
         assertEquals(0x80FF4D4FL, savedLayer.colorArgb)
@@ -1270,9 +1273,9 @@ class PixelForgeEngineTest {
             vm.setZoomMode(true)
 
             val textId = vm.addTextLayer("WARP")!!
-            // Dismissing overlays keeps Zoom Mode and Layers Drawer sticky
+            // Dismissing all overlays closes Layers Drawer while keeping Zoom Mode sticky
             vm.dismissAllOverlaysAndSelection()
-            assertTrue(vm.showLayersDrawer.value)
+            assertFalse(vm.showLayersDrawer.value)
             assertTrue(vm.isZoomMode.value)
 
             // Re-select and apply Filter styles (Blend, Glow synced to TextLayer, Opacity, Fill Color)
@@ -2252,4 +2255,97 @@ class PixelForgeEngineTest {
             sqFile.delete()
         }
     }
+
+    @Test
+    fun singleEmptyTapExitsLayerModeWhilePreservingSelectedObjectAndSecondTapDeselects() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        vm.createNewProject()
+        val firstId = vm.addTextLayer("Layer 1")!!
+        val secondId = vm.addTextLayer("Layer 2")!!
+        vm.setShowLayersDrawer(true)
+        vm.selectLayer(firstId)
+        assertTrue(vm.showLayersDrawer.value)
+        assertEquals(firstId, vm.document.value.selectedLayerId)
+
+        // First empty-area tap exits Layer Mode AND keeps selected object selected
+        vm.onEmptyCanvasAreaTapped()
+        assertFalse(vm.showLayersDrawer.value)
+        assertEquals(firstId, vm.document.value.selectedLayerId)
+        assertNotEquals(secondId, vm.document.value.selectedLayerId)
+
+        // Second empty-area tap deselects normally
+        vm.onEmptyCanvasAreaTapped()
+        assertEquals(null, vm.document.value.selectedLayerId)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun omnidirectionalShadowRendersSymmetricallyAroundTextAndPhotoWithSeparateColor() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val renderEngine = FontRenderEngine(ctx)
+        val repo = FontRepository(ctx, renderEngine)
+        repo.initialize()
+
+        val shadowAccent = LayerAccentStyle(
+            mode = LayerAccentMode.SHADOW,
+            enabledEffects = setOf(LayerAccentMode.SHADOW),
+            configuredEffects = setOf(LayerAccentMode.SHADOW),
+            shadowEnabled = true,
+            shadowColorArgb = 0xFFFF00FFL, // Magenta shadow, independent from accentColorArgb
+            shadowThickness = 18f,
+            shadowDistance = 24f,
+            accentColorArgb = 0xFF000000L
+        )
+        val textLayer = TextLayer(
+            id = "shadow_txt",
+            text = "I",
+            fontId = repo.selectedFontId.value,
+            colorArgb = 0xFFFFFFFFL,
+            fontSizeSp = 48f,
+            accent = shadowAccent
+        )
+
+        val bmp = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.translate(120f, 120f)
+        renderEngine.drawTextLayerOnCanvas(canvas, textLayer, 64f, 200f)
+
+        // Check symmetric outer shadow pixels (magenta) on left/right/top/bottom around glyph
+        var magentaLeft = false
+        var magentaRight = false
+        var magentaTop = false
+        var magentaBottom = false
+        for (d in 12..46) {
+            val pL = bmp.getPixel(120 - d, 120)
+            val pR = bmp.getPixel(120 + d, 120)
+            val pT = bmp.getPixel(120, 120 - d)
+            val pB = bmp.getPixel(120, 120 + d)
+            if (Color.alpha(pL) > 5 && Color.red(pL) > Color.green(pL) + 15) magentaLeft = true
+            if (Color.alpha(pR) > 5 && Color.red(pR) > Color.green(pR) + 15) magentaRight = true
+            if (Color.alpha(pT) > 5 && Color.red(pT) > Color.green(pT) + 15) magentaTop = true
+            if (Color.alpha(pB) > 5 && Color.red(pB) > Color.green(pB) + 15) magentaBottom = true
+        }
+        assertTrue("Omnidirectional shadow must extend symmetrically left/right/top/bottom", magentaLeft && magentaRight && magentaTop && magentaBottom)
+        bmp.recycle()
+
+        // Photo shadow via LayerEffectsHelper
+        val srcPhoto = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        val res = LayerEffectsHelper.applyFillAndOuterEffects(
+            sourceBmp = srcPhoto,
+            fillStyle = LayerFillStyle(),
+            fillMediaBmp = null,
+            effectStyle = LayerEffectStyle(accent = shadowAccent),
+            applyOuterStrokeAndShadow = true,
+            effectScale = 1f,
+            maxOutputDim = 512
+        )
+        assertTrue(res.padPx > 15f)
+        val edgePx = res.bitmap.getPixel(res.bitmap.width / 2, (res.padPx - 6f).toInt().coerceAtLeast(1))
+        assertTrue("Photo shadow must cast colored soft halo outward", Color.alpha(edgePx) > 5 && Color.red(edgePx) > Color.green(edgePx) + 10)
+        if (res.bitmap !== srcPhoto) res.bitmap.recycle()
+        srcPhoto.recycle()
+    }
 }
+

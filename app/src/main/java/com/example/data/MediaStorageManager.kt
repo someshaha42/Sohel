@@ -632,6 +632,8 @@ class MediaStorageManager(private val context: Context) {
                                         layer.accent.bgPadding.coerceAtLeast(0f) * 1.5f + 8f
                                     com.example.model.LayerAccentMode.THREE_D ->
                                         layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
+                                    com.example.model.LayerAccentMode.SHADOW ->
+                                        layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
                                     com.example.model.LayerAccentMode.NONE -> 0f
                                 }
                                 maxRawBleed = maxOf(maxRawBleed, rawBleed)

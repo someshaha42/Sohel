@@ -279,7 +279,8 @@ enum class LayerAccentMode(val label: String) {
     REVERSE_OUTLINE("Reverse Outline"),
     BACKGROUND("Background"),
     REVERSE_BACKGROUND("Reverse Background"),
-    THREE_D("3D")
+    THREE_D("3D"),
+    SHADOW("Shadow")
 }
 
 @Serializable
@@ -313,6 +314,7 @@ data class LayerAccentStyle(
     val outlineEnabled: Boolean = true,
     val bgEnabled: Boolean = true,
     val threeDEnabled: Boolean = true,
+    val shadowEnabled: Boolean = true,
     val outlineWidth: Float = 4f,
     val accentColorArgb: Long = 0xFF000000L,
     val accentOpacity: Float = 1f,
@@ -333,7 +335,10 @@ data class LayerAccentStyle(
     val threeDBlur: Float = 0f,
     val threeDPerspective: Float = 0.40f,
     val threeDRimWidth: Float = 0f,
-    val threeDRimColorArgb: Long = 0xFF000000L
+    val threeDRimColorArgb: Long = 0xFF000000L,
+    val shadowColorArgb: Long = 0xFF000000L,
+    val shadowThickness: Float = 8f,
+    val shadowDistance: Float = 14f
 ) {
     val effectiveBgPaddingLeft: Float get() = bgPaddingLeft ?: bgPadding
     val effectiveBgPaddingRight: Float get() = bgPaddingRight ?: bgPadding
@@ -351,6 +356,7 @@ data class LayerAccentStyle(
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> outlineEnabled
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> bgEnabled
         LayerAccentMode.THREE_D -> threeDEnabled
+        LayerAccentMode.SHADOW -> shadowEnabled
     }
 
     /**
@@ -384,6 +390,7 @@ data class LayerAccentStyle(
         LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> copy(outlineEnabled = enabled)
         LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> copy(bgEnabled = enabled)
         LayerAccentMode.THREE_D -> copy(threeDEnabled = enabled)
+        LayerAccentMode.SHADOW -> copy(shadowEnabled = enabled)
     }
 
     fun withEffectEnabled(target: LayerAccentMode, enabled: Boolean): LayerAccentStyle {
@@ -474,6 +481,11 @@ data class LayerAccentStyle(
                 threeDPerspective = source.threeDPerspective,
                 threeDRimWidth = source.threeDRimWidth,
                 threeDRimColorArgb = source.threeDRimColorArgb
+            )
+            LayerAccentMode.SHADOW -> copy(
+                shadowColorArgb = source.shadowColorArgb,
+                shadowThickness = source.shadowThickness,
+                shadowDistance = source.shadowDistance
             )
             else -> this
         }

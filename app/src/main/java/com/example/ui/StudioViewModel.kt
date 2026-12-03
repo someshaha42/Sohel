@@ -121,7 +121,8 @@ enum class EyedropperTarget {
     FILTER_ACCENT,
     OUTLINE_3D_COLOR,
     OUTLINE_3D_GRADIENT_END,
-    OUTLINE_3D_RIM
+    OUTLINE_3D_RIM,
+    OUTLINE_SHADOW_COLOR
 }
 
 /**
@@ -419,6 +420,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun onEmptyCanvasAreaTapped() {
         _showProjectsDrawer.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
+        if (_showLayersDrawer.value) {
+            _showLayersDrawer.value = false
+            return
+        }
         if (_isInlineTextEditing.value) {
             confirmTextBox()
             return
@@ -443,6 +448,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun dismissAllOverlaysAndSelection() {
+        _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _eyedropperTarget.value = EyedropperTarget.NONE
         if (_isInlineTextEditing.value) {
@@ -582,12 +588,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             EyedropperTarget.FILTER_ACCENT,
             EyedropperTarget.OUTLINE_3D_COLOR,
             EyedropperTarget.OUTLINE_3D_GRADIENT_END,
-            EyedropperTarget.OUTLINE_3D_RIM -> {
+            EyedropperTarget.OUTLINE_3D_RIM,
+            EyedropperTarget.OUTLINE_SHADOW_COLOR -> {
                 fun updateAccentColor(accent: LayerAccentStyle): LayerAccentStyle = when (currentTarget) {
                     EyedropperTarget.FILTER_ACCENT -> accent.copy(accentColorArgb = opaqueLong)
                     EyedropperTarget.OUTLINE_3D_COLOR -> accent.copy(threeDColorArgb = opaqueLong)
                     EyedropperTarget.OUTLINE_3D_GRADIENT_END -> accent.copy(threeDGradientEndArgb = opaqueLong)
                     EyedropperTarget.OUTLINE_3D_RIM -> accent.copy(threeDRimColorArgb = opaqueLong)
+                    EyedropperTarget.OUTLINE_SHADOW_COLOR -> accent.copy(shadowColorArgb = opaqueLong)
                     else -> accent
                 }
                 if (_activeToolDrawer.value == ToolDrawerTab.OUTLINE && selId != null) {
@@ -957,7 +965,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (_activeToolDrawer.value == ToolDrawerTab.THREE_D ||
                 _activeToolDrawer.value == ToolDrawerTab.CROP ||
                 _activeToolDrawer.value == ToolDrawerTab.FILTER ||
-                _activeToolDrawer.value == ToolDrawerTab.TEXTURE
+                _activeToolDrawer.value == ToolDrawerTab.TEXTURE ||
+                _activeToolDrawer.value == ToolDrawerTab.FORMAT ||
+                _activeToolDrawer.value == ToolDrawerTab.POSITION
             ) {
                 _activeToolDrawer.value = ToolDrawerTab.NONE
             }
@@ -977,6 +987,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             selectionOrder = listOf(layerId)
         )
         val layer = findLayerRecursive(_document.value.layers, layerId)
+        if (layer !is TextLayer && _activeToolDrawer.value == ToolDrawerTab.FORMAT) {
+            _activeToolDrawer.value = ToolDrawerTab.NONE
+        }
         if (layer is TextLayer) {
             fontRepository.selectFont(layer.fontId)
             _draftTextStyle.value = layer

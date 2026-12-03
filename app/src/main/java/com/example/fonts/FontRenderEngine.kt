@@ -10,6 +10,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
@@ -485,6 +486,8 @@ class FontRenderEngine(private val context: Context) {
                 LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
                 LayerAccentMode.THREE_D ->
                     abs(cos(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
+                LayerAccentMode.SHADOW ->
+                    (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 4f) * scaleRatio * 2f
                 LayerAccentMode.NONE -> 0f
             }
             val vVal = when (effectMode) {
@@ -494,6 +497,8 @@ class FontRenderEngine(private val context: Context) {
                 LayerAccentMode.REVERSE_BACKGROUND -> accent.bgPadding.coerceIn(0f, 260f) * scaleRatio * 2f
                 LayerAccentMode.THREE_D ->
                     abs(sin(threeDRad)).toFloat() * threeDDepthPx * 2f + threeDBlurPx * 2f + threeDRimPx + 4f * scaleRatio
+                LayerAccentMode.SHADOW ->
+                    (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 4f) * scaleRatio * 2f
                 LayerAccentMode.NONE -> 0f
             }
             accentH = maxOf(accentH, hVal)
@@ -733,6 +738,81 @@ class FontRenderEngine(private val context: Context) {
                 accentColorInt = accentColorInt,
                 accentAlpha = ((accentAlpha * accent.accentOpacity.coerceIn(0f, 1f))).roundToInt().coerceIn(0, 255)
             )
+        }
+
+        // 1b. Omnidirectional Soft Flat Shadow (centered at 0,0, behind 3D/Outline/Foreground)
+        if (LayerAccentMode.SHADOW in activeEffects) {
+            val shColorInt = accent.shadowColorArgb.toInt()
+            val shAlpha = ((android.graphics.Color.alpha(shColorInt) / 255f) * layer.opacity * 255f)
+                .roundToInt().coerceIn(0, 255)
+            if (shAlpha > 0) {
+                val thicknessPx = accent.shadowThickness.coerceIn(0f, 40f) * scaleRatio
+                val distancePx = accent.shadowDistance.coerceIn(0f, 60f) * scaleRatio
+                val shadowMaskText = buildStyledSpannable(
+                    text = layer.text.ifEmpty { " " },
+                    layerFontId = layer.fontId,
+                    layerAlpha = layerAlpha,
+                    emojiSourceMode = emojiSourceMode,
+                    appEmojiFontId = appEmojiFontId,
+                    forStrokePass = false,
+                    overrideColorForMask = true
+                )
+                val outerBlurRad = (distancePx * 0.85f + 1.2f * scaleRatio).coerceIn(0.8f, 120f)
+                val outerExpandW = (thicknessPx * 2f + distancePx * 0.44f).coerceAtLeast(0f)
+                val outerShadowPaint = TextPaint(textPaint).apply {
+                    color = shColorInt
+                    alpha = shAlpha
+                    colorFilter = PorterDuffColorFilter(shColorInt, PorterDuff.Mode.SRC_IN)
+                    if (outerExpandW > 0.5f) {
+                        style = Paint.Style.FILL_AND_STROKE
+                        strokeWidth = outerExpandW
+                        strokeJoin = Paint.Join.ROUND
+                        strokeCap = Paint.Cap.ROUND
+                    } else {
+                        style = Paint.Style.FILL
+                    }
+                    maskFilter = BlurMaskFilter(outerBlurRad, BlurMaskFilter.Blur.NORMAL)
+                    clearShadowLayer()
+                }
+                StaticLayout.Builder
+                    .obtain(shadowMaskText, 0, shadowMaskText.length, outerShadowPaint, layoutWidth)
+                    .setAlignment(alignment)
+                    .setLineSpacing(0f, safeLineMult)
+                    .setIncludePad(false)
+                    .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                    .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                    .draw(canvas)
+
+                if (distancePx > 4f * scaleRatio) {
+                    val innerBlurRad = (distancePx * 0.36f + 1.0f * scaleRatio).coerceIn(0.8f, 60f)
+                    val innerExpandW = (thicknessPx * 2f).coerceAtLeast(0f)
+                    val innerShadowPaint = TextPaint(textPaint).apply {
+                        color = shColorInt
+                        alpha = (shAlpha * 0.62f).roundToInt().coerceIn(0, 255)
+                        colorFilter = PorterDuffColorFilter(shColorInt, PorterDuff.Mode.SRC_IN)
+                        if (innerExpandW > 0.5f) {
+                            style = Paint.Style.FILL_AND_STROKE
+                            strokeWidth = innerExpandW
+                            strokeJoin = Paint.Join.ROUND
+                            strokeCap = Paint.Cap.ROUND
+                        } else {
+                            style = Paint.Style.FILL
+                        }
+                        maskFilter = BlurMaskFilter(innerBlurRad, BlurMaskFilter.Blur.NORMAL)
+                        clearShadowLayer()
+                    }
+                    StaticLayout.Builder
+                        .obtain(shadowMaskText, 0, shadowMaskText.length, innerShadowPaint, layoutWidth)
+                        .setAlignment(alignment)
+                        .setLineSpacing(0f, safeLineMult)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build()
+                        .draw(canvas)
+                }
+            }
         }
 
         // 2. 3D Extrusion

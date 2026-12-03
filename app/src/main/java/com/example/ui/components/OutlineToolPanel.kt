@@ -42,8 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -80,7 +82,8 @@ private const val DEFAULT_OUTLINE_BG_CORNER = 14f
 private val OUTLINE_CARD_GRID_MODES = listOf(
     LayerAccentMode.OUTLINE,
     LayerAccentMode.BACKGROUND,
-    LayerAccentMode.THREE_D
+    LayerAccentMode.THREE_D,
+    LayerAccentMode.SHADOW
 )
 
 private val QUICK_ANGLE_PRESETS = listOf(45f, 90f, 135f, 225f, 315f)
@@ -89,7 +92,8 @@ private enum class OutlinePaletteTarget {
     ACCENT,
     THREE_D_COLOR_1,
     THREE_D_COLOR_2,
-    THREE_D_RIM
+    THREE_D_RIM,
+    SHADOW
 }
 
 @Composable
@@ -141,17 +145,18 @@ fun OutlineToolPanel(
     ) {
         val isSupportedOutlineTabMode = activeUiMode == LayerAccentMode.OUTLINE ||
             activeUiMode == LayerAccentMode.BACKGROUND ||
-            activeUiMode == LayerAccentMode.THREE_D
+            activeUiMode == LayerAccentMode.THREE_D ||
+            activeUiMode == LayerAccentMode.SHADOW
 
         if (activeUiMode == null || !isSupportedOutlineTabMode) {
-            // 3-per-row OutlineModeCard Grid: Outline, Background, 3D
+            // 2x2 OutlineModeCard Grid: Outline, Background, 3D, Shadow
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("outline_mode_card_grid"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OUTLINE_CARD_GRID_MODES.chunked(3).forEach { rowModes ->
+                OUTLINE_CARD_GRID_MODES.chunked(2).forEach { rowModes ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -167,7 +172,7 @@ fun OutlineToolPanel(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        repeat(3 - rowModes.size) {
+                        repeat(2 - rowModes.size) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
@@ -177,6 +182,7 @@ fun OutlineToolPanel(
             val modeTitle = when (activeUiMode) {
                 LayerAccentMode.BACKGROUND -> "Background"
                 LayerAccentMode.THREE_D -> "3D"
+                LayerAccentMode.SHADOW -> "Shadow"
                 else -> "Outline"
             }
 
@@ -373,6 +379,55 @@ fun OutlineToolPanel(
                             onLaunchEyedropper = onLaunchEyedropper
                         )
                     }
+
+                    LayerAccentMode.SHADOW -> {
+                        SmoothHorizontalSliderRow(
+                            label = "Thickness",
+                            value = currentAccent.shadowThickness.coerceIn(0f, 40f),
+                            maxValue = 40f,
+                            sliderTag = "outline_shadow_thickness_slider",
+                            onValueChange = { th ->
+                                stageAccent { prev ->
+                                    prev.copy(
+                                        mode = LayerAccentMode.SHADOW,
+                                        shadowThickness = th.coerceIn(0f, 40f)
+                                    )
+                                }
+                            },
+                            onCommit = {}
+                        )
+
+                        SmoothHorizontalSliderRow(
+                            label = "Distance",
+                            value = currentAccent.shadowDistance.coerceIn(0f, 60f),
+                            maxValue = 60f,
+                            sliderTag = "outline_shadow_distance_slider",
+                            onValueChange = { dist ->
+                                stageAccent { prev ->
+                                    prev.copy(
+                                        mode = LayerAccentMode.SHADOW,
+                                        shadowDistance = dist.coerceIn(0f, 60f)
+                                    )
+                                }
+                            },
+                            onCommit = {}
+                        )
+
+                        Text(
+                            text = "Color",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlineColorSwatchesRow(
+                            selectedArgb = currentAccent.shadowColorArgb,
+                            tagPrefix = "outline_shadow_color",
+                            onOpenPalette = { activePaletteTarget = OutlinePaletteTarget.SHADOW },
+                            onLaunchEyedropper = { onLaunchEyedropper(EyedropperTarget.OUTLINE_SHADOW_COLOR) },
+                            onSelectColor = { c ->
+                                stageAccent { it.copy(shadowColorArgb = c) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -385,6 +440,7 @@ fun OutlineToolPanel(
             OutlinePaletteTarget.THREE_D_COLOR_1 -> currentAccent.threeDColorArgb
             OutlinePaletteTarget.THREE_D_COLOR_2 -> currentAccent.threeDGradientEndArgb
             OutlinePaletteTarget.THREE_D_RIM -> currentAccent.threeDRimColorArgb
+            OutlinePaletteTarget.SHADOW -> currentAccent.shadowColorArgb
         }
         ColorPalettePickerDialog(
             initialArgb = initialSeed,
@@ -395,6 +451,7 @@ fun OutlineToolPanel(
                         OutlinePaletteTarget.THREE_D_COLOR_1 -> prev.copy(threeDColorArgb = chosenArgb)
                         OutlinePaletteTarget.THREE_D_COLOR_2 -> prev.copy(threeDGradientEndArgb = chosenArgb)
                         OutlinePaletteTarget.THREE_D_RIM -> prev.copy(threeDRimColorArgb = chosenArgb)
+                        OutlinePaletteTarget.SHADOW -> prev.copy(shadowColorArgb = chosenArgb)
                     }
                 }
                 activePaletteTarget = null
@@ -812,6 +869,12 @@ private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): Lay
             threeDRimColorArgb = 0xFF000000L,
             threeDEnabled = true
         )
+        LayerAccentMode.SHADOW -> base.copy(
+            shadowColorArgb = 0xFF000000L,
+            shadowThickness = 8f,
+            shadowDistance = 14f,
+            shadowEnabled = true
+        )
         else -> base
     }
 }
@@ -1116,6 +1179,38 @@ private fun OutlineModeCard(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFFF6D1F)
+                    )
+                }
+            }
+            LayerAccentMode.SHADOW -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Shadow",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.95f),
+                                offset = Offset.Zero,
+                                blurRadius = 14f
+                            )
+                        )
+                    )
+                    Text(
+                        text = "Shadow",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        style = TextStyle(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = Offset.Zero,
+                                blurRadius = 7f
+                            )
+                        )
                     )
                 }
             }

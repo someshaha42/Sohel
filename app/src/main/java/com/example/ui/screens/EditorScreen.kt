@@ -368,11 +368,20 @@ fun EditorScreen(
                 val availWpx = with(density) { availW.toPx() }
                 val availHpx = with(density) { availH.toPx() }
                 val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
-                val bottomBarReserveDp = 96.dp
+                val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer ||
+                    (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
+                val isPhotoSelected = selectedLayer is ImageLayer
+                val visibleBottomToolCount = when {
+                    isInTextMode -> listOf("dock_font", "dock_color", "dock_format", "dock_outline", "dock_spacing", "dock_texture")
+                    isPhotoSelected -> listOf("dock_color", "dock_adjust", "dock_texture", "dock_outline")
+                    selectedLayer is GroupLayer -> emptyList()
+                    else -> listOf("dock_photo", "dock_text_plus")
+                }.count { it !in settings.hiddenTabIds }
+                val bottomBarReserveDp = if (visibleBottomToolCount > 4) 138.dp else 96.dp
                 val maxSafeDrawerHeight = (availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(96.dp)
                 val dockedPanelHeight = when (activeToolDrawer) {
-                    ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
-                    ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
+                    ToolDrawerTab.POSITION -> (availH * 0.34f).coerceIn(206.dp, 252.dp)
+                    ToolDrawerTab.FORMAT -> (availH * 0.24f).coerceIn(148.dp, 180.dp)
                     ToolDrawerTab.OUTLINE -> (availH * 0.39f).coerceIn(232.dp, 300.dp)
                     else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
                 }.coerceAtMost(maxSafeDrawerHeight)
@@ -627,6 +636,18 @@ fun EditorScreen(
                                     onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
                                 )
                             )
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_position",
+                                    icon = Icons.Rounded.OpenWith,
+                                    label = "Position",
+                                    enabled = hasSelection,
+                                    highlighted = activeToolDrawer == ToolDrawerTab.POSITION,
+                                    highlightColor = StudioAmber,
+                                    tag = "top_tool_position",
+                                    onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                )
+                            )
                         }.filter { it.id !in settings.hiddenTabIds }
 
                         if (topControls.isNotEmpty()) {
@@ -817,28 +838,6 @@ fun EditorScreen(
                                                 },
                                                 onApplyTextCase = { mode ->
                                                     viewModel.applyTextCaseMode(mode)
-                                                },
-                                                onFlipHorizontal = { id ->
-                                                    viewModel.flipLayerHorizontal(id)
-                                                },
-                                                onFlipVertical = { id ->
-                                                    viewModel.flipLayerVertical(id)
-                                                },
-                                                onFitToCanvas = {
-                                                    viewModel.fitSelectedLayerToCanvas(
-                                                        fill = false,
-                                                        canvasWpx = canvasViewportSizePx.first,
-                                                        canvasHpx = canvasViewportSizePx.second,
-                                                        density = density.density
-                                                    )
-                                                },
-                                                onFillCanvas = {
-                                                    viewModel.fitSelectedLayerToCanvas(
-                                                        fill = true,
-                                                        canvasWpx = canvasViewportSizePx.first,
-                                                        canvasHpx = canvasViewportSizePx.second,
-                                                        density = density.density
-                                                    )
                                                 }
                                             )
                                         }
@@ -894,6 +893,28 @@ fun EditorScreen(
                                                 onAlign = { action ->
                                                     viewModel.alignSelectedLayerToCanvas(
                                                         action = action,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                },
+                                                onFlipHorizontal = { id ->
+                                                    viewModel.flipLayerHorizontal(id)
+                                                },
+                                                onFlipVertical = { id ->
+                                                    viewModel.flipLayerVertical(id)
+                                                },
+                                                onFitToCanvas = {
+                                                    viewModel.fitSelectedLayerToCanvas(
+                                                        fill = false,
+                                                        canvasWpx = canvasViewportSizePx.first,
+                                                        canvasHpx = canvasViewportSizePx.second,
+                                                        density = density.density
+                                                    )
+                                                },
+                                                onFillCanvas = {
+                                                    viewModel.fitSelectedLayerToCanvas(
+                                                        fill = true,
                                                         canvasWpx = canvasViewportSizePx.first,
                                                         canvasHpx = canvasViewportSizePx.second,
                                                         density = density.density
@@ -980,10 +1001,6 @@ fun EditorScreen(
                                 .fillMaxWidth()
                                 .glassSurface(shape = dockShape, strong = true)
                         ) {
-                            val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer ||
-                                (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
-                            val isPhotoSelected = selectedLayer is ImageLayer
-
                             val dockTools = when {
                                 isInTextMode -> listOf(
                                     DockToolSpec(
@@ -994,172 +1011,148 @@ fun EditorScreen(
                                         tag = "bottom_tool_font",
                                         onClick = { viewModel.openToolDrawer(ToolDrawerTab.FONT) }
                                     ),
-                                        DockToolSpec(
-                                            id = "dock_color",
-                                            icon = Icons.Rounded.Palette,
-                                            label = "Color",
-                                            selected = activeToolDrawer == ToolDrawerTab.COLOR,
-                                            tag = "bottom_tool_color",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_format",
-                                            icon = Icons.Rounded.FormatBold,
-                                            label = "Format",
-                                            selected = activeToolDrawer == ToolDrawerTab.FORMAT,
-                                            tag = "bottom_tool_format",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FORMAT) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_outline",
-                                            icon = Icons.Rounded.AutoAwesome,
-                                            label = "Outline",
-                                            selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
-                                            tag = "bottom_tool_outline",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_spacing",
-                                            icon = Icons.Rounded.SwapHoriz,
-                                            label = "Spacing",
-                                            selected = activeToolDrawer == ToolDrawerTab.SPACING,
-                                            tag = "bottom_tool_spacing",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.SPACING) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_texture",
-                                            icon = Icons.Rounded.Texture,
-                                            label = "Texture",
-                                            selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
-                                            tag = "bottom_tool_texture",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
-                                        )
+                                    DockToolSpec(
+                                        id = "dock_color",
+                                        icon = Icons.Rounded.Palette,
+                                        label = "Color",
+                                        selected = activeToolDrawer == ToolDrawerTab.COLOR,
+                                        tag = "bottom_tool_color",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_format",
+                                        icon = Icons.Rounded.FormatBold,
+                                        label = "Format",
+                                        selected = activeToolDrawer == ToolDrawerTab.FORMAT,
+                                        tag = "bottom_tool_format",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.FORMAT) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_outline",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        label = "Outline",
+                                        selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
+                                        tag = "bottom_tool_outline",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_spacing",
+                                        icon = Icons.Rounded.SwapHoriz,
+                                        label = "Spacing",
+                                        selected = activeToolDrawer == ToolDrawerTab.SPACING,
+                                        tag = "bottom_tool_spacing",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.SPACING) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_texture",
+                                        icon = Icons.Rounded.Texture,
+                                        label = "Texture",
+                                        selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
+                                        tag = "bottom_tool_texture",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
                                     )
-                                    isPhotoSelected -> listOf(
-                                        DockToolSpec(
-                                            id = "dock_color",
-                                            icon = Icons.Rounded.Palette,
-                                            label = "Color",
-                                            selected = activeToolDrawer == ToolDrawerTab.COLOR,
-                                            tag = "bottom_tool_color",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_adjust",
-                                            icon = Icons.Rounded.Tune,
-                                            label = "Adjust",
-                                            selected = activeToolDrawer == ToolDrawerTab.ADJUST,
-                                            tag = "bottom_tool_adjust",
-                                            onClick = {
-                                                viewModel.ensureImageLayerSelectedForAdjust()
-                                                viewModel.openToolDrawer(ToolDrawerTab.ADJUST)
-                                            }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_position",
-                                            icon = Icons.Rounded.OpenWith,
-                                            label = "Position",
-                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
-                                            tag = "bottom_tool_position",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_texture",
-                                            icon = Icons.Rounded.Texture,
-                                            label = "Texture",
-                                            selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
-                                            tag = "bottom_tool_texture",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_format",
-                                            icon = Icons.Rounded.FormatBold,
-                                            label = "Format",
-                                            selected = activeToolDrawer == ToolDrawerTab.FORMAT,
-                                            tag = "bottom_tool_format",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FORMAT) }
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_outline",
-                                            icon = Icons.Rounded.AutoAwesome,
-                                            label = "Outline",
-                                            selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
-                                            tag = "bottom_tool_outline",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
-                                        )
+                                )
+                                isPhotoSelected -> listOf(
+                                    DockToolSpec(
+                                        id = "dock_color",
+                                        icon = Icons.Rounded.Palette,
+                                        label = "Color",
+                                        selected = activeToolDrawer == ToolDrawerTab.COLOR,
+                                        tag = "bottom_tool_color",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.COLOR) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_adjust",
+                                        icon = Icons.Rounded.Tune,
+                                        label = "Adjust",
+                                        selected = activeToolDrawer == ToolDrawerTab.ADJUST,
+                                        tag = "bottom_tool_adjust",
+                                        onClick = {
+                                            viewModel.ensureImageLayerSelectedForAdjust()
+                                            viewModel.openToolDrawer(ToolDrawerTab.ADJUST)
+                                        }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_texture",
+                                        icon = Icons.Rounded.Texture,
+                                        label = "Texture",
+                                        selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
+                                        tag = "bottom_tool_texture",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_outline",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        label = "Outline",
+                                        selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
+                                        tag = "bottom_tool_outline",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
                                     )
-                                    selectedLayer is GroupLayer -> listOf(
-                                        DockToolSpec(
-                                            id = "dock_position",
-                                            icon = Icons.Rounded.OpenWith,
-                                            label = "Position",
-                                            selected = activeToolDrawer == ToolDrawerTab.POSITION,
-                                            tag = "bottom_tool_position",
-                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
-                                        )
+                                )
+                                selectedLayer is GroupLayer -> emptyList()
+                                else -> listOf(
+                                    DockToolSpec(
+                                        id = "dock_photo",
+                                        icon = Icons.Rounded.Image,
+                                        label = "Photo",
+                                        selected = false,
+                                        tag = "bottom_tool_photo",
+                                        onClick = onPickPhotosDirect
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_text_plus",
+                                        icon = Icons.Rounded.Title,
+                                        label = "Text+",
+                                        selected = isInlineTextEditing,
+                                        tag = "bottom_tool_text_plus",
+                                        onClick = { viewModel.startNewTextDraft() }
                                     )
-                                    else -> listOf(
-                                        DockToolSpec(
-                                            id = "dock_photo",
-                                            icon = Icons.Rounded.Image,
-                                            label = "Photo",
-                                            selected = false,
-                                            tag = "bottom_tool_photo",
-                                            onClick = onPickPhotosDirect
-                                        ),
-                                        DockToolSpec(
-                                            id = "dock_text_plus",
-                                            icon = Icons.Rounded.Title,
-                                            label = "Text+",
-                                            selected = isInlineTextEditing,
-                                            tag = "bottom_tool_text_plus",
-                                            onClick = { viewModel.startNewTextDraft() }
-                                        )
-                                    )
-                                }.filter { it.id !in settings.hiddenTabIds }
+                                )
+                            }.filter { it.id !in settings.hiddenTabIds }
 
-                                if (dockTools.isNotEmpty()) {
-                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                        val isCompact = maxWidth < 360.dp
-                                        val isExpanded = maxWidth >= 700.dp
-                                        val outerPad = when {
-                                            isExpanded -> 16.dp
-                                            isCompact -> 6.dp
-                                            else -> 10.dp
-                                        }
-                                        val colGap = when {
-                                            isExpanded -> 12.dp
-                                            isCompact -> 6.dp
-                                            else -> 8.dp
-                                        }
-                                        val gridAvailWidth = (maxWidth - outerPad * 2).coerceAtMost(560.dp)
-                                        val cols = 4
-                                        val rowsPerPage = 1
-                                        val cellWidth = ((gridAvailWidth - colGap * (cols - 1)) / cols.toFloat()).coerceAtLeast(48.dp)
-                                        val cellHeight = (cellWidth * 0.62f).coerceIn(48.dp, 54.dp)
-                                        val iconSize = (cellWidth * 0.27f).coerceIn(19.dp, 24.dp)
-                                        val labelFontSize = when {
-                                            isExpanded -> 12.sp
-                                            isCompact -> 10.5.sp
-                                            else -> 11.5.sp
-                                        }
-                                        val pages = dockTools.chunked(cols)
+                            if (dockTools.isNotEmpty()) {
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    val isCompact = maxWidth < 360.dp
+                                    val isExpanded = maxWidth >= 700.dp
+                                    val outerPad = when {
+                                        isExpanded -> 16.dp
+                                        isCompact -> 6.dp
+                                        else -> 10.dp
+                                    }
+                                    val colGap = when {
+                                        isExpanded -> 12.dp
+                                        isCompact -> 6.dp
+                                        else -> 8.dp
+                                    }
+                                    val gridAvailWidth = (maxWidth - outerPad * 2).coerceAtMost(560.dp)
+                                    val cols = 4
+                                    val rowsPerPage = 2
+                                    val pageCapacity = cols * rowsPerPage
+                                    val cellWidth = ((gridAvailWidth - colGap * (cols - 1)) / cols.toFloat()).coerceAtLeast(48.dp)
+                                    val cellHeight = (cellWidth * 0.60f).coerceIn(48.dp, 54.dp)
+                                    val iconSize = (cellWidth * 0.27f).coerceIn(19.dp, 24.dp)
+                                    val labelFontSize = when {
+                                        isExpanded -> 12.sp
+                                        isCompact -> 10.5.sp
+                                        else -> 11.5.sp
+                                    }
+                                    val pages = dockTools.chunked(pageCapacity)
 
-                                        if (pages.size <= 1) {
-                                            BottomDockPageGrid(
-                                                pageItems = dockTools,
-                                                cols = cols,
-                                                rows = rowsPerPage,
-                                                cellWidth = cellWidth,
-                                                cellHeight = cellHeight,
-                                                iconSize = iconSize,
-                                                labelFontSize = labelFontSize,
-                                                colGap = colGap,
-                                                outerPad = outerPad,
-                                                holdHideEnabled = false,
-                                                onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
-                                            )
-                                        } else {
+                                    if (pages.size <= 1) {
+                                        BottomDockPageGrid(
+                                            pageItems = dockTools,
+                                            cols = cols,
+                                            rows = rowsPerPage,
+                                            cellWidth = cellWidth,
+                                            cellHeight = cellHeight,
+                                            iconSize = iconSize,
+                                            labelFontSize = labelFontSize,
+                                            colGap = colGap,
+                                            outerPad = outerPad,
+                                            holdHideEnabled = false,
+                                            onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                                        )
+                                    } else {
                                             val realPageCount = pages.size
                                             val virtualCount = realPageCount * 1000
                                             val initialVirtualPage = remember(realPageCount) {
@@ -1236,6 +1229,20 @@ fun EditorScreen(
                         .align(Alignment.TopCenter)
                         .padding(top = topBarHeightDp + 8.dp)
                 )
+
+                // Single-tap outside scrim while Layer Mode is open: exits Layer Mode & keeps selected object selected
+                if (showLayersDrawer) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    viewModel.setShowLayersDrawer(false)
+                                }
+                            }
+                            .testTag("layers_drawer_outside_scrim")
+                    )
+                }
 
                 // Movable Floating Layers Button in Top-Right Canvas Corner (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
                 run {
@@ -1401,7 +1408,8 @@ fun EditorScreen(
                     isEditingFillMedia = isEditingFillMedia,
                     onSelectLayerTexture = { viewModel.openTextureEditorForLayer(it) },
                     onToggleLayerTextureVisibility = { viewModel.toggleTextureEnabledForLayer(it) },
-                    onClearLayerTexture = { viewModel.clearTextureForLayer(it) }
+                    onClearLayerTexture = { viewModel.clearTextureForLayer(it) },
+                    isDrawerOpen = showLayersDrawer
                 )
             }
 

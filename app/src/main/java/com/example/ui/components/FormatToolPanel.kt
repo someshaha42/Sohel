@@ -1,14 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,19 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,13 +42,10 @@ import com.example.ui.theme.neumorphicRecessed
 fun FormatToolPanel(
     selectedLayer: EditorLayer?,
     onUpdateTextLayer: ((TextLayer) -> TextLayer) -> Unit,
-    onApplyTextCase: (TextCaseMode) -> Unit,
-    onFlipHorizontal: (String) -> Unit,
-    onFlipVertical: (String) -> Unit,
-    onFitToCanvas: () -> Unit,
-    onFillCanvas: () -> Unit
+    onApplyTextCase: (TextCaseMode) -> Unit
 ) {
-    if (selectedLayer == null) {
+    val textLayer = selectedLayer as? TextLayer
+    if (textLayer == null) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -65,7 +53,7 @@ fun FormatToolPanel(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Select a layer to use Format options.",
+                text = "Select a text layer to use Format options.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -73,8 +61,7 @@ fun FormatToolPanel(
         return
     }
 
-    val textLayer = selectedLayer as? TextLayer
-    val layerLocked = selectedLayer.locked
+    val textEnabled = !textLayer.locked
     val styleColors = StudioStyleTheme.colors
     val activeSegmentBg = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.28f else 0.16f)
     val activeTextTint = if (styleColors.isDark) Color.White else styleColors.minimalistPrimary
@@ -89,7 +76,6 @@ fun FormatToolPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Row 1: B | I | U | S
-        val textEnabled = textLayer != null && !layerLocked
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -102,13 +88,13 @@ fun FormatToolPanel(
             FormatStyleToggleItem(
                 label = "B",
                 contentDesc = "Bold",
-                selected = textLayer?.isBold == true,
+                selected = textLayer.isBold,
                 enabled = textEnabled,
                 fontWeight = FontWeight.Bold,
                 fontStyle = FontStyle.Normal,
                 textDecoration = TextDecoration.None,
                 activeBg = activeSegmentBg,
-                tint = (if (textLayer?.isBold == true) activeTextTint else inactiveTextTint).let {
+                tint = (if (textLayer.isBold) activeTextTint else inactiveTextTint).let {
                     if (textEnabled) it else it.copy(alpha = disabledAlpha)
                 },
                 tag = "format_bold_button",
@@ -120,13 +106,13 @@ fun FormatToolPanel(
             FormatStyleToggleItem(
                 label = "I",
                 contentDesc = "Italic",
-                selected = textLayer?.isItalic == true,
+                selected = textLayer.isItalic,
                 enabled = textEnabled,
                 fontWeight = FontWeight.Medium,
                 fontStyle = FontStyle.Italic,
                 textDecoration = TextDecoration.None,
                 activeBg = activeSegmentBg,
-                tint = (if (textLayer?.isItalic == true) activeTextTint else inactiveTextTint).let {
+                tint = (if (textLayer.isItalic) activeTextTint else inactiveTextTint).let {
                     if (textEnabled) it else it.copy(alpha = disabledAlpha)
                 },
                 tag = "format_italic_button",
@@ -138,13 +124,13 @@ fun FormatToolPanel(
             FormatStyleToggleItem(
                 label = "U",
                 contentDesc = "Underline",
-                selected = textLayer?.isUnderline == true,
+                selected = textLayer.isUnderline,
                 enabled = textEnabled,
                 fontWeight = FontWeight.Medium,
                 fontStyle = FontStyle.Normal,
                 textDecoration = TextDecoration.Underline,
                 activeBg = activeSegmentBg,
-                tint = (if (textLayer?.isUnderline == true) activeTextTint else inactiveTextTint).let {
+                tint = (if (textLayer.isUnderline) activeTextTint else inactiveTextTint).let {
                     if (textEnabled) it else it.copy(alpha = disabledAlpha)
                 },
                 tag = "format_underline_button",
@@ -156,13 +142,13 @@ fun FormatToolPanel(
             FormatStyleToggleItem(
                 label = "S",
                 contentDesc = "Strikethrough",
-                selected = textLayer?.isStrikethrough == true,
+                selected = textLayer.isStrikethrough,
                 enabled = textEnabled,
                 fontWeight = FontWeight.Medium,
                 fontStyle = FontStyle.Normal,
                 textDecoration = TextDecoration.LineThrough,
                 activeBg = activeSegmentBg,
-                tint = (if (textLayer?.isStrikethrough == true) activeTextTint else inactiveTextTint).let {
+                tint = (if (textLayer.isStrikethrough) activeTextTint else inactiveTextTint).let {
                     if (textEnabled) it else it.copy(alpha = disabledAlpha)
                 },
                 tag = "format_strikethrough_button",
@@ -195,7 +181,7 @@ fun FormatToolPanel(
                     Triple(TextCaseMode.LOWERCASE, "aa", "Lowercase")
                 )
                 caseItems.forEach { (mode, textLabel, desc) ->
-                    val isCaseSelected = textLayer?.textCaseMode == mode
+                    val isCaseSelected = textLayer.textCaseMode == mode
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -247,7 +233,7 @@ fun FormatToolPanel(
                     TextAlignOption.RIGHT to "Align Right"
                 )
                 alignItems.forEach { (alignOpt, desc) ->
-                    val isAlignSelected = textLayer?.explicitAlign == alignOpt
+                    val isAlignSelected = textLayer.explicitAlign == alignOpt
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -285,53 +271,6 @@ fun FormatToolPanel(
                     }
                 }
             }
-        }
-
-        // Row 3: Flip H | Flip V | Fit | Fill
-        val layerEnabled = !layerLocked
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FormatBottomActionItem(
-                label = "Flip H",
-                selected = selectedLayer.flipHorizontal,
-                enabled = layerEnabled,
-                tag = "format_flip_h_button",
-                modifier = Modifier.weight(1f),
-                onClick = { onFlipHorizontal(selectedLayer.id) },
-                iconContent = { tint -> FormatFlipHorizontalIcon(tint = tint) }
-            )
-            FormatBottomActionItem(
-                label = "Flip V",
-                selected = selectedLayer.flipVertical,
-                enabled = layerEnabled,
-                tag = "format_flip_v_button",
-                modifier = Modifier.weight(1f),
-                onClick = { onFlipVertical(selectedLayer.id) },
-                iconContent = { tint -> FormatFlipVerticalIcon(tint = tint) }
-            )
-            FormatBottomActionItem(
-                label = "Fit",
-                selected = selectedLayer.fitSnapshot?.mode == "FIT",
-                enabled = layerEnabled,
-                tag = "format_fit_button",
-                modifier = Modifier.weight(1f),
-                onClick = onFitToCanvas,
-                iconContent = { tint -> FormatFitBoxIcon(tint = tint) }
-            )
-            FormatBottomActionItem(
-                label = "Fill",
-                selected = selectedLayer.fitSnapshot?.mode == "FILL",
-                enabled = layerEnabled,
-                tag = "format_fill_button",
-                modifier = Modifier.weight(1f),
-                onClick = onFillCanvas,
-                iconContent = { tint -> FormatFillBoxIcon(tint = tint) }
-            )
         }
     }
 }
@@ -385,55 +324,6 @@ private fun FormatStyleToggleItem(
 }
 
 @Composable
-private fun FormatBottomActionItem(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    tag: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    iconContent: @Composable (Color) -> Unit
-) {
-    val styleColors = StudioStyleTheme.colors
-    val tint = if (!enabled) {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    } else if (selected) {
-        styleColors.minimalistPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val tileMod = if (selected) {
-        modifier.neumorphicRaised(
-            cornerRadius = 12.dp,
-            surfaceOverride = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f),
-            selectedBorderColor = styleColors.minimalistPrimary.copy(alpha = 0.70f)
-        )
-    } else {
-        modifier.neumorphicRaised(cornerRadius = 12.dp)
-    }
-    Column(
-        modifier = tileMod
-            .clickable(enabled = enabled, onClick = onClick)
-            .minimumInteractiveComponentSize()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .semantics { contentDescription = label }
-            .testTag(tag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        iconContent(tint)
-        Spacer(modifier = Modifier.height(5.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = tint,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
 private fun FormatAlignBarsIcon(align: TextAlignOption, tint: Color) {
     Canvas(modifier = Modifier.size(20.dp)) {
         val w = size.width
@@ -460,126 +350,3 @@ private fun FormatAlignBarsIcon(align: TextAlignOption, tint: Color) {
     }
 }
 
-@Composable
-private fun FormatFlipHorizontalIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(24.dp)) {
-        val w = size.width
-        val h = size.height
-        val strokePx = 1.8.dp.toPx()
-        // Center vertical divider
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.5f, h * 0.14f),
-            end = Offset(w * 0.5f, h * 0.86f),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round
-        )
-        // Left triangle pointing right
-        val leftTri = Path().apply {
-            moveTo(w * 0.12f, h * 0.24f)
-            lineTo(w * 0.38f, h * 0.5f)
-            lineTo(w * 0.12f, h * 0.76f)
-            close()
-        }
-        drawPath(
-            path = leftTri,
-            color = tint,
-            style = Stroke(width = strokePx, join = StrokeJoin.Round)
-        )
-        // Right triangle pointing left
-        val rightTri = Path().apply {
-            moveTo(w * 0.88f, h * 0.24f)
-            lineTo(w * 0.62f, h * 0.5f)
-            lineTo(w * 0.88f, h * 0.76f)
-            close()
-        }
-        drawPath(
-            path = rightTri,
-            color = tint,
-            style = Stroke(width = strokePx, join = StrokeJoin.Round)
-        )
-    }
-}
-
-@Composable
-private fun FormatFlipVerticalIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(24.dp)) {
-        val w = size.width
-        val h = size.height
-        val strokePx = 1.8.dp.toPx()
-        // Center horizontal divider
-        drawLine(
-            color = tint,
-            start = Offset(w * 0.14f, h * 0.5f),
-            end = Offset(w * 0.86f, h * 0.5f),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round
-        )
-        // Top triangle pointing down
-        val topTri = Path().apply {
-            moveTo(w * 0.24f, h * 0.12f)
-            lineTo(w * 0.76f, h * 0.12f)
-            lineTo(w * 0.5f, h * 0.38f)
-            close()
-        }
-        drawPath(
-            path = topTri,
-            color = tint,
-            style = Stroke(width = strokePx, join = StrokeJoin.Round)
-        )
-        // Bottom triangle pointing up
-        val botTri = Path().apply {
-            moveTo(w * 0.24f, h * 0.88f)
-            lineTo(w * 0.76f, h * 0.88f)
-            lineTo(w * 0.5f, h * 0.62f)
-            close()
-        }
-        drawPath(
-            path = botTri,
-            color = tint,
-            style = Stroke(width = strokePx, join = StrokeJoin.Round)
-        )
-    }
-}
-
-@Composable
-private fun FormatFitBoxIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(24.dp)) {
-        val w = size.width
-        val h = size.height
-        val strokePx = 1.8.dp.toPx()
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(w * 0.12f, h * 0.20f),
-            size = Size(w * 0.76f, h * 0.60f),
-            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-            style = Stroke(width = strokePx)
-        )
-        drawRect(
-            color = tint.copy(alpha = 0.38f),
-            topLeft = Offset(w * 0.28f, h * 0.23f),
-            size = Size(w * 0.44f, h * 0.54f)
-        )
-    }
-}
-
-@Composable
-private fun FormatFillBoxIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(24.dp)) {
-        val w = size.width
-        val h = size.height
-        val strokePx = 1.8.dp.toPx()
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(w * 0.12f, h * 0.20f),
-            size = Size(w * 0.76f, h * 0.60f),
-            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-            style = Stroke(width = strokePx)
-        )
-        drawRect(
-            color = tint.copy(alpha = 0.42f),
-            topLeft = Offset(w * 0.16f, h * 0.24f),
-            size = Size(w * 0.68f, h * 0.52f)
-        )
-    }
-}
