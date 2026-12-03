@@ -323,7 +323,7 @@ private fun SavedMediaListCard(
 }
 
 @Composable
-private fun SavedMediaInspector(
+fun SavedMediaInspector(
     item: SavedMediaItem,
     onClose: () -> Unit,
     onShare: () -> Unit

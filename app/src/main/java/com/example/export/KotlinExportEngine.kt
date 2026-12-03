@@ -57,6 +57,32 @@ class KotlinExportEngine(private val context: Context) {
         val format: ExportImageFormat
     )
 
+    data class PreparedExportCrop(
+        val sceneBitmap: Bitmap,
+        val sceneWorldRect: WorldRect,
+        val initialAutoCropNorm: ImageCropRect,
+        val pixelsPerWorldUnit: Float,
+        val hasObjects: Boolean
+    ) {
+        fun cropWorldRectFor(cropNorm: ImageCropRect): WorldRect {
+            val n = cropNorm.normalized()
+            return WorldRect(
+                minX = sceneWorldRect.minX + n.left * sceneWorldRect.width,
+                minY = sceneWorldRect.minY + n.top * sceneWorldRect.height,
+                maxX = sceneWorldRect.minX + n.right * sceneWorldRect.width,
+                maxY = sceneWorldRect.minY + n.bottom * sceneWorldRect.height
+            )
+        }
+
+        fun computeOutputDimensions(cropNorm: ImageCropRect): Pair<Int, Int> {
+            return CombinedBoundsCalculator.computeObjectNativeDimensions(
+                cropWorldRect = cropWorldRectFor(cropNorm),
+                pixelsPerWorldUnit = pixelsPerWorldUnit,
+                maxLongEdge = 5120
+            )
+        }
+    }
+
     data class ExportPlan(
         val width: Int,
         val height: Int,
@@ -246,7 +272,8 @@ class KotlinExportEngine(private val context: Context) {
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
         inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
-        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        customWorldBounds: WorldRect? = null
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         val assetCache = ExportAssetCache(inMemoryBitmaps)
         try {
@@ -256,7 +283,8 @@ class KotlinExportEngine(private val context: Context) {
                 viewportAspectRatio = viewportAspectRatio,
                 targetLongEdge = targetLongEdge,
                 assetCache = assetCache,
-                cropMode = cropMode
+                cropMode = cropMode,
+                customWorldBounds = customWorldBounds
             )
 
             FileOutputStream(outFile).use { fos ->
@@ -291,7 +319,8 @@ class KotlinExportEngine(private val context: Context) {
         targetLongEdge: Int = 5120,
         inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
         opaqueWhiteBackground: Boolean = false,
-        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        customWorldBounds: WorldRect? = null
     ): Bitmap = withContext(Dispatchers.IO) {
         val assetCache = ExportAssetCache(inMemoryBitmaps)
         try {
@@ -301,7 +330,8 @@ class KotlinExportEngine(private val context: Context) {
                 viewportAspectRatio = viewportAspectRatio,
                 targetLongEdge = targetLongEdge,
                 assetCache = assetCache,
-                cropMode = cropMode
+                cropMode = cropMode,
+                customWorldBounds = customWorldBounds
             )
             val output = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888)
             if (plan.isEmpty) {
@@ -389,13 +419,99 @@ class KotlinExportEngine(private val context: Context) {
         }
     }
 
+    suspend fun prepareExportCropSession(
+        document: ProjectDocument,
+        fontRenderEngine: FontRenderEngine,
+        viewportAspectRatio: Float = document.canvas.ratioFloat,
+        previewMaxEdge: Int = 1440,
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+    ): PreparedExportCrop = withContext(Dispatchers.IO) {
+        val assetCache = ExportAssetCache(inMemoryBitmaps)
+        try {
+            val boundsResult = CombinedBoundsCalculator.calculate(
+                document = document,
+                fontRenderEngine = fontRenderEngine,
+                viewportAspectRatio = viewportAspectRatio,
+                imageSizeProvider = { imgLayer -> assetCache.getDimensions(imgLayer) },
+                opaqueScanProvider = { imgLayer -> assetCache.getOpaqueBoundsNorm(imgLayer) }
+            )
+            val worldW = boundsResult.worldSpace.worldW
+            val worldH = boundsResult.worldSpace.worldH
+            val hasObjects = boundsResult.combinedBounds.isValid && boundsResult.topLevelBounds.isNotEmpty()
+            val autoBounds = if (hasObjects) {
+                boundsResult.combinedBounds
+            } else {
+                WorldRect(0f, 0f, worldW, worldH)
+            }
+            val margin = max(
+                max(autoBounds.width, autoBounds.height) * 0.24f,
+                min(worldW, worldH) * 0.14f
+            )
+            val sceneWorldRect = WorldRect(
+                minX = autoBounds.minX - margin,
+                minY = autoBounds.minY - margin,
+                maxX = autoBounds.maxX + margin,
+                maxY = autoBounds.maxY + margin
+            )
+
+            val initialLeft = ((autoBounds.minX - sceneWorldRect.minX) / sceneWorldRect.width.coerceAtLeast(1f))
+                .coerceIn(0.02f, 0.84f)
+            val initialTop = ((autoBounds.minY - sceneWorldRect.minY) / sceneWorldRect.height.coerceAtLeast(1f))
+                .coerceIn(0.02f, 0.84f)
+            val initialRight = ((autoBounds.maxX - sceneWorldRect.minX) / sceneWorldRect.width.coerceAtLeast(1f))
+                .coerceIn((initialLeft + 0.12f).coerceAtMost(0.98f), 0.98f)
+            val initialBottom = ((autoBounds.maxY - sceneWorldRect.minY) / sceneWorldRect.height.coerceAtLeast(1f))
+                .coerceIn((initialTop + 0.12f).coerceAtMost(0.98f), 0.98f)
+            val initialAutoCropNorm = ImageCropRect(initialLeft, initialTop, initialRight, initialBottom).normalized()
+
+            val densityPxPerWorldUnit = CombinedBoundsCalculator.computeObjectNativePixelDensity(
+                document = document,
+                boundsResult = boundsResult,
+                cropWorldRect = autoBounds,
+                imageSizeProvider = { imgLayer -> assetCache.getDimensions(imgLayer) }
+            )
+
+            val scenePlan = buildExportPlan(
+                document = document,
+                fontRenderEngine = fontRenderEngine,
+                viewportAspectRatio = viewportAspectRatio,
+                targetLongEdge = previewMaxEdge.coerceIn(360, 1800),
+                assetCache = assetCache,
+                cropMode = ExportCropMode.AUTOMATIC,
+                customWorldBounds = sceneWorldRect
+            )
+            val sceneBmp = Bitmap.createBitmap(scenePlan.width, scenePlan.height, Bitmap.Config.ARGB_8888)
+            if (!scenePlan.isEmpty) {
+                renderTiledBands(
+                    plan = scenePlan,
+                    document = document,
+                    fontRenderEngine = fontRenderEngine,
+                    assetCache = assetCache,
+                    opaqueWhiteBackground = false
+                ) { bandY, rows, argbBand ->
+                    sceneBmp.setPixels(argbBand, 0, scenePlan.width, 0, bandY, scenePlan.width, rows)
+                }
+            }
+            PreparedExportCrop(
+                sceneBitmap = sceneBmp,
+                sceneWorldRect = sceneWorldRect,
+                initialAutoCropNorm = initialAutoCropNorm,
+                pixelsPerWorldUnit = densityPxPerWorldUnit,
+                hasObjects = hasObjects
+            )
+        } finally {
+            assetCache.releaseAll()
+        }
+    }
+
     private fun buildExportPlan(
         document: ProjectDocument,
         fontRenderEngine: FontRenderEngine,
         viewportAspectRatio: Float,
         targetLongEdge: Int,
         assetCache: ExportAssetCache,
-        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        customWorldBounds: WorldRect? = null
     ): ExportPlan {
         val boundsResult = CombinedBoundsCalculator.calculate(
             document = document,
@@ -406,8 +522,9 @@ class KotlinExportEngine(private val context: Context) {
         )
 
         val safeLongEdge = targetLongEdge.coerceIn(64, MAX_EXPORT_DIM)
+        val hasCustomBounds = customWorldBounds != null && customWorldBounds.isValid
         val isManual = (cropMode == ExportCropMode.MANUAL)
-        if (!isManual && (!boundsResult.combinedBounds.isValid || boundsResult.topLevelBounds.isEmpty())) {
+        if (!isManual && !hasCustomBounds && (!boundsResult.combinedBounds.isValid || boundsResult.topLevelBounds.isEmpty())) {
             val (emptyW, emptyH) = MediaStorageManager.scaleToLongEdge(
                 viewportAspectRatio.coerceIn(0.2f, 5f),
                 min(safeLongEdge, 1024)
@@ -424,16 +541,16 @@ class KotlinExportEngine(private val context: Context) {
             )
         }
 
-        val rawBounds = if (isManual) {
-            WorldRect(0f, 0f, boundsResult.worldSpace.worldW, boundsResult.worldSpace.worldH)
-        } else {
-            boundsResult.combinedBounds
+        val rawBounds = when {
+            hasCustomBounds -> customWorldBounds!!
+            isManual -> WorldRect(0f, 0f, boundsResult.worldSpace.worldW, boundsResult.worldSpace.worldH)
+            else -> boundsResult.combinedBounds
         }
         val rawAspect = (rawBounds.width / rawBounds.height).coerceIn(0.05f, 20f)
         val (outW, outH) = MediaStorageManager.scaleToLongEdge(rawAspect, safeLongEdge)
 
-        // Small sub-pixel AA safety margin only in Automatic mode if rotated/text/effects exist; Manual uses full canvas
-        val hasSoftEdges = !isManual && boundsResult.topLevelBounds.any { needsAntiAliasSafetyMargin(it.layer) }
+        // Small sub-pixel AA safety margin only in Automatic mode if rotated/text/effects exist; Manual or user-adjusted crop uses exact bounds
+        val hasSoftEdges = !isManual && !hasCustomBounds && boundsResult.topLevelBounds.any { needsAntiAliasSafetyMargin(it.layer) }
         val scaleEst = min(outW.toFloat() / rawBounds.width, outH.toFloat() / rawBounds.height)
         val worldMargin = if (hasSoftEdges) (1.25f / scaleEst.coerceAtLeast(0.1f)) else 0f
         val finalWorldBounds = rawBounds.expand(worldMargin)
@@ -448,7 +565,7 @@ class KotlinExportEngine(private val context: Context) {
         val originShiftY = centeredPadY - finalWorldBounds.minY * exportScale
 
         val culledEntries = boundsResult.topLevelBounds.map { entry ->
-            val padPx = 4f
+            val padPx = 16f
             TileLayerEntry(
                 layer = entry.layer,
                 exportBounds = RectF(
@@ -468,7 +585,7 @@ class KotlinExportEngine(private val context: Context) {
             originShiftX = originShiftX,
             originShiftY = originShiftY,
             tileCulledEntries = culledEntries,
-            isEmpty = false
+            isEmpty = boundsResult.topLevelBounds.isEmpty()
         )
     }
 

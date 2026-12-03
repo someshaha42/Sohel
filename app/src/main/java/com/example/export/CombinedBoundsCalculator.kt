@@ -267,7 +267,15 @@ object CombinedBoundsCalculator {
                 val drawW = if (imgRatio >= 1f) world.baseUnit * 0.85f else world.baseUnit * 0.85f * imgRatio
                 val drawH = if (imgRatio >= 1f) world.baseUnit * 0.85f / imgRatio else world.baseUnit * 0.85f
 
-                val tightNorm = opaqueScanProvider(layer) ?: RectF(0f, 0f, 1f, 1f)
+                val rawTightNorm = opaqueScanProvider(layer) ?: RectF(0f, 0f, 1f, 1f)
+                val tightNorm = if (rawTightNorm.left > 0.001f || rawTightNorm.top > 0.001f || rawTightNorm.right < 0.999f || rawTightNorm.bottom < 0.999f) {
+                    RectF(
+                        (rawTightNorm.left - 0.008f).coerceAtLeast(0f),
+                        (rawTightNorm.top - 0.008f).coerceAtLeast(0f),
+                        (rawTightNorm.right + 0.008f).coerceAtMost(1f),
+                        (rawTightNorm.bottom + 0.008f).coerceAtMost(1f)
+                    )
+                } else rawTightNorm
                 val effNorm = intersectContentWithLiveCrop(tightNorm, layer.effectiveLiveCrop)
                 val localCenterRect = WorldRect(
                     minX = (effNorm.left - 0.5f) * drawW,
@@ -443,10 +451,104 @@ object CombinedBoundsCalculator {
                     t = max(t, (-dy).coerceAtLeast(0f))
                     b = max(b, dy.coerceAtLeast(0f))
                 }
+                LayerAccentMode.SHADOW -> {
+                    val blurMargin = (accent.shadowDistance.coerceIn(0f, 60f) * 0.35f + 4f) * scaleRatio
+                    l = max(l, blurMargin); r = max(r, blurMargin)
+                    t = max(t, blurMargin); b = max(b, blurMargin)
+                }
+                LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> {
+                    val strokeMargin = 3f * scaleRatio
+                    l = max(l, strokeMargin); r = max(r, strokeMargin)
+                    t = max(t, strokeMargin); b = max(b, strokeMargin)
+                }
                 else -> Unit
             }
         }
         return EffectPadding(l, t, r, b)
+    }
+
+    /**
+     * Computes natural object-driven pixels-per-world-unit density for [cropWorldRect]:
+     * - Photos contribute their native 1:1 cropped source pixel density (never blurred or artificially inflated).
+     * - Text/Vector layers contribute crisp vector density (~7 px/world-unit, scaling up for fine text).
+     */
+    fun computeObjectNativePixelDensity(
+        document: ProjectDocument,
+        boundsResult: CombinedBoundsResult,
+        cropWorldRect: WorldRect,
+        imageSizeProvider: (ImageLayer) -> Pair<Int, Int>
+    ): Float {
+        var maxPhotoDensity = 0f
+        var maxTextDensity = 0f
+
+        fun visitLayer(layer: EditorLayer, parentScale: Float) {
+            if (!layer.visible) return
+            val cumulativeScale = (layer.scale * parentScale).coerceAtLeast(0.05f)
+            when (layer) {
+                is GroupLayer -> {
+                    for (child in layer.children) {
+                        visitLayer(child, cumulativeScale)
+                    }
+                }
+                is ImageLayer -> {
+                    val (rawW, rawH) = imageSizeProvider(layer)
+                    if (rawW > 0 && rawH > 0) {
+                        val cropNorm = layer.crop.normalized()
+                        val srcCropW = ((cropNorm.right - cropNorm.left) * rawW).coerceAtLeast(1f)
+                        val srcCropH = ((cropNorm.bottom - cropNorm.top) * rawH).coerceAtLeast(1f)
+                        val imgRatio = srcCropW / srcCropH
+                        val baseU = boundsResult.worldSpace.baseUnit
+                        val drawW = if (imgRatio >= 1f) baseU * 0.85f else baseU * 0.85f * imgRatio
+                        val drawH = if (imgRatio >= 1f) baseU * 0.85f / imgRatio else baseU * 0.85f
+                        val worldDrawW = (drawW * cumulativeScale * layer.stretchX).coerceAtLeast(1f)
+                        val worldDrawH = (drawH * cumulativeScale * layer.stretchY).coerceAtLeast(1f)
+                        val d = max(srcCropW / worldDrawW, srcCropH / worldDrawH)
+                        maxPhotoDensity = max(maxPhotoDensity, d)
+                    }
+                }
+                is TextLayer -> {
+                    if (layer.text.isNotBlank()) {
+                        val effWorldPt = (layer.fontSizeSp * boundsResult.worldSpace.resolutionFactor * cumulativeScale).coerceAtLeast(8f)
+                        val textD = max(7.0f, (112f / effWorldPt)).coerceAtMost(10.0f)
+                        maxTextDensity = max(maxTextDensity, textD)
+                    }
+                }
+            }
+        }
+
+        val intersectingTopLevels = boundsResult.topLevelBounds.filter { entry ->
+            entry.worldBounds.intersects(cropWorldRect)
+        }
+        if (intersectingTopLevels.isNotEmpty()) {
+            for (entry in intersectingTopLevels) {
+                visitLayer(entry.layer, 1f)
+            }
+        } else {
+            for (layer in document.layers) {
+                visitLayer(layer, 1f)
+            }
+        }
+
+        val chosen = max(maxPhotoDensity, maxTextDensity)
+        return (if (chosen > 0.1f) chosen else 4.0f).coerceIn(1.5f, 32f)
+    }
+
+    fun computeObjectNativeDimensions(
+        cropWorldRect: WorldRect,
+        pixelsPerWorldUnit: Float,
+        maxLongEdge: Int = 5120
+    ): Pair<Int, Int> {
+        val safeW = cropWorldRect.width.coerceAtLeast(1f)
+        val safeH = cropWorldRect.height.coerceAtLeast(1f)
+        val rawPxW = safeW * pixelsPerWorldUnit
+        val rawPxH = safeH * pixelsPerWorldUnit
+        val rawMax = max(rawPxW, rawPxH)
+        val clampScale = if (rawMax > maxLongEdge.toFloat()) {
+            maxLongEdge.toFloat() / rawMax
+        } else 1f
+        val outW = (rawPxW * clampScale).roundToInt().coerceIn(64, maxLongEdge)
+        val outH = (rawPxH * clampScale).roundToInt().coerceIn(64, maxLongEdge)
+        return outW to outH
     }
 
     private fun mapLocalRectThroughWarpAndMatrix(

@@ -853,14 +853,18 @@ class ComposeRegressionTest {
         assertFalse(vm.isCreatorViewActive.value)
         composeRule.onNodeWithTag("undo_button").assertIsDisplayed()
 
-        // Opening Save dialog shows Quality: 5K Ultra HD ONLY (without 4K, 2K, or Custom)
+        // Opening Save directly launches Pre-Save Crop Mode without Format, Manual/Automatic, or forced 5K/4K/2K/Custom chips
         composeRule.onNodeWithTag("save_project_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Quality").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_res_res_5k").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_overlay").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_5k").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_4k").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_2k").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_res_custom").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_mode_manual").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_mode_automatic").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_format_png").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_format_jpg").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -1330,13 +1334,13 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
 
-        // 3. Save dialog: ONLY 5K quality + format options
+        // 3. Save button directly launches Pre-Save Crop Mode (PNG default, no Format/Quality/Manual-Automatic clutter)
         composeRule.onNodeWithTag("save_project_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("export_format_png").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_jpg").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_res_res_5k").assertIsDisplayed()
-        composeRule.onNodeWithText("5K Ultra HD").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_overlay").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("export_format_png").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_format_jpg").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_5k").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_4k").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_res_custom").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("export_custom_width_input").fetchSemanticsNodes().size)
@@ -1560,11 +1564,11 @@ class ComposeRegressionTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun saveExportDialogShowsManualAndAutomaticAndRequiresPreviewBeforeSaving() {
+    fun saveButtonOpensPreSaveCropModeAndCompletesWithDoneLeftAndViewRightWithoutSaveButton() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         vm.selectCanvasPreset(CanvasDimensions.PORTRAIT_9_16)
-        vm.addTextLayer("Hi")
+        vm.addTextLayer("CropSave")
 
         composeRule.setContent {
             PixelForgeTheme {
@@ -1578,57 +1582,59 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
+        // 1. Tapping Save directly opens Pre-Save Crop Mode WITHOUT saving immediately or showing Manual/Auto/Format/Quality
         composeRule.onNodeWithTag("save_project_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_crop_overlay").assertIsDisplayed()
+        assertEquals(ExportFeedbackState.Idle, vm.exportFeedback.value)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_mode_manual").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_mode_automatic").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_format_png").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_res_res_5k").fetchSemanticsNodes().size)
 
-        // Left = Manual, Right = Automatic (default)
-        val manualBounds = composeRule.onNodeWithTag("export_crop_mode_manual").assertIsDisplayed().getBoundsInRoot()
-        val autoBounds = composeRule.onNodeWithTag("export_crop_mode_automatic").assertIsDisplayed().getBoundsInRoot()
+        composeRule.waitUntil(timeoutMillis = 8000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.exportCropSession.value is com.example.ui.ExportCropSessionState.Ready
+        }
+        composeRule.waitForIdle()
+
+        // Crop handles & object-matched dimension readout are displayed
+        composeRule.onNodeWithTag("export_crop_scene_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_dimensions_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_corner_tl").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_corner_br").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_edge_right").assertIsDisplayed()
+
+        // Adjust crop box before saving
+        composeRule.onNodeWithTag("export_crop_corner_br").performTouchInput {
+            down(center)
+            moveBy(Offset(-24f, -18f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        // 2. Tap Save inside Crop Mode -> exports PNG and opens Done (left) + View (right) dialog with NO Save button
+        composeRule.onNodeWithTag("export_crop_save_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 8000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.exportFeedback.value is ExportFeedbackState.Success
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_save_button").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("export_confirm_save_button").fetchSemanticsNodes().size)
+
+        val doneBounds = composeRule.onNodeWithTag("export_saved_done_button").assertIsDisplayed().getBoundsInRoot()
+        val viewBounds = composeRule.onNodeWithTag("export_saved_view_button").assertIsDisplayed().getBoundsInRoot()
         assertTrue(
-            "Manual option (${manualBounds.left}) must appear to the left of Automatic (${autoBounds.left})",
-            manualBounds.right <= autoBounds.left + 2.dp
+            "Done button (${doneBounds.left}) must appear to the left of View button (${viewBounds.left})",
+            doneBounds.right <= viewBounds.left + 2.dp
         )
 
-        // First tap on Save shows Preview WITHOUT triggering actual file export
-        composeRule.onNodeWithTag("export_confirm_save_button").performClick()
+        // 3. Tapping View opens full-screen image inspector cleanly
+        composeRule.onNodeWithTag("export_saved_view_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("export_preview_container").assertIsDisplayed()
-        assertEquals(ExportFeedbackState.Idle, vm.exportFeedback.value)
-
-        composeRule.waitUntil(timeoutMillis = 8000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            val s = vm.exportPreview.value
-            s is ExportPreviewState.Ready || s is ExportPreviewState.Error
-        }
-        assertTrue("Expected ExportPreviewState.Ready, got ${vm.exportPreview.value}", vm.exportPreview.value is ExportPreviewState.Ready)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("export_preview_image").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("export_preview_dimensions").performScrollTo().assertIsDisplayed()
-        val autoDims = vm.exportPreview.value as ExportPreviewState.Ready
-
-        // Tapping Manual refreshes preview with full 9:16 portrait dimensions
-        composeRule.onNodeWithTag("export_crop_mode_manual").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 8000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            val state = vm.exportPreview.value
-            state is ExportPreviewState.Error ||
-                (state is ExportPreviewState.Ready &&
-                    (state.result.outputWidth != autoDims.result.outputWidth ||
-                        state.result.outputHeight != autoDims.result.outputHeight))
-        }
-        assertTrue("Expected ExportPreviewState.Ready after Manual toggle, got ${vm.exportPreview.value}", vm.exportPreview.value is ExportPreviewState.Ready)
-        val manualDims = vm.exportPreview.value as ExportPreviewState.Ready
-        val manualRatio = manualDims.result.outputWidth.toFloat() / manualDims.result.outputHeight.toFloat()
-        val (vpW, vpH) = vm.canvasViewportSizePx.value
-        val expectedCanvasRatio = (vpW / vpH.coerceAtLeast(1f)).coerceIn(0.2f, 5f)
-        assertEquals("Manual preview must match full canvas viewport aspect ratio", expectedCanvasRatio, manualRatio, 0.02f)
-
-        // Second tap on Save initiates real export
-        composeRule.onNodeWithTag("export_confirm_save_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 8000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            vm.exportFeedback.value !is ExportFeedbackState.Idle
-        }
+        composeRule.onNodeWithTag("saved_media_inspector").assertIsDisplayed()
     }
 
     @Test

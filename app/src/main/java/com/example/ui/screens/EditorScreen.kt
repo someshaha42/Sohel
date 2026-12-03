@@ -137,10 +137,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.compat.rememberDeviceEnvironment
+import com.example.data.SavedMediaItem
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
 import com.example.model.TextAlignOption
 import com.example.model.TextLayer
+import com.example.ui.ExportCropSessionState
 import com.example.ui.ExportFeedbackState
 import com.example.ui.EyedropperTarget
 import com.example.ui.StudioViewModel
@@ -150,6 +152,8 @@ import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CropToolPanel
 import com.example.ui.components.DrawerDragCloseHandle
 import com.example.ui.components.EditorCanvasViewport
+import com.example.ui.components.ExportCropOverlay
+import com.example.ui.components.ExportSavedCompletionDialog
 import com.example.ui.components.FilterToolPanel
 import com.example.ui.components.FloatingEyedropperOverlay
 import com.example.ui.components.FontBrowserToolPanel
@@ -160,7 +164,6 @@ import com.example.ui.components.OutlineToolPanel
 import com.example.ui.components.PendingPhotoCropOverlay
 import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
-import com.example.ui.components.SaveExportDialog
 import com.example.ui.components.SpacingToolPanel
 import com.example.ui.components.TextureToolPanel
 import com.example.ui.theme.MinimalistRoyalBlue
@@ -213,7 +216,7 @@ fun EditorScreen(
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val exportFeedback by viewModel.exportFeedback.collectAsStateWithLifecycle()
-    val exportPreview by viewModel.exportPreview.collectAsStateWithLifecycle()
+    val exportCropSession by viewModel.exportCropSession.collectAsStateWithLifecycle()
     val fonts by viewModel.fonts.collectAsStateWithLifecycle()
     val fontsRecentToOld by viewModel.fontsRecentToOld.collectAsStateWithLifecycle()
     val selectedFontId by viewModel.selectedFontId.collectAsStateWithLifecycle()
@@ -230,7 +233,7 @@ fun EditorScreen(
 
     var showTopAddMenu by remember { mutableStateOf(false) }
     var showThreeDotMenu by remember { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
+    var inspectingSavedItem by remember { mutableStateOf<SavedMediaItem?>(null) }
     var pendingHideTab by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val density = LocalDensity.current
@@ -257,9 +260,16 @@ fun EditorScreen(
             isEditingFillMedia -> {
                 viewModel.setEditingFillMedia(false)
             }
-            showExportDialog -> {
+            inspectingSavedItem != null -> {
+                inspectingSavedItem = null
+            }
+            exportFeedback is ExportFeedbackState.Success -> {
                 viewModel.clearExportFeedback()
-                showExportDialog = false
+            }
+            exportCropSession !is ExportCropSessionState.Idle -> {
+                if (exportFeedback !is ExportFeedbackState.Exporting) {
+                    viewModel.cancelSaveCropMode()
+                }
             }
             isInlineTextEditing -> {
                 viewModel.confirmTextBox()
@@ -593,10 +603,7 @@ fun EditorScreen(
                                     icon = Icons.Rounded.Save,
                                     label = "Save",
                                     tag = "save_project_button",
-                                    onClick = {
-                                        viewModel.clearExportFeedback()
-                                        showExportDialog = true
-                                    }
+                                    onClick = { viewModel.openSaveCropMode() }
                                 )
                             )
                             add(
@@ -1431,35 +1438,58 @@ fun EditorScreen(
             }
         }
 
-    if (showExportDialog) {
-        SaveExportDialog(
-            canvas = document.canvas,
-            initialFormat = settings.exportFormat,
-            initialPreset = settings.exportResolutionPreset,
-            initialCustomWidth = settings.exportCustomWidth,
-            initialCustomHeight = settings.exportCustomHeight,
-            exportFeedback = exportFeedback,
-            exportPreview = exportPreview,
-            onRequestPreview = { fmt, cropMode ->
-                viewModel.generateExportPreview(format = fmt, cropMode = cropMode)
-            },
-            onExport = { fmt, preset, cw, ch, cropMode ->
-                viewModel.exportProjectWithOptions(
-                    format = fmt,
-                    preset = preset,
-                    customWidth = cw,
-                    customHeight = ch,
-                    shareImmediately = false,
-                    cropMode = cropMode
-                )
-            },
-            onDismiss = {
-                viewModel.clearExportFeedback()
-                viewModel.clearExportPreview()
-                showExportDialog = false
-            }
-        )
-    }
+        if (exportCropSession !is ExportCropSessionState.Idle) {
+            ExportCropOverlay(
+                cropSessionState = exportCropSession,
+                exportFeedback = exportFeedback,
+                onCancel = { viewModel.cancelSaveCropMode() },
+                onSaveCropped = { cropRect -> viewModel.commitCropAndExportPng(cropRect) }
+            )
+        }
+
+        val fbSuccess = exportFeedback as? ExportFeedbackState.Success
+        if (fbSuccess != null && !fbSuccess.shareImmediately) {
+            ExportSavedCompletionDialog(
+                successState = fbSuccess,
+                onDone = { viewModel.clearExportFeedback() },
+                onView = {
+                    val file = fbSuccess.file
+                    val item = SavedMediaItem(
+                        id = "file:${file.absolutePath}",
+                        filePath = file.absolutePath,
+                        contentUriString = null,
+                        displayName = file.name,
+                        width = fbSuccess.width.coerceAtLeast(1),
+                        height = fbSuccess.height.coerceAtLeast(1),
+                        sizeBytes = file.length(),
+                        formatLabel = if (file.extension.equals("jpg", true)) "JPG" else "PNG",
+                        modifiedAtMillis = file.lastModified()
+                    )
+                    viewModel.clearExportFeedback()
+                    inspectingSavedItem = item
+                }
+            )
+        }
+
+        val inspectItem = inspectingSavedItem
+        if (inspectItem != null) {
+            SavedMediaInspector(
+                item = inspectItem,
+                onClose = { inspectingSavedItem = null },
+                onShare = {
+                    val shareUri = viewModel.mediaManager.getShareUriForSavedMedia(inspectItem)
+                    if (shareUri != null) {
+                        val mime = if (inspectItem.formatLabel.equals("JPG", true)) "image/jpeg" else "image/png"
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = mime
+                            putExtra(Intent.EXTRA_STREAM, shareUri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share"))
+                    }
+                }
+            )
+        }
 
         if (isEyedropperActive) {
             FloatingEyedropperOverlay(

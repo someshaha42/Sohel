@@ -21,6 +21,7 @@ import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.example.compat.NativePixelEngine
 import com.example.export.KotlinExportEngine
+import com.example.export.WorldRect
 import com.example.fonts.FontRenderEngine
 import com.example.model.CanvasDimensions
 import com.example.model.EditorLayer
@@ -254,6 +255,20 @@ class MediaStorageManager(private val context: Context) {
         cropMode = cropMode,
         viewportAspectRatio = viewportAspectRatio,
         targetLongEdge5K = targetLongEdge5K,
+        previewMaxEdge = previewMaxEdge,
+        inMemoryBitmaps = inMemoryBitmaps
+    )
+
+    suspend fun prepareExportCropSession(
+        document: ProjectDocument,
+        fontRenderEngine: FontRenderEngine,
+        viewportAspectRatio: Float = document.canvas.ratioFloat,
+        previewMaxEdge: Int = 1440,
+        inMemoryBitmaps: Map<String, Bitmap> = emptyMap()
+    ): KotlinExportEngine.PreparedExportCrop = exportEngine.prepareExportCropSession(
+        document = document,
+        fontRenderEngine = fontRenderEngine,
+        viewportAspectRatio = viewportAspectRatio,
         previewMaxEdge = previewMaxEdge,
         inMemoryBitmaps = inMemoryBitmaps
     )
@@ -787,7 +802,8 @@ class MediaStorageManager(private val context: Context) {
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
         inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
-        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        customWorldBounds: WorldRect? = null
     ): Result<ExportedMediaResult> = withContext(Dispatchers.IO) {
         runCatching {
             val exportsDir = File(context.filesDir, "exports")
@@ -804,7 +820,8 @@ class MediaStorageManager(private val context: Context) {
                     viewportAspectRatio = viewportAspectRatio,
                     targetLongEdge = safeLongEdge,
                     inMemoryBitmaps = inMemoryBitmaps,
-                    cropMode = cropMode
+                    cropMode = cropMode,
+                    customWorldBounds = customWorldBounds
                 )
             } else {
                 val renderedJpg = exportEngine.renderAutoCroppedToBitmap(
@@ -814,7 +831,8 @@ class MediaStorageManager(private val context: Context) {
                     targetLongEdge = safeLongEdge,
                     inMemoryBitmaps = inMemoryBitmaps,
                     opaqueWhiteBackground = true,
-                    cropMode = cropMode
+                    cropMode = cropMode,
+                    customWorldBounds = customWorldBounds
                 )
                 val w = renderedJpg.width.coerceAtLeast(1)
                 val h = renderedJpg.height.coerceAtLeast(1)

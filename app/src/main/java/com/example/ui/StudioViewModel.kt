@@ -73,8 +73,21 @@ import kotlin.math.sin
 sealed interface ExportFeedbackState {
     data object Idle : ExportFeedbackState
     data object Exporting : ExportFeedbackState
-    data class Success(val file: File, val message: String, val shareImmediately: Boolean = false) : ExportFeedbackState
+    data class Success(
+        val file: File,
+        val message: String,
+        val shareImmediately: Boolean = false,
+        val width: Int = 0,
+        val height: Int = 0
+    ) : ExportFeedbackState
     data class Error(val message: String) : ExportFeedbackState
+}
+
+sealed interface ExportCropSessionState {
+    data object Idle : ExportCropSessionState
+    data object Preparing : ExportCropSessionState
+    data class Ready(val session: KotlinExportEngine.PreparedExportCrop) : ExportCropSessionState
+    data class Error(val message: String) : ExportCropSessionState
 }
 
 sealed interface ExportPreviewState {
@@ -278,7 +291,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _exportPreview = MutableStateFlow<ExportPreviewState>(ExportPreviewState.Idle)
     val exportPreview: StateFlow<ExportPreviewState> = _exportPreview.asStateFlow()
 
+    private val _exportCropSession = MutableStateFlow<ExportCropSessionState>(ExportCropSessionState.Idle)
+    val exportCropSession: StateFlow<ExportCropSessionState> = _exportCropSession.asStateFlow()
+
     private var exportPreviewJob: Job? = null
+    private var exportCropPrepareJob: Job? = null
 
     private val _imageBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val imageBitmaps: StateFlow<Map<String, Bitmap>> = _imageBitmaps.asStateFlow()
@@ -3120,7 +3137,96 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _exportFeedback.value = ExportFeedbackState.Success(
                         file = exported.file,
                         message = "Saved ${format.label} (${exported.width}×${exported.height}px) to $destText",
-                        shareImmediately = shareImmediately
+                        shareImmediately = shareImmediately,
+                        width = exported.width,
+                        height = exported.height
+                    )
+                    refreshSavedMedia()
+                }.onFailure { err ->
+                    _exportFeedback.value = ExportFeedbackState.Error(err.localizedMessage ?: "Export failed")
+                }
+                refreshDiagnostics(includeDetails = false)
+            } catch (t: Throwable) {
+                _exportFeedback.value = ExportFeedbackState.Error(t.localizedMessage ?: "Export failed")
+            }
+        }
+    }
+
+    fun openSaveCropMode() {
+        exportCropPrepareJob?.cancel()
+        val prev = _exportCropSession.value
+        if (prev is ExportCropSessionState.Ready && !prev.session.sceneBitmap.isRecycled) {
+            prev.session.sceneBitmap.recycle()
+        }
+        _exportFeedback.value = ExportFeedbackState.Idle
+        _exportCropSession.value = ExportCropSessionState.Preparing
+        exportCropPrepareJob = viewModelScope.launch {
+            runCatching {
+                mediaManager.prepareExportCropSession(
+                    document = _document.value,
+                    fontRenderEngine = fontRenderEngine,
+                    viewportAspectRatio = currentViewportAspectRatio(),
+                    previewMaxEdge = 1440,
+                    inMemoryBitmaps = _imageBitmaps.value
+                )
+            }.onSuccess { session ->
+                _exportCropSession.value = ExportCropSessionState.Ready(session)
+            }.onFailure { err ->
+                _exportCropSession.value = ExportCropSessionState.Error(err.localizedMessage ?: "Unable to open crop mode")
+            }
+        }
+    }
+
+    fun cancelSaveCropMode() {
+        exportCropPrepareJob?.cancel()
+        exportCropPrepareJob = null
+        val prev = _exportCropSession.value
+        _exportCropSession.value = ExportCropSessionState.Idle
+        if (prev is ExportCropSessionState.Ready && !prev.session.sceneBitmap.isRecycled) {
+            prev.session.sceneBitmap.recycle()
+        }
+        _exportFeedback.value = ExportFeedbackState.Idle
+    }
+
+    fun commitCropAndExportPng(cropNormInScene: ImageCropRect) {
+        val currentSession = (_exportCropSession.value as? ExportCropSessionState.Ready)?.session ?: return
+        if (_exportFeedback.value is ExportFeedbackState.Exporting) return
+
+        val cropWorldRect = currentSession.cropWorldRectFor(cropNormInScene)
+        val (targetW, targetH) = currentSession.computeOutputDimensions(cropNormInScene)
+        val targetLongEdge = maxOf(targetW, targetH).coerceIn(64, 5120)
+
+        viewModelScope.launch {
+            _exportFeedback.value = ExportFeedbackState.Exporting
+            try {
+                val doc = _document.value
+                val vpRatio = currentViewportAspectRatio()
+                runCatching {
+                    val thumbPath = mediaManager.saveProjectThumbnail(doc, fontRenderEngine, vpRatio)
+                    projectRepository.saveDocument(doc, thumbPath)
+                }
+                val res = mediaManager.exportAutoCroppedImageToAppAndGallery(
+                    document = doc,
+                    fontRenderEngine = fontRenderEngine,
+                    format = ExportImageFormat.PNG,
+                    viewportAspectRatio = vpRatio,
+                    targetLongEdge = targetLongEdge,
+                    inMemoryBitmaps = _imageBitmaps.value,
+                    cropMode = ExportCropMode.AUTOMATIC,
+                    customWorldBounds = cropWorldRect
+                )
+                res.onSuccess { exported ->
+                    _exportCropSession.value = ExportCropSessionState.Idle
+                    if (!currentSession.sceneBitmap.isRecycled) {
+                        currentSession.sceneBitmap.recycle()
+                    }
+                    val destText = if (exported.galleryUri != null) "Pictures/PixelForge" else "App Exports"
+                    _exportFeedback.value = ExportFeedbackState.Success(
+                        file = exported.file,
+                        message = "Saved PNG (${exported.width}×${exported.height}px) to $destText",
+                        shareImmediately = false,
+                        width = exported.width,
+                        height = exported.height
                     )
                     refreshSavedMedia()
                 }.onFailure { err ->

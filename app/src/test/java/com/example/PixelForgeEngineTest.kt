@@ -2347,5 +2347,84 @@ class PixelForgeEngineTest {
         if (res.bitmap !== srcPhoto) res.bitmap.recycle()
         srcPhoto.recycle()
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun preSaveCropSessionPreservesNativePhotoResolutionAndNeverClipsTextShadow() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val renderEngine = FontRenderEngine(ctx)
+        val repo = FontRepository(ctx, renderEngine)
+        repo.initialize()
+        val mediaManager = MediaStorageManager(ctx)
+
+        // 1. Photo of 1000x600 should pick native ~1000x600 object dimensions (NOT forced 5120px)
+        val photoFile = File(ctx.cacheDir, "native_res_sample.png")
+        Bitmap.createBitmap(1000, 600, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(Color.rgb(40, 140, 220))
+            FileOutputStream(photoFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val doc = ProjectDocument(
+            canvas = CanvasDimensions.SQUARE_1_1,
+            background = BackgroundConfig(checkerboardPreviewEnabled = false),
+            layers = listOf(
+                ImageLayer(
+                    uriString = photoFile.absolutePath,
+                    originalWidth = 1000,
+                    originalHeight = 600
+                )
+            )
+        )
+        val session = mediaManager.prepareExportCropSession(doc, renderEngine, viewportAspectRatio = 1f)
+        val (autoW, autoH) = session.computeOutputDimensions(session.initialAutoCropNorm)
+        assertTrue("Auto crop width ($autoW) should preserve ~1000px native width without inflating to 5K", autoW in 950..1080)
+        assertTrue("Auto crop height ($autoH) should preserve ~600px native height without inflating to 5K", autoH in 560..660)
+
+        // Adjusting crop to half width yields proportional ~500x600 export
+        val orig = session.initialAutoCropNorm
+        val halfCrop = com.example.model.ImageCropRect(
+            left = orig.left,
+            top = orig.top,
+            right = (orig.left + orig.right) * 0.5f,
+            bottom = orig.bottom
+        )
+        val (halfW, halfH) = session.computeOutputDimensions(halfCrop)
+        assertTrue("Half-cropped width ($halfW) should be ~500px", halfW in 460..540)
+        assertTrue("Half-cropped height ($halfH) should remain ~600px", halfH in 560..660)
+        val halfExport = mediaManager.exportAutoCroppedImageToAppAndGallery(
+            document = doc,
+            fontRenderEngine = renderEngine,
+            format = ExportImageFormat.PNG,
+            viewportAspectRatio = 1f,
+            targetLongEdge = maxOf(halfW, halfH),
+            customWorldBounds = session.cropWorldRectFor(halfCrop)
+        ).getOrThrow()
+        assertEquals(halfW, halfExport.width)
+        assertEquals(halfH, halfExport.height)
+        halfExport.file.delete()
+        if (!session.sceneBitmap.isRecycled) session.sceneBitmap.recycle()
+        photoFile.delete()
+
+        // 2. Wide text with thick Shadow does not get clamped horizontally by maxWidthPx
+        val wideLayer = TextLayer(
+            text = "WIDE SHADOW",
+            fontId = repo.selectedFontId.value,
+            fontSizeSp = 48f,
+            colorArgb = 0xFFFFFFFFL,
+            accent = LayerAccentStyle(
+                mode = LayerAccentMode.SHADOW,
+                enabledEffects = setOf(LayerAccentMode.SHADOW),
+                configuredEffects = setOf(LayerAccentMode.SHADOW),
+                shadowEnabled = true,
+                shadowColorArgb = 0xFFFF0000L,
+                shadowThickness = 24f,
+                shadowDistance = 30f
+            )
+        )
+        val tightW = renderEngine.measureTightTextBounds(wideLayer, 48f, 330f).widthPx
+        val paddedW = renderEngine.measureTextLayerBounds(wideLayer, 48f, 330f).widthPx
+        assertTrue("Effect-padded width ($paddedW) must exceed tight width ($tightW) even past maxWidthPx", paddedW > tightW + 20f)
+    }
 }
+
 

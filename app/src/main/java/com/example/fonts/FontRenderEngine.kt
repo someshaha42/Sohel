@@ -550,7 +550,7 @@ class FontRenderEngine(private val context: Context) {
             exactWrapWidthPx = exactWrapWidthPx
         )
         return MeasuredTextBounds(
-            widthPx = (metrics.inkWidth + metrics.padH).coerceIn(16f, maxWidthPx.coerceAtLeast(24f)),
+            widthPx = (metrics.inkWidth + metrics.padH).coerceAtLeast(16f),
             heightPx = (metrics.inkHeight + metrics.padV).coerceAtLeast(16f)
         )
     }
