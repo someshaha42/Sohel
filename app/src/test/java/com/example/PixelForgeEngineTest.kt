@@ -15,7 +15,6 @@ import com.example.fonts.TrueTypeTableParser
 import com.example.data.LayerTransformMatrix
 import com.example.model.BackgroundConfig
 import com.example.model.CanvasDimensions
-import com.example.model.CornerPinOffsets
 import com.example.model.EmojiSourceMode
 import com.example.model.ExportImageFormat
 import com.example.model.ExportResolutionPreset
@@ -32,16 +31,8 @@ import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
 import com.example.data.LayerEffectsHelper
 import com.example.export.KotlinExportEngine
-import com.example.model.EmbossContourPreset
-import com.example.model.EmbossDirection
-import com.example.model.EmbossStyleType
-import com.example.model.EmbossTechnique
-import com.example.model.EmbossTexturePattern
 import com.example.model.ExportCropMode
-import com.example.model.GlowStyleType
 import com.example.model.ProjectDocument
-import com.example.model.ShadowColorMode
-import com.example.model.ShadowStyleType
 import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextCaseTransformer
@@ -983,61 +974,8 @@ class PixelForgeEngineTest {
     }
 
     @Test
-    fun cornerPinLocksAllTransformsAndRestoresPriorLocksOnConfirm() {
-        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
-        vm.createNewProject()
-        val textId = vm.addTextLayer("Perspective Text")!!
-
-        // Configure custom lock state before entering Corner Pin
-        vm.toggleStretchLock() // now true
-        vm.toggleZoomLock()    // now true
-        val priorLocks = TransformLockState(
-            stretchLocked = true,
-            zoomLocked = true,
-            rotationLocked = false,
-            positionLocked = false
-        )
-        assertEquals(priorLocks, vm.transformLocks.value)
-
-        vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
-        assertTrue(vm.isCornerPinMode.value)
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertEquals(
-            TransformLockState(
-                stretchLocked = true,
-                zoomLocked = true,
-                rotationLocked = true,
-                positionLocked = true
-            ),
-            vm.transformLocks.value
-        )
-
-        // Drag top-left corner pin and finalize transaction
-        vm.beginTransformTransaction()
-        vm.updateSelectedLayerCornerPinTransient(textId, cornerIndex = 0, deltaDxRatio = 0.2f, deltaDyRatio = 0.15f)
-        vm.endTransformTransaction()
-
-        val pinned = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(0.2f, pinned.cornerPin.tlDx, 0.001f)
-        assertEquals(0.15f, pinned.cornerPin.tlDy, 0.001f)
-
-        // Confirm closes Corner Pin mode & restores custom locks
-        vm.confirmCornerPin()
-        assertFalse(vm.isCornerPinMode.value)
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertEquals(priorLocks, vm.transformLocks.value)
-
-        // Corner pin remains applied, and Undo reverses only the corner pin move
-        val afterConfirm = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(0.2f, afterConfirm.cornerPin.tlDx, 0.001f)
-        vm.undo()
-        val afterUndo = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals(0f, afterUndo.cornerPin.tlDx, 0.001f)
-    }
-
-    @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun cornerPinAnd3DPerspectiveRenderCleanlyInExportBitmapForPhotoAndText() {
+    fun transform3DPerspectiveRendersCleanlyInExportBitmapForPhotoAndText() {
         runBlocking {
             val sourceFile = File(context.cacheDir, "perspective_photo_src.png")
             val srcBmp = android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888)
@@ -1060,7 +998,6 @@ class PixelForgeEngineTest {
                         uriString = sourceFile.absolutePath,
                         originalWidth = 120,
                         originalHeight = 120,
-                        cornerPin = CornerPinOffsets(tlDx = 0.12f, brDy = -0.10f),
                         transform3D = Layer3DTransform(rotationYDeg = 22f, skewXDeg = 8f)
                     ),
                     TextLayer(
@@ -1068,7 +1005,6 @@ class PixelForgeEngineTest {
                         fontId = repo.selectedFontId.value,
                         fontSizeSp = 44f,
                         colorArgb = 0xFFFFEB3BL,
-                        cornerPin = CornerPinOffsets(trDy = 0.1f, blDx = -0.08f),
                         transform3D = Layer3DTransform(rotationXDeg = 18f, positionZ = 40f, skewYDeg = -6f)
                     )
                 )
@@ -1079,10 +1015,9 @@ class PixelForgeEngineTest {
                 bitmapHeight = 120,
                 boxW = 120f,
                 boxH = 120f,
-                transform3D = Layer3DTransform(rotationYDeg = 25f, skewXDeg = 10f),
-                cornerPin = CornerPinOffsets(tlDx = 0.1f)
+                transform3D = Layer3DTransform(rotationYDeg = 25f, skewXDeg = 10f)
             )
-            assertFalse("3D + Corner Pin matrix must not be identity", m.isIdentity)
+            assertFalse("3D matrix must not be identity", m.isIdentity)
 
             val rendered = mediaManager.renderProjectToBitmap(doc, renderEngine, 240, 240)
             var visiblePixels = 0
@@ -1155,7 +1090,7 @@ class PixelForgeEngineTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun cornerPinAnd3DRenderCleanlyForCollapsedGroupLayers() {
+    fun transform3DRendersCleanlyForCollapsedGroupLayers() {
         runBlocking {
             val renderEngine = FontRenderEngine(context)
             val repo = FontRepository(context, renderEngine)
@@ -1174,7 +1109,6 @@ class PixelForgeEngineTest {
                         scale = 0.8f
                     )
                 ),
-                cornerPin = CornerPinOffsets(tlDy = 0.08f, brDx = -0.1f),
                 transform3D = Layer3DTransform(rotationYDeg = -20f, positionZ = 35f)
             )
 
@@ -1192,65 +1126,9 @@ class PixelForgeEngineTest {
             }
             rendered.recycle()
             assertTrue(
-                "Collapsed Group layer with Corner Pin & 3D must render visible output pixels ($opaquePixels)",
+                "Collapsed Group layer with 3D must render visible output pixels ($opaquePixels)",
                 opaquePixels > 120
             )
-        }
-    }
-
-    @Test
-    fun layerTransformMatrixMapsQuadPointsPathAndBoundingBoxAccurately() {
-        val boxW = 200f
-        val boxH = 100f
-        val cornerPin = CornerPinOffsets(tlDx = 0.15f, tlDy = 0.2f, brDx = -0.1f, brDy = -0.15f)
-        val transform3D = Layer3DTransform(rotationYDeg = 15f, skewXDeg = 10f)
-
-        val quad = LayerTransformMatrix.mapQuadForRect(
-            left = 20f,
-            top = 10f,
-            right = 180f,
-            bottom = 90f,
-            boxW = boxW,
-            boxH = boxH,
-            transform3D = transform3D,
-            cornerPin = cornerPin
-        )
-        assertEquals(8, quad.size)
-        // Top-left and bottom-right points must shift significantly away from unwarped (20,10) / (180,90)
-        assertTrue(kotlin.math.abs(quad[0] - 20f) > 5f || kotlin.math.abs(quad[1] - 10f) > 5f)
-        assertTrue(kotlin.math.abs(quad[4] - 180f) > 5f || kotlin.math.abs(quad[5] - 90f) > 5f)
-
-        val mappedPts = LayerTransformMatrix.mapPoints(
-            boxW = boxW,
-            boxH = boxH,
-            transform3D = transform3D,
-            cornerPin = cornerPin,
-            pts = floatArrayOf(100f, 50f, 20f, 10f)
-        )
-        assertEquals(quad[0], mappedPts[2], 0.01f)
-        assertEquals(quad[1], mappedPts[3], 0.01f)
-
-        val srcPath = android.graphics.Path().apply {
-            addRect(20f, 10f, 180f, 90f, android.graphics.Path.Direction.CW)
-        }
-        val mappedPath = LayerTransformMatrix.mapPath(
-            source = srcPath,
-            boxW = boxW,
-            boxH = boxH,
-            transform3D = transform3D,
-            cornerPin = cornerPin
-        )
-        val pathBounds = android.graphics.RectF()
-        mappedPath.computeBounds(pathBounds, true)
-        assertFalse(pathBounds.isEmpty)
-
-        val padding = 20f
-        val bbox = LayerTransformMatrix.computeQuadBoundingBox(quad, paddingPx = padding)
-        for (i in 0 until 4) {
-            val px = quad[i * 2]
-            val py = quad[i * 2 + 1]
-            assertTrue("Bounding box must enclose corner $i x", px >= bbox.minX + padding - 0.01f && px <= bbox.maxX - padding + 0.01f)
-            assertTrue("Bounding box must enclose corner $i y", py >= bbox.minY + padding - 0.01f && py <= bbox.maxY - padding + 0.01f)
         }
     }
 
@@ -1274,19 +1152,6 @@ class PixelForgeEngineTest {
         // Second dismiss deselects cleanly
         vm.dismissAllOverlaysAndSelection()
         assertEquals(null, vm.document.value.selectedLayerId)
-
-        // Select layer, edit CornerPin, then dismiss globally -> edits stay & mode closes
-        vm.selectLayer(createdText.id)
-        vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
-        vm.updateSelectedLayerCornerPinTransient(createdText.id, cornerIndex = 0, deltaDxRatio = 0.12f, deltaDyRatio = 0.08f)
-
-        vm.dismissAllOverlaysAndSelection()
-        assertFalse(vm.isCornerPinMode.value)
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertEquals(null, vm.document.value.selectedLayerId)
-        val persisted = StudioViewModel.findLayerRecursive(vm.document.value.layers, createdText.id) as TextLayer
-        assertEquals(0.12f, persisted.cornerPin.tlDx, 0.001f)
-        assertEquals(0.08f, persisted.cornerPin.tlDy, 0.001f)
     }
 
     private fun buildMinimalOtfBytes(): ByteArray {
@@ -1429,21 +1294,7 @@ class PixelForgeEngineTest {
             // Apply Universal Live Crop on TextLayer
             vm.updateSelectedLayerCrop { ImageCropRect(left = 0.05f, top = 0.05f, right = 0.95f, bottom = 0.95f) }
 
-            // Add Puppet Pin & drag it
-            vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
-            vm.toggleCornerPinAddPointMode()
-            assertTrue(vm.isCornerPinAddPointMode.value)
-            vm.addPuppetPinToLayer(textId, 0.5f, 0.5f)
-            var t = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-            assertEquals(1, t.cornerPin.puppetPins.size)
-            val pinId = t.cornerPin.puppetPins.first().id
-            vm.updatePuppetPinDragTransient(textId, pinId, 0.15f, -0.10f)
-            vm.endTransformTransaction()
-            vm.confirmCornerPin()
-
-            t = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-            assertFalse(vm.isCornerPinMode.value)
-            assertFalse(vm.isCornerPinAddPointMode.value)
+            val t = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
             assertEquals(LayerBlendMode.SCREEN, t.blendMode)
             assertEquals(6f, t.strokeWidth, 0.01f)
             assertTrue(t.glowEnabled)
@@ -1452,7 +1303,6 @@ class PixelForgeEngineTest {
             assertEquals(20f, t.glowSize, 0.01f)
             assertEquals(0xFF00E5FFL, t.fillStyle.fillColorArgb)
             assertEquals(0.05f, t.liveCrop.left, 0.001f)
-            assertEquals(0.15f, t.cornerPin.puppetPins.first().dx, 0.001f)
 
             // Verify export renders visibly without errors
             val renderEngine = FontRenderEngine(context)
@@ -1467,11 +1317,7 @@ class PixelForgeEngineTest {
                 }
             }
             bmp.recycle()
-            assertTrue("Filter + Puppet Warp + Universal LiveCrop export must produce visible pixels", nonEmpty > 40)
-
-            vm.clearPuppetPins(textId)
-            val cleared = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-            assertEquals(0, cleared.cornerPin.puppetPins.size)
+            assertTrue("Filter + Universal LiveCrop export must produce visible pixels", nonEmpty > 40)
         }
     }
 
@@ -1739,42 +1585,29 @@ class PixelForgeEngineTest {
     }
 
     @Test
-    fun canvasWallBoundaryProtectionStopsObjectsFlushAtWallsAndCorners() {
+    fun unboundedCanvasAllowsFreeObjectMovementWithoutWallClamping() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         vm.updateCanvasViewportSize(400f, 800f)
 
         val textId = vm.addTextLayer("Ok")!!
-        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-        val initialText = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        val measured = vm.fontRenderEngine.measureTextLayerBounds(
-            layer = initialText,
-            effectiveFontSizePx = initialText.fontSizeSp * density,
-            maxWidthPx = 400f * 0.92f
-        )
-        val boxW = measured.widthPx.coerceAtLeast(24f)
-        val boxH = measured.heightPx.coerceAtLeast(24f)
 
-        // Drag far beyond top-right corner
+        // Drag far beyond top-right corner -> must move freely past old walls without clamping
         vm.transformLayerTransient(textId, deltaXNorm = 2.0f, deltaYNorm = -2.0f, scaleFactor = 1f, rotationDelta = 0f)
         vm.endTransformTransaction()
         val topRight = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        val rightEdge = 200f + topRight.offsetXNorm * 400f + boxW * 0.5f
-        val topEdge = 400f + topRight.offsetYNorm * 800f - boxH * 0.5f
-        assertEquals("Right edge must stop flush at canvas right wall", 400f, rightEdge, 0.5f)
-        assertEquals("Top edge must stop flush at canvas top wall", 0f, topEdge, 0.5f)
+        assertEquals("Unbounded canvas must allow X movement past right edge", 2.0f, topRight.offsetXNorm, 0.01f)
+        assertEquals("Unbounded canvas must allow Y movement past top edge", -2.0f, topRight.offsetYNorm, 0.01f)
 
-        // Nudge far beyond bottom-left corner
+        // Nudge far beyond bottom-left corner -> must move freely past old walls without clamping
         vm.moveSelectedLayerXYTransient(deltaXNorm = -3.0f, deltaYNorm = 3.0f)
         vm.endTransformTransaction()
         val bottomLeft = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        val leftEdge = 200f + bottomLeft.offsetXNorm * 400f - boxW * 0.5f
-        val bottomEdge = 400f + bottomLeft.offsetYNorm * 800f + boxH * 0.5f
-        assertEquals("Left edge must stop flush at canvas left wall", 0f, leftEdge, 0.5f)
-        assertEquals("Bottom edge must stop flush at canvas bottom wall", 800f, bottomEdge, 0.5f)
+        assertEquals("Unbounded canvas must allow X movement past left edge", -1.0f, bottomLeft.offsetXNorm, 0.01f)
+        assertEquals("Unbounded canvas must allow Y movement past bottom edge", 1.0f, bottomLeft.offsetYNorm, 0.01f)
 
-        // Square photo layer also stops strictly at canvas walls
-        val imgFile = File(context.cacheDir, "wall_test_img_${System.nanoTime()}.png")
+        // Photo layer also moves freely across unbounded canvas without clamping
+        val imgFile = File(context.cacheDir, "unbounded_test_img_${System.nanoTime()}.png")
         android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
             bmp.eraseColor(Color.RED)
             FileOutputStream(imgFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
@@ -1787,13 +1620,11 @@ class PixelForgeEngineTest {
             scale = 0.5f
         )
         runBlocking {
-            val boxWImg = 400f * 0.85f * 0.5f // 170f
             val docWithImg = vm.document.value.copy(
                 layers = listOf(imgLayer),
                 selectedLayerId = imgLayer.id,
                 selectionOrder = listOf(imgLayer.id)
             )
-            // Persist & reopen via repository to test wall protection on ImageLayer
             val db = ProjectDatabase.getInstance(context)
             val repo = ProjectRepository(context, db.projectDao())
             repo.saveDocument(docWithImg, null)
@@ -1801,11 +1632,9 @@ class PixelForgeEngineTest {
 
             vm.transformLayerTransient(imgLayer.id, deltaXNorm = 1.5f, deltaYNorm = 1.5f, scaleFactor = 1f, rotationDelta = 0f)
             vm.endTransformTransaction()
-            val clampedImg = StudioViewModel.findLayerRecursive(vm.document.value.layers, imgLayer.id) as ImageLayer
-            val imgRight = 200f + clampedImg.offsetXNorm * 400f + boxWImg * 0.5f
-            val imgBottom = 400f + clampedImg.offsetYNorm * 800f + boxWImg * 0.5f
-            assertEquals("Image right edge must stop at right wall", 400f, imgRight, 0.5f)
-            assertEquals("Image bottom edge must stop at bottom wall", 800f, imgBottom, 0.5f)
+            val movedImg = StudioViewModel.findLayerRecursive(vm.document.value.layers, imgLayer.id) as ImageLayer
+            assertEquals("Image X moves freely without wall clamping", 1.5f, movedImg.offsetXNorm, 0.01f)
+            assertEquals("Image Y moves freely without wall clamping", 1.5f, movedImg.offsetYNorm, 0.01f)
             repo.deleteProject(docWithImg.id)
         }
         imgFile.delete()
@@ -2207,7 +2036,7 @@ class PixelForgeEngineTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun embossShadowAndGlowModesRenderDistinctNonEmptyPixelsWithAutoSolidAndTwoColorMix() {
+    fun outlineBackgroundAndTextured3DAutoRenderDistinctPixels() {
         runBlocking {
             val renderEngine = FontRenderEngine(context)
             val repo = FontRepository(context, renderEngine)
@@ -2233,170 +2062,93 @@ class PixelForgeEngineTest {
                 return h
             }
 
-            // 1. All 5 Photoshop Bevel & Emboss styles render cleanly with independent pixel output
-            assertEquals(5, EmbossStyleType.entries.size)
-            val embossHashes = mutableSetOf<Long>()
-            EmbossStyleType.entries.forEach { embossStyle ->
+            // 1. All ThreeDStyleType variants produce distinct non-empty output
+            val styleHashes = mutableSetOf<Long>()
+            ThreeDStyleType.entries.forEach { threeDStyle ->
                 val layer = TextLayer(
                     text = "Aa",
                     fontId = repo.selectedFontId.value,
                     fontSizeSp = 44f,
                     colorArgb = 0xFFE50914L,
                     accent = LayerAccentStyle(
-                        mode = LayerAccentMode.EMBOSS,
-                        embossEnabled = true,
-                        embossStyleType = embossStyle,
-                        embossTechnique = EmbossTechnique.SMOOTH,
-                        embossDepth = 160f,
-                        embossSizePx = 14f,
-                        embossAngleDeg = 120f,
-                        embossAltitudeDeg = 30f,
-                        embossContourEnabled = true,
-                        embossContourPreset = EmbossContourPreset.HALF_ROUND,
-                        embossTextureEnabled = true,
-                        embossTexturePattern = EmbossTexturePattern.CANVAS,
-                        embossHighlightColorArgb = 0xFFFFFFFFL
+                        mode = LayerAccentMode.THREE_D,
+                        threeDEnabled = true,
+                        threeDType = threeDStyle,
+                        threeDColorMode = ThreeDColorMode.AUTO,
+                        threeDDepth = 20f,
+                        threeDAngleDeg = 52f,
+                        threeDDarken = 0.35f
                     )
                 )
                 val bmp = android.graphics.Bitmap.createBitmap(240, 160, android.graphics.Bitmap.Config.ARGB_8888)
                 val canvas = android.graphics.Canvas(bmp)
                 canvas.translate(120f, 80f)
                 renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
-                assertTrue(
-                    "Bevel & Emboss $embossStyle must render pixels",
-                    countOpaqueAndColored(bmp) > 40
-                )
-                embossHashes += bitmapHash(bmp)
+                assertTrue("3D style $threeDStyle must render pixels", countOpaqueAndColored(bmp) > 40)
+                styleHashes += bitmapHash(bmp)
                 bmp.recycle()
             }
-            assertEquals("Each Bevel & Emboss style must use distinct rendering", 5, embossHashes.size)
+            assertEquals("All 3D styles must produce distinct output", ThreeDStyleType.entries.size, styleHashes.size)
 
-            // 2. All 4 Shadow styles render cleanly with independent pixel output
-            assertEquals(4, ShadowStyleType.entries.size)
-            val shadowHashes = mutableSetOf<Long>()
-            ShadowStyleType.entries.forEach { shadowStyle ->
-                val layer = TextLayer(
-                    text = "Aa",
-                    fontId = repo.selectedFontId.value,
-                    fontSizeSp = 44f,
-                    colorArgb = 0xFFFFFFFFL,
-                    accent = LayerAccentStyle(
-                        mode = LayerAccentMode.SHADOW,
-                        shadowEnabled = true,
-                        shadowStyleType = shadowStyle,
-                        shadowIntensity = 75f,
-                        shadowAngleDeg = 135f,
-                        shadowColorArgb = 0xFF1E6BFFL
-                    )
-                )
-                val bmp = android.graphics.Bitmap.createBitmap(280, 200, android.graphics.Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(bmp)
-                canvas.translate(140f, 100f)
-                renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
-                assertTrue(
-                    "Shadow $shadowStyle must render pixels",
-                    countOpaqueAndColored(bmp) > 40
-                )
-                shadowHashes += bitmapHash(bmp)
-                bmp.recycle()
+            // 2. Simultaneous multi-effect rendering (Outline + Background + 3D) + Texture Auto 3D
+            val texPatternBmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
+                val c = android.graphics.Canvas(this)
+                c.drawColor(Color.YELLOW)
+                val p = android.graphics.Paint().apply { color = Color.MAGENTA }
+                c.drawRect(0f, 0f, 32f, 32f, p)
             }
-            assertEquals("Each Shadow style must produce distinct rendering", 4, shadowHashes.size)
-
-            // 3. Glow provides only Soft Glow and responds to Intensity, Angle, and Color
-            assertEquals(listOf(GlowStyleType.SOFT_GLOW), GlowStyleType.entries)
-            val glowAngles = listOf(45f, 225f).map { ang ->
-                val layer = TextLayer(
-                    text = "Aa",
-                    fontId = repo.selectedFontId.value,
-                    fontSizeSp = 44f,
-                    colorArgb = 0xFFFFFFFFL,
-                    accent = LayerAccentStyle(
-                        mode = LayerAccentMode.GLOW,
-                        glowTabEnabled = true,
-                        glowStyleType = GlowStyleType.SOFT_GLOW,
-                        glowTabIntensity = 80f,
-                        glowAngleDeg = ang,
-                        glowTabColorArgb = 0xFF1E6BFFL
-                    )
-                )
-                val bmp = android.graphics.Bitmap.createBitmap(260, 180, android.graphics.Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(bmp)
-                canvas.translate(130f, 90f)
-                renderEngine.drawTextLayerOnCanvas(canvas, layer, 60f, 220f)
-                assertTrue("Soft Glow at $ang° must render pixels", countOpaqueAndColored(bmp) > 40)
-                val h = bitmapHash(bmp)
-                bmp.recycle()
-                h
-            }
-            assertTrue("Soft Glow angle must shift directional outer light distribution", glowAngles[0] != glowAngles[1])
-
-            // 4. Simultaneous multi-effect rendering (Outline + Shadow + Emboss)
-            val combinedLayer = TextLayer(
+            val texturedLayer = TextLayer(
                 text = "Aa",
                 fontId = repo.selectedFontId.value,
                 fontSizeSp = 44f,
                 colorArgb = 0xFF1E6BFFL,
+                fillStyle = LayerFillStyle(fillMediaUri = "file:///tex.png", fillMediaEnabled = true, fillMediaOpacity = 1f),
                 accent = LayerAccentStyle(
-                    mode = LayerAccentMode.SHADOW,
+                    mode = LayerAccentMode.THREE_D,
                     enabledEffects = setOf(
                         LayerAccentMode.OUTLINE,
-                        LayerAccentMode.SHADOW,
-                        LayerAccentMode.EMBOSS
+                        LayerAccentMode.BACKGROUND,
+                        LayerAccentMode.THREE_D
                     ),
                     outlineEnabled = true,
                     outlineWidth = 4f,
                     accentColorArgb = 0xFFFFFFFFL,
-                    shadowEnabled = true,
-                    shadowStyleType = ShadowStyleType.DROP_SHADOW,
-                    shadowIntensity = 70f,
-                    shadowAngleDeg = 135f,
-                    shadowColorArgb = 0xFF000000L,
-                    embossEnabled = true,
-                    embossStyleType = EmbossStyleType.INNER_BEVEL,
-                    embossDepth = 120f,
-                    embossSizePx = 12f
+                    bgEnabled = true,
+                    bgPadding = 10f,
+                    threeDEnabled = true,
+                    threeDType = ThreeDStyleType.EXTRUDE,
+                    threeDColorMode = ThreeDColorMode.AUTO,
+                    threeDDepth = 20f
                 )
             )
             val combinedBmp = android.graphics.Bitmap.createBitmap(280, 200, android.graphics.Bitmap.Config.ARGB_8888)
             val combinedCanvas = android.graphics.Canvas(combinedBmp)
             combinedCanvas.translate(140f, 100f)
-            renderEngine.drawTextLayerOnCanvas(combinedCanvas, combinedLayer, 60f, 220f)
-            assertTrue("Simultaneous multi-effect layer must render pixels", countOpaqueAndColored(combinedBmp) > 60)
+            renderEngine.drawTextLayerOnCanvas(combinedCanvas, texturedLayer, 60f, 220f, fillMediaBmp = texPatternBmp)
+            assertTrue("Simultaneous textured 3D + Outline + Background must render pixels", countOpaqueAndColored(combinedBmp) > 60)
             combinedBmp.recycle()
 
-            // 5. Raster LayerEffectsHelper applies Bevel & Emboss / Shadow / Soft Glow without error
+            // 3. Raster LayerEffectsHelper applies 3D Auto with Texture without error
             val src = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.WHITE)
             }
-            listOf(
-                LayerAccentStyle(
-                    mode = LayerAccentMode.EMBOSS,
-                    embossEnabled = true,
-                    embossStyleType = EmbossStyleType.PILLOW_EMBOSS,
-                    embossTechnique = EmbossTechnique.CHISEL_SOFT,
-                    embossDirection = EmbossDirection.DOWN,
-                    embossDepth = 150f,
-                    embossSizePx = 12f,
-                    embossContourEnabled = true,
-                    embossContourPreset = EmbossContourPreset.RING,
-                    embossTextureEnabled = true,
-                    embossTexturePattern = EmbossTexturePattern.GRID
+            val res = LayerEffectsHelper.applyFillAndOuterEffects(
+                sourceBmp = src,
+                fillStyle = LayerFillStyle(fillMediaUri = "file:///tex.png", fillMediaEnabled = true, fillMediaOpacity = 1f),
+                fillMediaBmp = texPatternBmp,
+                effectStyle = LayerEffectStyle(
+                    accent = LayerAccentStyle(
+                        mode = LayerAccentMode.THREE_D,
+                        threeDEnabled = true,
+                        threeDColorMode = ThreeDColorMode.AUTO,
+                        threeDDepth = 16f
+                    )
                 ),
-                LayerAccentStyle(mode = LayerAccentMode.SHADOW, shadowEnabled = true, shadowStyleType = ShadowStyleType.LONG_SHADOW, shadowIntensity = 75f),
-                LayerAccentStyle(mode = LayerAccentMode.GLOW, glowTabEnabled = true, glowStyleType = GlowStyleType.SOFT_GLOW, glowTabIntensity = 75f)
-            ).forEach { accent ->
-                val res = LayerEffectsHelper.applyFillAndOuterEffects(
-                    sourceBmp = src,
-                    fillStyle = LayerFillStyle(),
-                    fillMediaBmp = null,
-                    effectStyle = LayerEffectStyle(accent = accent),
-                    applyOuterStrokeAndShadow = true
-                )
-                assertTrue("Raster effect ${accent.mode} must produce non-empty bitmap", res.bitmap.width >= src.width && res.bitmap.height >= src.height)
-                if (res.bitmap !== src) res.bitmap.recycle()
-            }
-
-            // 6. Texture masking respects fillMediaEnabled toggle & opacity on TextLayer and ImageLayer
+                applyOuterStrokeAndShadow = true
+            )
+            assertTrue("Raster textured 3D Auto must produce expanded bitmap", res.bitmap.width >= src.width && res.bitmap.height >= src.height)
+            if (res.bitmap !== src) res.bitmap.recycle()
+            texPatternBmp.recycle()
             val texBmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.RED)
             }

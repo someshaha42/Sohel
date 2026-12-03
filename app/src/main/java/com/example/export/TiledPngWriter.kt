@@ -128,22 +128,22 @@ class TiledPngWriter(
                     flushIdatChunk()
                 }
             } else {
-                if (finish && !deflater.finished()) {
-                    continue
-                }
                 break
             }
         }
         if (finish) {
+            var zeroRounds = 0
             while (!deflater.finished()) {
                 val produced = deflater.deflate(deflateOutBuf, 0, deflateOutBuf.size)
                 if (produced > 0) {
+                    zeroRounds = 0
                     idatChunkBuffer.write(deflateOutBuf, 0, produced)
                     if (idatChunkBuffer.size() >= IDAT_CHUNK_TARGET_SIZE) {
                         flushIdatChunk()
                     }
                 } else {
-                    break
+                    zeroRounds++
+                    if (zeroRounds > 64) break
                 }
             }
         }

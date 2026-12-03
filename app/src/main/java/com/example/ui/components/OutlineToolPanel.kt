@@ -58,9 +58,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.EditorLayer
 import com.example.model.LayerAccentMode
 import com.example.model.LayerAccentStyle
-import com.example.model.TextLayer
 import com.example.model.ThreeDColorMode
 import com.example.model.ThreeDStyleType
 import com.example.ui.EyedropperTarget
@@ -94,7 +94,7 @@ private enum class OutlinePaletteTarget {
 
 @Composable
 fun OutlineToolPanel(
-    selectedTextLayer: TextLayer?,
+    selectedLayer: EditorLayer?,
     draftAccent: LayerAccentStyle? = null,
     activeDetailMode: LayerAccentMode? = null,
     onOpenEffectDetail: (LayerAccentMode, (LayerAccentStyle, LayerAccentMode) -> LayerAccentStyle) -> Unit = { _, _ -> },
@@ -104,7 +104,7 @@ fun OutlineToolPanel(
     onUpdateDraftAccent: ((LayerAccentStyle) -> LayerAccentStyle) -> Unit = {},
     onLaunchEyedropper: (EyedropperTarget) -> Unit
 ) {
-    if (selectedTextLayer == null) {
+    if (selectedLayer == null) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -112,7 +112,7 @@ fun OutlineToolPanel(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Select a text layer to edit outline styles.",
+                text = "Select a text or photo layer to edit outline styles.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -124,13 +124,13 @@ fun OutlineToolPanel(
         onUpdateDraftAccent(updater)
     }
 
-    val currentAccent = draftAccent ?: selectedTextLayer.accent
+    val currentAccent = draftAccent ?: selectedLayer.effectStyle.accent
     val activeUiMode = when (activeDetailMode) {
         LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
         LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
         else -> activeDetailMode
     }
-    var activePaletteTarget by remember(selectedTextLayer.id) { mutableStateOf<OutlinePaletteTarget?>(null) }
+    var activePaletteTarget by remember(selectedLayer.id) { mutableStateOf<OutlinePaletteTarget?>(null) }
 
     Column(
         modifier = Modifier
@@ -157,7 +157,7 @@ fun OutlineToolPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowModes.forEach { mode ->
-                            val isSelected = selectedTextLayer.accent.isEffectActive(mode)
+                            val isSelected = selectedLayer.effectStyle.accent.isEffectActive(mode)
                             OutlineModeCard(
                                 mode = mode,
                                 selected = isSelected,
@@ -570,7 +570,7 @@ private fun ThreeDControlsSection(
     when (accent.threeDColorMode) {
         ThreeDColorMode.AUTO -> {
             Text(
-                text = "Auto-darkens your text color smoothly across the 3D depth.",
+                text = "Auto-darkens your layer color or texture smoothly across the 3D depth.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -799,7 +799,7 @@ private fun applyTabDefaults(base: LayerAccentStyle, mode: LayerAccentMode): Lay
         )
         LayerAccentMode.THREE_D -> base.copy(
             threeDType = ThreeDStyleType.EXTRUDE,
-            threeDColorMode = ThreeDColorMode.SOLID,
+            threeDColorMode = ThreeDColorMode.AUTO,
             threeDDepth = 20f,
             threeDAngleDeg = 52f,
             threeDDarken = 0.25f,

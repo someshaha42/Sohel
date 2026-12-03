@@ -1543,79 +1543,141 @@ fun AdjustToolPanel(
             }
 
             val adjustPages = remember { AdjustParam.entries.chunked(4) }
-            val adjustPagerState = rememberPagerState(pageCount = { adjustPages.size })
             val adjustScope = rememberCoroutineScope()
             val styleColors = StudioStyleTheme.colors
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                HorizontalPager(
-                    state = adjustPagerState,
-                    modifier = Modifier.fillMaxWidth()
-                ) { pageIdx ->
-                    val pageParams = adjustPages[pageIdx]
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        pageParams.forEach { param ->
-                            val isParamSelected = activeParam == param
-                            val tint = if (isParamSelected) {
-                                styleColors.minimalistPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .neumorphicRaised(
-                                        cornerRadius = 12.dp,
-                                        surfaceOverride = if (isParamSelected) {
-                                            styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
-                                        } else {
-                                            styleColors.neuSurface
-                                        },
-                                        selectedBorderColor = if (isParamSelected) {
-                                            styleColors.minimalistPrimary.copy(alpha = 0.72f)
-                                        } else {
-                                            styleColors.glassBorderSubtle
-                                        },
-                                        borderWidth = 1.dp
-                                    )
-                                    .clickable { activeParam = param }
-                                    .minimumInteractiveComponentSize()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    .testTag("adjust_param_${param.name.lowercase()}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = param.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isParamSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = tint,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+            if (adjustPages.size <= 1) {
+                val pageParams = adjustPages.firstOrNull().orEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    pageParams.forEach { param ->
+                        val isParamSelected = activeParam == param
+                        val tint = if (isParamSelected) {
+                            styleColors.minimalistPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         }
-                        repeat(4 - pageParams.size) {
-                            Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .neumorphicRaised(
+                                    cornerRadius = 12.dp,
+                                    surfaceOverride = if (isParamSelected) {
+                                        styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
+                                    } else {
+                                        styleColors.neuSurface
+                                    },
+                                    selectedBorderColor = if (isParamSelected) {
+                                        styleColors.minimalistPrimary.copy(alpha = 0.72f)
+                                    } else {
+                                        styleColors.glassBorderSubtle
+                                    },
+                                    borderWidth = 1.dp
+                                )
+                                .clickable { activeParam = param }
+                                .minimumInteractiveComponentSize()
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("adjust_param_${param.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = param.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isParamSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                color = tint,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
+                    repeat(4 - pageParams.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
-                if (adjustPages.size > 1) {
+            } else {
+                val realPageCount = adjustPages.size
+                val virtualCount = realPageCount * 1000
+                val initialVirtualPage = remember(realPageCount) {
+                    val mid = virtualCount / 2
+                    mid - (mid % realPageCount)
+                }
+                val adjustPagerState = rememberPagerState(
+                    initialPage = initialVirtualPage,
+                    pageCount = { virtualCount }
+                )
+                val currentRealPage = ((adjustPagerState.currentPage % realPageCount) + realPageCount) % realPageCount
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HorizontalPager(
+                        state = adjustPagerState,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { pageIdx ->
+                        val realPage = ((pageIdx % realPageCount) + realPageCount) % realPageCount
+                        val pageParams = adjustPages[realPage]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            pageParams.forEach { param ->
+                                val isParamSelected = activeParam == param
+                                val tint = if (isParamSelected) {
+                                    styleColors.minimalistPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .neumorphicRaised(
+                                            cornerRadius = 12.dp,
+                                            surfaceOverride = if (isParamSelected) {
+                                                styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.22f else 0.14f)
+                                            } else {
+                                                styleColors.neuSurface
+                                            },
+                                            selectedBorderColor = if (isParamSelected) {
+                                                styleColors.minimalistPrimary.copy(alpha = 0.72f)
+                                            } else {
+                                                styleColors.glassBorderSubtle
+                                            },
+                                            borderWidth = 1.dp
+                                        )
+                                        .clickable { activeParam = param }
+                                        .minimumInteractiveComponentSize()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        .testTag("adjust_param_${param.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = param.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isParamSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = tint,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        repeat(adjustPages.size) { dotIdx ->
-                            val isCur = adjustPagerState.currentPage == dotIdx
+                        repeat(realPageCount) { dotIdx ->
+                            val isCur = currentRealPage == dotIdx
                             Box(
                                 modifier = Modifier
                                     .size(if (isCur) 7.dp else 5.dp)
@@ -1625,7 +1687,10 @@ fun AdjustToolPanel(
                                         else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                                     )
                                     .clickable {
-                                        adjustScope.launch { adjustPagerState.animateScrollToPage(dotIdx) }
+                                        val delta = dotIdx - currentRealPage
+                                        adjustScope.launch {
+                                            adjustPagerState.animateScrollToPage(adjustPagerState.currentPage + delta)
+                                        }
                                     }
                             )
                         }

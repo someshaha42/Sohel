@@ -338,208 +338,49 @@ fun EditorScreen(
                 StudioAtmosphericBackground {}
             }
 
-            Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            Surface(
-                color = Color.Transparent,
-                contentColor = Color.White,
+            var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+            var canvasRightInRoot by remember { mutableFloatStateOf(0f) }
+            var canvasTopInRoot by remember { mutableFloatStateOf(0f) }
+            var canvasBottomInRoot by remember { mutableFloatStateOf(0f) }
+            var topBarHeightPx by remember { mutableFloatStateOf(0f) }
+            var layersBtnOffset by remember { mutableStateOf(Offset.Zero) }
+            var layersBtnDragged by remember { mutableStateOf(false) }
+            var layersBtnSize by remember { mutableStateOf(IntSize.Zero) }
+            var canvasViewportSizePx by remember { mutableStateOf(360f to 360f) }
+
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
-                    .glassSurface(
-                        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
-                        strong = true,
-                        tintOverride = MinimalistRoyalBlue.copy(alpha = if (styleColors.isDark) 0.72f else 0.90f),
-                        borderWidth = 1.dp
+                    .fillMaxSize()
+                    .background(
+                        if (isCreatorViewActive) Color(settings.creatorViewColorArgb.toInt())
+                        else Color.Transparent
                     )
-                    .then(if (!isCreatorViewActive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
-                    val hasSelection = selectedLayer != null
-                    val topControls = buildList {
-                        if (deviceEnv.needsInAppBackButton) {
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_back",
-                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    label = "Back",
-                                    tag = "top_back_button",
-                                    onClick = {
-                                        viewModel.saveProjectToHistory(silent = true)
-                                        onNavigateBack()
-                                    }
-                                )
-                            )
-                        }
-                        add(
-                            TopBarControlSpec(
-                                id = "top_add",
-                                icon = Icons.Rounded.Add,
-                                label = "Add",
-                                tag = "top_add_button",
-                                onClick = { showTopAddMenu = true },
-                                dropdownContent = {
-                                    DropdownMenu(
-                                        expanded = showTopAddMenu,
-                                        onDismissRequest = { showTopAddMenu = false },
-                                        modifier = Modifier.testTag("top_add_menu")
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Text") },
-                                            leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
-                                            modifier = Modifier.testTag("top_add_text_option"),
-                                            onClick = {
-                                                showTopAddMenu = false
-                                                viewModel.startNewTextDraft()
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Image") },
-                                            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                            modifier = Modifier.testTag("top_add_image_option"),
-                                            onClick = {
-                                                showTopAddMenu = false
-                                                onPickPhotosDirect()
-                                            }
-                                        )
-                                    }
-                                }
-                            )
-                        )
-                        add(
-                            TopBarControlSpec(
-                                id = "top_undo",
-                                icon = Icons.AutoMirrored.Rounded.Undo,
-                                label = "Undo",
-                                enabled = canUndo,
-                                tag = "undo_button",
-                                onClick = { viewModel.undo() }
-                            )
-                        )
-                        add(
-                            TopBarControlSpec(
-                                id = "top_redo",
-                                icon = Icons.AutoMirrored.Rounded.Redo,
-                                label = "Redo",
-                                enabled = canRedo,
-                                tag = "redo_button",
-                                onClick = { viewModel.redo() }
-                            )
-                        )
-                        add(
-                            TopBarControlSpec(
-                                id = "top_save",
-                                icon = Icons.Rounded.Save,
-                                label = "Save",
-                                tag = "save_project_button",
-                                onClick = {
-                                    viewModel.clearExportFeedback()
-                                    showExportDialog = true
-                                }
-                            )
-                        )
-                        add(
-                            TopBarControlSpec(
-                                id = "top_menu",
-                                icon = Icons.Rounded.MoreVert,
-                                label = "Menu",
-                                tag = "three_dot_menu_button",
-                                onClick = { showThreeDotMenu = true },
-                                dropdownContent = {
-                                    DropdownMenu(
-                                        expanded = showThreeDotMenu,
-                                        onDismissRequest = { showThreeDotMenu = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("My Projects") },
-                                            leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
-                                            modifier = Modifier.testTag("menu_my_projects"),
-                                            onClick = {
-                                                showThreeDotMenu = false
-                                                viewModel.setShowProjectsDrawer(true)
-                                            }
-                                        )
-                                    }
-                                }
-                            )
-                        )
-                        add(
-                            TopBarControlSpec(
-                                id = "top_crop",
-                                icon = Icons.Rounded.Crop,
-                                label = "Crop",
-                                enabled = hasSelection,
-                                highlighted = activeToolDrawer == ToolDrawerTab.CROP,
-                                highlightColor = StudioAmber,
-                                tag = "top_tool_crop",
-                                onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
-                            )
-                        )
-                    }.filter { it.id !in settings.hiddenTabIds }
-
-                    if (topControls.isNotEmpty()) {
-                        TopUnifiedToolPager(
-                            controls = topControls,
-                            onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
-                        )
+                    .onGloballyPositioned { coords ->
+                        rootOriginInRoot = coords.positionInRoot()
                     }
-                }
-            }
-        }
-    ) { innerPadding ->
-        var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-        var canvasRightInRoot by remember { mutableFloatStateOf(0f) }
-        var canvasTopInRoot by remember { mutableFloatStateOf(0f) }
-        var canvasBottomInRoot by remember { mutableFloatStateOf(0f) }
-        var layersBtnOffset by remember { mutableStateOf(Offset.Zero) }
-        var layersBtnDragged by remember { mutableStateOf(false) }
-        var layersBtnSize by remember { mutableStateOf(IntSize.Zero) }
-        var canvasViewportSizePx by remember { mutableStateOf(360f to 360f) }
+                    .detectUnconsumedTap(key = "editor_theme_bg") {
+                        viewModel.onEmptyCanvasAreaTapped()
+                    }
+                    .testTag("editor_root_theme_background")
+            ) {
+                val availW = maxWidth
+                val availH = maxHeight
+                val availWpx = with(density) { availW.toPx() }
+                val availHpx = with(density) { availH.toPx() }
+                val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
+                val bottomBarReserveDp = 96.dp
+                val maxSafeDrawerHeight = (availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(96.dp)
+                val dockedPanelHeight = when (activeToolDrawer) {
+                    ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
+                    ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
+                    ToolDrawerTab.OUTLINE -> (availH * 0.39f).coerceIn(232.dp, 300.dp)
+                    else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
+                }.coerceAtMost(maxSafeDrawerHeight)
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-                .navigationBarsPadding()
-                .background(
-                    if (isCreatorViewActive) Color(settings.creatorViewColorArgb.toInt())
-                    else Color.Transparent
-                )
-                .onGloballyPositioned { coords ->
-                    rootOriginInRoot = coords.positionInRoot()
-                }
-                .detectUnconsumedTap(key = "editor_theme_bg") {
-                    viewModel.onEmptyCanvasAreaTapped()
-                }
-                .testTag("editor_root_theme_background")
-        ) {
-            val availW = maxWidth
-            val availH = maxHeight
-            val availWpx = with(density) { availW.toPx() }
-            val availHpx = with(density) { availH.toPx() }
-            val bottomBarReserveDp = 72.dp
-            val maxSafeDrawerHeight = (availH - bottomBarReserveDp - 120.dp).coerceAtLeast(96.dp)
-            val dockedPanelHeight = when (activeToolDrawer) {
-                ToolDrawerTab.POSITION -> (availH * 0.27f).coerceIn(168.dp, 200.dp)
-                ToolDrawerTab.FORMAT -> (availH * 0.34f).coerceIn(210.dp, 250.dp)
-                ToolDrawerTab.OUTLINE -> (availH * 0.39f).coerceIn(232.dp, 300.dp)
-                else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
-            }.coerceAtMost(maxSafeDrawerHeight)
-
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Full-area middle Canvas Viewport (between Top Bar and Bottom Dock)
+                // Layer 1: Full-screen Canvas Viewport spanning edge-to-edge underneath translucent bars
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                        .fillMaxSize()
                         .onGloballyPositioned { coords ->
                             val pos = coords.positionInRoot()
                             canvasRightInRoot = pos.x + coords.size.width
@@ -549,20 +390,18 @@ fun EditorScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     val activePreviewMode = if (activeToolDrawer == ToolDrawerTab.OUTLINE) activeOutlineDetailMode else null
-                    val activeDraftForSelection = if (activePreviewMode != null && selectedTextLayer != null) {
-                        outlineDraftAccents[selectedTextLayer.id]
+                    val activeDraftForSelection = if (activePreviewMode != null && selectedLayer != null) {
+                        outlineDraftAccents[selectedLayer.id]
                     } else null
-                    val canvasDocument = remember(document, activePreviewMode, selectedTextLayer?.id, activeDraftForSelection) {
-                        if (activePreviewMode != null && selectedTextLayer != null && activeDraftForSelection != null) {
+                    val canvasDocument = remember(document, activePreviewMode, selectedLayer?.id, activeDraftForSelection) {
+                        if (activePreviewMode != null && selectedLayer != null && activeDraftForSelection != null) {
                             document.copy(
-                                layers = StudioViewModel.mapLayerRecursive(document.layers, selectedTextLayer.id) { layer ->
-                                    if (layer is TextLayer) {
-                                        layer.withFilterStyle(
-                                            effectStyle = layer.effectStyle.copy(
-                                                accent = layer.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
-                                            )
+                                layers = StudioViewModel.mapLayerRecursive(document.layers, selectedLayer.id) { layer ->
+                                    layer.withFilterStyle(
+                                        effectStyle = layer.effectStyle.copy(
+                                            accent = layer.effectStyle.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
                                         )
-                                    } else layer
+                                    )
                                 }
                             )
                         } else {
@@ -641,22 +480,178 @@ fun EditorScreen(
                         onCanvasViewportSizeChanged = { w, h ->
                             canvasViewportSizePx = w to h
                             viewModel.updateCanvasViewportSize(w, h)
-                        }
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
+                }
 
-                    if (canvasZoom != 1f || canvasPan.first != 0f || canvasPan.second != 0f) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 12.dp, end = 72.dp)
-                                .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
-                                .glassSurface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    strong = true,
-                                    tintOverride = Color(0xFF101833).copy(alpha = 0.78f)
+                // Layer 2: Floating Translucent Top Bar Overlay
+                Surface(
+                    color = Color.Transparent,
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { topBarHeightPx = it.height.toFloat() }
+                        .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                        .glassSurface(
+                            shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+                            strong = true,
+                            tintOverride = MinimalistRoyalBlue.copy(alpha = if (styleColors.isDark) 0.66f else 0.84f),
+                            borderWidth = 1.dp
+                        )
+                        .then(if (!isCreatorViewActive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                    ) {
+                        val hasSelection = selectedLayer != null
+                        val topControls = buildList {
+                            if (deviceEnv.needsInAppBackButton) {
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_back",
+                                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        label = "Back",
+                                        tag = "top_back_button",
+                                        onClick = {
+                                            viewModel.saveProjectToHistory(silent = true)
+                                            onNavigateBack()
+                                        }
+                                    )
                                 )
-                                .clickable { viewModel.resetCanvasViewport() }
-                        ) {
+                            }
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_add",
+                                    icon = Icons.Rounded.Add,
+                                    label = "Add",
+                                    tag = "top_add_button",
+                                    onClick = { showTopAddMenu = true },
+                                    dropdownContent = {
+                                        DropdownMenu(
+                                            expanded = showTopAddMenu,
+                                            onDismissRequest = { showTopAddMenu = false },
+                                            modifier = Modifier.testTag("top_add_menu")
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Text") },
+                                                leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
+                                                modifier = Modifier.testTag("top_add_text_option"),
+                                                onClick = {
+                                                    showTopAddMenu = false
+                                                    viewModel.startNewTextDraft()
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Image") },
+                                                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                                modifier = Modifier.testTag("top_add_image_option"),
+                                                onClick = {
+                                                    showTopAddMenu = false
+                                                    onPickPhotosDirect()
+                                                }
+                                            )
+                                        }
+                                    }
+                                )
+                            )
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_undo",
+                                    icon = Icons.AutoMirrored.Rounded.Undo,
+                                    label = "Undo",
+                                    enabled = canUndo,
+                                    tag = "undo_button",
+                                    onClick = { viewModel.undo() }
+                                )
+                            )
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_redo",
+                                    icon = Icons.AutoMirrored.Rounded.Redo,
+                                    label = "Redo",
+                                    enabled = canRedo,
+                                    tag = "redo_button",
+                                    onClick = { viewModel.redo() }
+                                )
+                            )
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_save",
+                                    icon = Icons.Rounded.Save,
+                                    label = "Save",
+                                    tag = "save_project_button",
+                                    onClick = {
+                                        viewModel.clearExportFeedback()
+                                        showExportDialog = true
+                                    }
+                                )
+                            )
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_menu",
+                                    icon = Icons.Rounded.MoreVert,
+                                    label = "Menu",
+                                    tag = "three_dot_menu_button",
+                                    onClick = { showThreeDotMenu = true },
+                                    dropdownContent = {
+                                        DropdownMenu(
+                                            expanded = showThreeDotMenu,
+                                            onDismissRequest = { showThreeDotMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("My Projects") },
+                                                leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
+                                                modifier = Modifier.testTag("menu_my_projects"),
+                                                onClick = {
+                                                    showThreeDotMenu = false
+                                                    viewModel.setShowProjectsDrawer(true)
+                                                }
+                                            )
+                                        }
+                                    }
+                                )
+                            )
+                            add(
+                                TopBarControlSpec(
+                                    id = "top_crop",
+                                    icon = Icons.Rounded.Crop,
+                                    label = "Crop",
+                                    enabled = hasSelection,
+                                    highlighted = activeToolDrawer == ToolDrawerTab.CROP,
+                                    highlightColor = StudioAmber,
+                                    tag = "top_tool_crop",
+                                    onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
+                                )
+                            )
+                        }.filter { it.id !in settings.hiddenTabIds }
+
+                        if (topControls.isNotEmpty()) {
+                            TopUnifiedToolPager(
+                                controls = topControls,
+                                onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                            )
+                        }
+                    }
+                }
+
+                // Layer 3: Zoom Reset Pill (positioned safely below translucent top bar)
+                if (canvasZoom != 1f || canvasPan.first != 0f || canvasPan.second != 0f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = topBarHeightDp + 12.dp, end = 72.dp)
+                            .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                            .glassSurface(
+                                shape = RoundedCornerShape(999.dp),
+                                strong = true,
+                                tintOverride = Color(0xFF101833).copy(alpha = 0.78f)
+                            )
+                            .clickable { viewModel.resetCanvasViewport() }
+                    ) {
                             val zoomPctText = if (canvasZoom < 0.01f) {
                                 String.format(java.util.Locale.US, "%.2f%% ✕", canvasZoom * 100f)
                             } else {
@@ -671,12 +666,20 @@ fun EditorScreen(
                             )
                         }
                     }
+                // Layer 4: Floating Translucent Bottom Dock & Drawers
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                ) {
                     if (activeToolDrawer == ToolDrawerTab.FONT) {
                         val floatingShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
                         val closeThresholdPx = with(density) { 14.dp.toPx() }
                         val floatingFontHeight = (availH * 0.42f)
                             .coerceIn(230.dp, 330.dp)
-                            .coerceAtMost((availH - bottomBarReserveDp - 48.dp).coerceAtLeast(180.dp))
+                            .coerceAtMost((availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(180.dp))
                         var fontDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
 
                         Surface(
@@ -685,7 +688,6 @@ fun EditorScreen(
                             tonalElevation = 0.dp,
                             shadowElevation = 0.dp,
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .height(floatingFontHeight)
                                 .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
@@ -736,15 +738,14 @@ fun EditorScreen(
                             }
                         }
                     }
-                }
 
-                // Bottom Dock Area: Docked Scrollable Option Panel (when open) + Bottom Tool Bar
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .testTag("bottom_dock_area")
-                ) {
+                    // Bottom Dock Area: Docked Scrollable Option Panel (when open) + Bottom Tool Bar
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .testTag("bottom_dock_area")
+                    ) {
 
                     // Full-screen text input overlay is rendered at root level when isInlineTextEditing is true
 
@@ -842,13 +843,13 @@ fun EditorScreen(
                                             )
                                         }
                                         ToolDrawerTab.OUTLINE -> {
-                                            val draftAccent = selectedTextLayer?.id?.let { outlineDraftAccents[it] }
+                                            val draftAccent = selectedLayer?.id?.let { outlineDraftAccents[it] }
                                             OutlineToolPanel(
-                                                selectedTextLayer = selectedTextLayer,
+                                                selectedLayer = selectedLayer,
                                                 draftAccent = draftAccent,
                                                 activeDetailMode = activeOutlineDetailMode,
                                                 onOpenEffectDetail = { mode, initDefaults ->
-                                                    selectedTextLayer?.id?.let { id ->
+                                                    selectedLayer?.id?.let { id ->
                                                         viewModel.openOutlineEffectDetail(id, mode, initDefaults)
                                                     }
                                                 },
@@ -856,17 +857,17 @@ fun EditorScreen(
                                                     viewModel.closeOutlineEffectDetail()
                                                 },
                                                 onToggleEffectOpacity = { mode ->
-                                                    selectedTextLayer?.id?.let { id ->
+                                                    selectedLayer?.id?.let { id ->
                                                         viewModel.toggleOutlineEffectOpacity(id, mode)
                                                     }
                                                 },
                                                 onApplyEffect = { mode ->
-                                                    selectedTextLayer?.id?.let { id ->
+                                                    selectedLayer?.id?.let { id ->
                                                         viewModel.applyOutlineDraftEffect(id, mode)
                                                     }
                                                 },
                                                 onUpdateDraftAccent = { transform ->
-                                                    selectedTextLayer?.id?.let { id ->
+                                                    selectedLayer?.id?.let { id ->
                                                         viewModel.updateOutlineDraft(id, transform)
                                                     }
                                                 },
@@ -1069,6 +1070,22 @@ fun EditorScreen(
                                             selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
                                             tag = "bottom_tool_texture",
                                             onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_format",
+                                            icon = Icons.Rounded.FormatBold,
+                                            label = "Format",
+                                            selected = activeToolDrawer == ToolDrawerTab.FORMAT,
+                                            tag = "bottom_tool_format",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.FORMAT) }
+                                        ),
+                                        DockToolSpec(
+                                            id = "dock_outline",
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            label = "Outline",
+                                            selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
+                                            tag = "bottom_tool_outline",
+                                            onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
                                         )
                                     )
                                     selectedLayer is GroupLayer -> listOf(
@@ -1103,16 +1120,42 @@ fun EditorScreen(
 
                                 if (dockTools.isNotEmpty()) {
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val isCompact = maxWidth < 360.dp
+                                        val isExpanded = maxWidth >= 700.dp
+                                        val outerPad = when {
+                                            isExpanded -> 16.dp
+                                            isCompact -> 6.dp
+                                            else -> 10.dp
+                                        }
+                                        val colGap = when {
+                                            isExpanded -> 12.dp
+                                            isCompact -> 6.dp
+                                            else -> 8.dp
+                                        }
+                                        val gridAvailWidth = (maxWidth - outerPad * 2).coerceAtMost(560.dp)
                                         val cols = 4
                                         val rowsPerPage = 1
-                                        val pageSize = cols
-                                        val pages = dockTools.chunked(pageSize)
+                                        val cellWidth = ((gridAvailWidth - colGap * (cols - 1)) / cols.toFloat()).coerceAtLeast(48.dp)
+                                        val cellHeight = (cellWidth * 0.62f).coerceIn(48.dp, 54.dp)
+                                        val iconSize = (cellWidth * 0.27f).coerceIn(19.dp, 24.dp)
+                                        val labelFontSize = when {
+                                            isExpanded -> 12.sp
+                                            isCompact -> 10.5.sp
+                                            else -> 11.5.sp
+                                        }
+                                        val pages = dockTools.chunked(cols)
 
                                         if (pages.size <= 1) {
                                             BottomDockPageGrid(
                                                 pageItems = dockTools,
                                                 cols = cols,
                                                 rows = rowsPerPage,
+                                                cellWidth = cellWidth,
+                                                cellHeight = cellHeight,
+                                                iconSize = iconSize,
+                                                labelFontSize = labelFontSize,
+                                                colGap = colGap,
+                                                outerPad = outerPad,
                                                 holdHideEnabled = false,
                                                 onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                             )
@@ -1143,6 +1186,12 @@ fun EditorScreen(
                                                         pageItems = pages[realPage],
                                                         cols = cols,
                                                         rows = rowsPerPage,
+                                                        cellWidth = cellWidth,
+                                                        cellHeight = cellHeight,
+                                                        iconSize = iconSize,
+                                                        labelFontSize = labelFontSize,
+                                                        colGap = colGap,
+                                                        outerPad = outerPad,
                                                         holdHideEnabled = false,
                                                         onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
                                                     )
@@ -1179,27 +1228,34 @@ fun EditorScreen(
                             }
                         }
                     }
-            }
+                }
 
-            // Movable Floating Layers Button in Top-Right Canvas Corner (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
-            run {
-                val margin10Px = with(density) { 10.dp.toPx() }
-                val fallbackBtnPx = with(density) { 52.dp.toPx() }
-                val lW = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx
-                val lH = if (layersBtnSize.height > 0) layersBtnSize.height.toFloat() else fallbackBtnPx
-                val canvasRightLocal = if (canvasRightInRoot > 0f) (canvasRightInRoot - rootOriginInRoot.x) else availWpx
-                val canvasTopLocal = (canvasTopInRoot - rootOriginInRoot.y).coerceAtLeast(0f)
-                val canvasBottomLocal = if (canvasBottomInRoot > 0f) {
-                    (canvasBottomInRoot - rootOriginInRoot.y).coerceIn(canvasTopLocal, availHpx)
-                } else availHpx
-
-                val defaultLayersPos = Offset(
-                    x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
-                    y = (canvasTopLocal + margin10Px).coerceIn(
-                        canvasTopLocal,
-                        (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
-                    ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topBarHeightDp + 8.dp)
                 )
+
+                // Movable Floating Layers Button in Top-Right Canvas Corner (invisible via alpha in Creator Mode, staying clickable/draggable in exact spot)
+                run {
+                    val margin10Px = with(density) { 10.dp.toPx() }
+                    val fallbackBtnPx = with(density) { 52.dp.toPx() }
+                    val lW = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx
+                    val lH = if (layersBtnSize.height > 0) layersBtnSize.height.toFloat() else fallbackBtnPx
+                    val canvasRightLocal = if (canvasRightInRoot > 0f) (canvasRightInRoot - rootOriginInRoot.x) else availWpx
+                    val canvasTopLocal = maxOf((canvasTopInRoot - rootOriginInRoot.y).coerceAtLeast(0f), topBarHeightPx)
+                    val canvasBottomLocal = if (canvasBottomInRoot > 0f) {
+                        (canvasBottomInRoot - rootOriginInRoot.y).coerceIn(canvasTopLocal, availHpx)
+                    } else availHpx
+
+                    val defaultLayersPos = Offset(
+                        x = (canvasRightLocal - lW - margin10Px).coerceIn(0f, (availWpx - lW).coerceAtLeast(0f)),
+                        y = (canvasTopLocal + margin10Px).coerceIn(
+                            canvasTopLocal,
+                            (canvasBottomLocal - lH - margin10Px).coerceAtLeast(canvasTopLocal)
+                        ).coerceIn(0f, (availHpx - lH).coerceAtLeast(0f))
+                    )
 
                 val effectiveLayersPos = if (layersBtnDragged) {
                     Offset(
@@ -1366,7 +1422,6 @@ fun EditorScreen(
                 )
             }
         }
-    }
 
     if (showExportDialog) {
         SaveExportDialog(
@@ -1695,13 +1750,20 @@ private fun BottomDockPageGrid(
     pageItems: List<DockToolSpec>,
     cols: Int,
     rows: Int,
+    cellWidth: androidx.compose.ui.unit.Dp,
+    cellHeight: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    labelFontSize: androidx.compose.ui.unit.TextUnit,
+    colGap: androidx.compose.ui.unit.Dp,
+    outerPad: androidx.compose.ui.unit.Dp,
     holdHideEnabled: Boolean,
     onRequestHideTab: (String, String) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = outerPad, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         val rowChunks = pageItems.chunked(cols)
@@ -1710,23 +1772,27 @@ private fun BottomDockPageGrid(
             if (rowItems.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(colGap, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     rowItems.forEach { item ->
-                        BottomToolItem(
-                            icon = item.icon,
-                            label = item.label,
-                            selected = item.selected,
-                            tag = item.tag,
-                            modifier = Modifier
-                                .weight(1f)
-                                .onTwoSecondHold(
+                        Box(modifier = Modifier.width(cellWidth)) {
+                            BottomToolItem(
+                                icon = item.icon,
+                                label = item.label,
+                                cellWidth = cellWidth,
+                                cellHeight = cellHeight,
+                                iconSize = iconSize,
+                                labelFontSize = labelFontSize,
+                                selected = item.selected,
+                                tag = item.tag,
+                                modifier = Modifier.onTwoSecondHold(
                                     key = item.id,
                                     enabled = holdHideEnabled
                                 ) { onRequestHideTab(item.id, item.label) },
-                            onClick = item.onClick
-                        )
+                                onClick = item.onClick
+                            )
+                        }
                     }
                 }
             }
@@ -1893,6 +1959,10 @@ private fun TopActionItem(
 private fun BottomToolItem(
     icon: ImageVector,
     label: String,
+    cellWidth: androidx.compose.ui.unit.Dp,
+    cellHeight: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    labelFontSize: androidx.compose.ui.unit.TextUnit,
     selected: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
@@ -1911,7 +1981,8 @@ private fun BottomToolItem(
         style.glassBorderSubtle
     }
     val itemModifier = modifier
-        .height(54.dp)
+        .width(cellWidth)
+        .height(cellHeight)
         .neumorphicRaised(
             cornerRadius = 12.dp,
             surfaceOverride = surfaceColor,
@@ -1923,16 +1994,16 @@ private fun BottomToolItem(
             .focusable()
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = labelFontSize),
             color = tint,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,

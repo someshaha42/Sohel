@@ -521,14 +521,8 @@ fun EditorCanvasViewport(
                     translationY = canvasPan.second
                 }
                 .then(
-                    if (!isCreatorViewActive || isPreviewMirror) {
-                        Modifier
-                            .clipToBounds()
-                            .then(
-                                if (highlightBorderColor != null) {
-                                    Modifier.border(width = 1.5.dp, color = highlightBorderColor)
-                                } else Modifier
-                            )
+                    if ((!isCreatorViewActive || isPreviewMirror) && highlightBorderColor != null) {
+                        Modifier.border(width = 1.5.dp, color = highlightBorderColor)
                     } else Modifier
                 )
                 .testTag("editor_canvas_viewport")
@@ -923,8 +917,14 @@ private fun RenderCanvasLayerNode(
 
                 if (useOffscreenGroup) {
                     val padRatio = 2.2f
-                    val uniformZoom = (layer.scale * parentScale * canvasZoom).coerceAtLeast(1f)
-                    val texScale = uniformZoom.coerceIn(1f, 3f)
+                    val rawZoom = (layer.scale * parentScale * canvasZoom).coerceIn(0.5f, 3f)
+                    val uniformZoom = when {
+                        rawZoom <= 1.2f -> 1f
+                        rawZoom <= 1.9f -> 1.5f
+                        rawZoom <= 2.6f -> 2.25f
+                        else -> 3f
+                    }
+                    val texScale = uniformZoom
                         .coerceAtMost(1024f / (boxPx * padRatio).coerceAtLeast(1f))
                         .coerceAtLeast(0.5f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
@@ -1580,8 +1580,15 @@ private fun RenderCanvasLayerNode(
                 val textOriginX = (canvasWpx - boxWpx) * 0.5f
                 val textOriginY = (canvasHpx - boxHpx) * 0.5f
 
-                val uniformZoom = (layer.scale * parentScale * canvasZoom).coerceAtLeast(1f)
-                val renderScale = uniformZoom.coerceIn(1f, (1536f / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
+                val rawUniformZoom = (layer.scale * parentScale * canvasZoom).coerceIn(1f, 4f)
+                val quantizedZoom = when {
+                    rawUniformZoom <= 1.25f -> 1f
+                    rawUniformZoom <= 1.85f -> 1.5f
+                    rawUniformZoom <= 2.65f -> 2.25f
+                    rawUniformZoom <= 3.4f -> 3f
+                    else -> 4f
+                }
+                val renderScale = quantizedZoom.coerceIn(1f, (1536f / effPx.coerceAtLeast(1f)).coerceAtLeast(1f))
                 val useOffscreenText = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
@@ -1589,7 +1596,7 @@ private fun RenderCanvasLayerNode(
                     isBeingCropped
 
                 if (useOffscreenText) {
-                    val texScale = uniformZoom.coerceIn(1f, 4f)
+                    val texScale = quantizedZoom
                         .coerceAtMost(960f / maxOf(boxWpx, boxHpx).coerceAtLeast(1f))
                         .coerceAtLeast(1f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }

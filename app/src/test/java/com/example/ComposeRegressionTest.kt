@@ -40,20 +40,15 @@ import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.model.CanvasDimensions
-import com.example.model.EmbossContourPreset
-import com.example.model.EmbossDirection
-import com.example.model.EmbossStyleType
-import com.example.model.EmbossTechnique
-import com.example.model.EmbossTexturePattern
-import com.example.model.GlowStyleType
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
 import com.example.model.LayerAccentMode
 import com.example.model.LayerFillStyle
 import com.example.model.ProjectDocument
-import com.example.model.ShadowStyleType
 import com.example.model.TextLayer
+import com.example.model.ThreeDColorMode
+import com.example.model.ThreeDStyleType
 import com.example.data.SavedMediaItem
 import com.example.ui.ExportFeedbackState
 import com.example.ui.ExportPreviewState
@@ -210,8 +205,8 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("bottom_tool_photo").performClick()
         assertEquals(1, directPhotoPickCount)
 
-        // Zoom & Layers are vertically stacked in the canvas corner; top bar Row 2 exposes Corner Pin & Crop without 3D or pager dot
-        composeRule.onNodeWithTag("top_zoom_button").assertIsDisplayed()
+        // Layers button is floating in the canvas corner; top bar Row 2 exposes Crop without Corner Pin, Zoom button, 3D, or pager dot
+        composeRule.onNodeWithTag("top_zoom_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_layers_button").assertIsDisplayed()
         composeRule.onNodeWithTag("top_pager_dot_1").assertDoesNotExist()
         composeRule.onNodeWithTag("horizontal_layer_strip").assertDoesNotExist()
@@ -220,7 +215,7 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("share_project_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_delete_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_lock_stretch_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_corner_pin").assertDoesNotExist()
         composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
         assertFalse(vm.transformLocks.value.stretchLocked)
@@ -302,63 +297,6 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun allLayerTypesExposeTopBarCornerPinAndCropWithoutBottomPager() {
-        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
-        vm.createNewProject()
-        val textId = vm.addTextLayer("Hello Pin")!!
-        val secondTextId = vm.addTextLayer("Second Pin")!!
-        vm.selectLayer(textId)
-
-        composeRule.setContent {
-            PixelForgeTheme {
-                EditorScreen(
-                    viewModel = vm,
-                    onNavigateBack = {},
-                    onPickPhotosDirect = {},
-                    onOpenFontLibrary = {}
-                )
-            }
-        }
-
-        composeRule.waitForIdle()
-        // Bottom bar exposes Font first, caps at 4 icons per row with looping pager, and omits Edit/Corner Pin/3D
-        composeRule.onNodeWithTag("bottom_tool_edit_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_pager").assertIsDisplayed()
-        composeRule.onNodeWithTag("bottom_tool_corner_pin").assertDoesNotExist()
-        composeRule.onNodeWithTag("bottom_tool_3d").assertDoesNotExist()
-
-        // Top Bar exposes Corner Pin & Crop directly (no 3D button)
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
-
-        // Toggle direct Corner Pin mode on first layer -> shows 4 corner pin handles without drawer
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertTrue(vm.isCornerPinMode.value)
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        assertTrue(vm.transformLocks.value.positionLocked)
-        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
-        composeRule.onNodeWithTag("corner_pin_handle_3").assertExists()
-
-        // Select second layer -> Corner Pin stays active on newly selected layer
-        composeRule.runOnUiThread { vm.selectLayer(secondTextId) }
-        composeRule.waitForIdle()
-        assertTrue(vm.isCornerPinMode.value)
-        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
-
-        // Toggle Corner Pin off -> closes Corner Pin and restores prior locks
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertFalse(vm.isCornerPinMode.value)
-        assertFalse(vm.transformLocks.value.positionLocked)
-    }
-
-    @Test
     fun threeDotMenuShowsEmojiAndMyProjectsOnlyWithoutCanvasBackgroundOrSettings() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
@@ -377,8 +315,7 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("three_dot_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1. Emoji").assertIsDisplayed()
-        composeRule.onNodeWithText("2. My Projects").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed()
         composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
         composeRule.onNodeWithText("2. Background").assertDoesNotExist()
         composeRule.onNodeWithText("Settings").assertDoesNotExist()
@@ -482,7 +419,6 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("three_dot_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
-        composeRule.onNodeWithText("1. Emoji").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("my_projects_side_drawer").assertIsDisplayed()
@@ -496,10 +432,9 @@ class ComposeRegressionTest {
         val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
         val dockBounds = composeRule.onNodeWithTag("bottom_dock_area").getBoundsInRoot()
         assertTrue(
-            "Middle canvas (${canvasBounds.bottom}) must extend down to bottom dock (${dockBounds.top})",
-            kotlin.math.abs(dockBounds.top.value - canvasBounds.bottom.value) <= 4f
+            "Full-screen canvas (${canvasBounds.bottom}) extends across screen beneath bottom dock (${dockBounds.top})",
+            canvasBounds.bottom >= dockBounds.bottom - 4.dp
         )
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertExists()
         composeRule.onNodeWithTag("top_tool_crop").assertExists()
     }
 
@@ -570,9 +505,9 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
 
-        // Tapping empty 4-side theme background closes non-Corner-Pin open tab (Color -> NONE)
+        // Tapping empty open canvas background (clear of TopBar, BottomDock, and centered layer) closes non-Corner-Pin open tab (Color -> NONE)
         composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
-            click(Offset(6f, 6f))
+            click(Offset(width * 0.08f, height * 0.50f))
         }
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
@@ -582,15 +517,18 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.OUTLINE, vm.activeToolDrawer.value)
+        val outlineDrawerTopPx = with(composeRule.density) {
+            composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().top.toPx()
+        }
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            click(Offset(8f, 8f))
+            click(Offset(width * 0.08f, (outlineDrawerTopPx - 8f).coerceAtLeast(height * 0.28f)))
         }
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
 
-        // Tapping empty background when NO tab is open deselects layer & returns main options
+        // Tapping empty canvas when NO tab is open deselects layer & returns main options
         composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
-            click(Offset(6f, 6f))
+            click(Offset(width * 0.08f, height * 0.50f))
         }
         composeRule.waitForIdle()
         assertEquals(null, vm.document.value.selectedLayerId)
@@ -621,46 +559,11 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
 
         composeRule.onNodeWithTag("bottom_tool_pager").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_pager_dot_0").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_pager_dot_1").assertIsDisplayed()
-    }
-
-    @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun warpedTextLayerShiftsSelectionHandlesWithCornerPinDeformation() {
-        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
-        vm.createNewProject()
-        val textId = vm.addTextLayer("Warp Me")!!
-
-        composeRule.setContent {
-            PixelForgeTheme {
-                EditorScreen(
-                    viewModel = vm,
-                    onNavigateBack = {},
-                    onPickPhotosDirect = {},
-                    onOpenFontLibrary = {}
-                )
-            }
-        }
-
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
-        composeRule.onNodeWithTag("selection_copy_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("corner_zoom_icon_handle").assertDoesNotExist()
-
-        composeRule.runOnUiThread {
-            vm.updateSelectedLayerCornerPinTransient(textId, cornerIndex = 0, deltaDxRatio = 0.30f, deltaDyRatio = 0.25f)
-            vm.updateSelectedLayerCornerPinTransient(textId, cornerIndex = 2, deltaDxRatio = -0.25f, deltaDyRatio = -0.20f)
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
-        composeRule.onNodeWithTag("selection_copy_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("corner_zoom_icon_handle").assertDoesNotExist()
     }
 
     @Test
@@ -699,12 +602,12 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
 
-        // Docked tool drawer sits strictly below canvas without floating drag/resize handles
+        // Tool drawer floats over bottom of full-screen canvas without floating drag/resize handles
         val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
         val drawerBounds = composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot()
         assertTrue(
-            "Docked drawer ($drawerBounds) must stay strictly below canvas ($canvasBounds)",
-            drawerBounds.top >= canvasBounds.bottom
+            "Drawer ($drawerBounds) must overlap bottom of full-screen canvas ($canvasBounds)",
+            drawerBounds.top < canvasBounds.bottom && drawerBounds.bottom <= canvasBounds.bottom + 4.dp
         )
         composeRule.onNodeWithTag("tool_drawer_drag_handle").assertDoesNotExist()
         composeRule.onNodeWithTag("tool_drawer_resize_tl").assertDoesNotExist()
@@ -721,29 +624,26 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("menu_preview_toggle").assertDoesNotExist()
         composeRule.onNodeWithText("2. Background").assertDoesNotExist()
         composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
-        composeRule.onNodeWithText("1. Emoji").assertIsDisplayed()
-        composeRule.onNodeWithText("2. My Projects").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed()
         composeRule.onNodeWithText("4. Settings").assertDoesNotExist()
         composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
-            click(Offset(6f, 6f))
+            click(Offset(width * 0.08f, height * 0.45f))
         }
         composeRule.waitForIdle()
 
         // Confirming empty/already-committed state keeps 1 layer
         assertEquals(1, vm.document.value.layers.size)
 
-        // 3. Sticky Zoom Mode & Layers Drawer stay open when tapping empty theme background
-        composeRule.onNodeWithTag("top_zoom_button").performClick()
+        // 3. Sticky Layers Drawer stays open when tapping empty canvas area
+        composeRule.onNodeWithTag("top_zoom_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_layers_button").performClick()
         composeRule.waitForIdle()
-        assertTrue(vm.isZoomMode.value)
         composeRule.onNodeWithTag("layers_side_drawer").assertIsDisplayed()
 
         composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
-            click(Offset(6f, 6f))
+            click(Offset(width * 0.08f, height * 0.45f))
         }
         composeRule.waitForIdle()
-        assertTrue("Zoom mode remains sticky across empty taps", vm.isZoomMode.value)
         assertTrue("Layers drawer remains sticky across empty taps", vm.showLayersDrawer.value)
         composeRule.onNodeWithTag("layers_side_drawer").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Close Layers").performClick()
@@ -752,7 +652,7 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun topBarCropAndCornerPinControlsWorkCleanlyWithoutRemovedFilterOr3DTabs() {
+    fun topBarCropControlWorksCleanlyWithoutRemovedFilterOr3DTabs() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         val textId = vm.addTextLayer("Studio Check")!!
@@ -768,8 +668,7 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        // 1. Top Bar exposes Corner Pin and Crop; 3D and bottom Crop are absent
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
+        // 1. Top Bar exposes Crop; 3D and bottom Crop are absent
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
         composeRule.onNodeWithTag("bottom_tool_crop").assertDoesNotExist()
@@ -786,25 +685,14 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("interactive_crop_overlay").assertIsDisplayed()
         composeRule.onNodeWithTag("crop_done_button").performClick()
         composeRule.waitForIdle()
-
-        // 2. Direct Corner Pin shows 4 handles without floating Add Point panel
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertTrue(vm.isCornerPinMode.value)
-        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
-        composeRule.onNodeWithTag("corner_pin_handle_3").assertExists()
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertFalse(vm.isCornerPinMode.value)
         assertEquals(textId, vm.document.value.selectedLayerId)
     }
 
     @Test
-    fun tappingEmptyCanvasExitsDirectCornerPinAndLiveCropTightensSelectionHitBounds() {
+    fun liveCropTightensSelectionHitBounds() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         val textId = vm.addTextLayer("STICKY PIN TARGET")!!
-        vm.openToolDrawer(ToolDrawerTab.CORNER_PIN)
 
         composeRule.setContent {
             PixelForgeTheme {
@@ -817,15 +705,6 @@ class ComposeRegressionTest {
             }
         }
         composeRule.waitForIdle()
-
-        // Direct Corner Pin is active and tapping empty canvas exits Corner Pin while keeping layer selected
-        assertTrue(vm.isCornerPinMode.value)
-        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            click(Offset(8f, 8f))
-        }
-        composeRule.waitForIdle()
-        assertFalse("Empty canvas tap exits direct Corner Pin mode", vm.isCornerPinMode.value)
-        assertEquals(textId, vm.document.value.selectedLayerId)
 
         // Compare hit-box bounds before and after a heavy liveCrop
         composeRule.runOnUiThread { vm.selectLayer(textId) }
@@ -897,17 +776,18 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Zoom & Layers floating buttons drag freely across screen
-        val zoomBefore = composeRule.onNodeWithTag("top_zoom_button").getBoundsInRoot()
-        composeRule.onNodeWithTag("top_zoom_button").performTouchInput {
+        // 1. Layers floating button drags freely across screen (Zoom button removed in favor of pinch zoom)
+        composeRule.onNodeWithTag("top_zoom_button").assertDoesNotExist()
+        val layersBefore = composeRule.onNodeWithTag("top_layers_button").getBoundsInRoot()
+        composeRule.onNodeWithTag("top_layers_button").performTouchInput {
             down(center)
             moveBy(Offset(-60f, 90f))
             up()
         }
         composeRule.waitForIdle()
-        val zoomAfter = composeRule.onNodeWithTag("top_zoom_button").getBoundsInRoot()
-        assertTrue("Zoom button moves horizontally", zoomAfter.left < zoomBefore.left)
-        assertTrue("Zoom button moves vertically", zoomAfter.top > zoomBefore.top)
+        val layersAfter = composeRule.onNodeWithTag("top_layers_button").getBoundsInRoot()
+        assertTrue("Layers button moves horizontally", layersAfter.left < layersBefore.left)
+        assertTrue("Layers button moves vertically", layersAfter.top > layersBefore.top)
 
         // 2. 3-Dot Menu no longer contains Settings or its two options
         composeRule.onNodeWithTag("three_dot_menu_button").performClick()
@@ -965,18 +845,6 @@ class ComposeRegressionTest {
         assertFalse(vm.isCreatorViewActive.value)
         composeRule.onNodeWithTag("undo_button").assertIsDisplayed()
 
-        // Switching to Corner Pin activates direct 4-corner handles without opening a drawer
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertTrue(vm.isCornerPinMode.value)
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        composeRule.onNodeWithTag("tool_drawer_container").assertDoesNotExist()
-        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
-        composeRule.onNodeWithTag("corner_pin_handle_3").assertExists()
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertFalse(vm.isCornerPinMode.value)
-
         // Opening Save dialog shows Quality: 5K Ultra HD ONLY (without 4K, 2K, or Custom)
         composeRule.onNodeWithTag("save_project_button").performClick()
         composeRule.waitForIdle()
@@ -1020,7 +888,6 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
     }
 
@@ -1146,7 +1013,7 @@ class ComposeRegressionTest {
             y = (canvasBounds.top.value + 24f)
         )
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            down(Offset(width * 0.15f, height * 0.15f))
+            down(Offset(width * 0.15f, height * 0.35f))
             moveBy(Offset(25f, 6f))
             moveBy(Offset(35f, 7f))
             moveBy(Offset(30f, 5f))
@@ -1162,7 +1029,7 @@ class ComposeRegressionTest {
         // 3. Single-finger vertical drag anywhere on canvas stays strictly locked to Y axis
         val xBeforeVert = afterHoriz.offsetXNorm
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            down(Offset(width * 0.85f, height * 0.2f))
+            down(Offset(width * 0.85f, height * 0.65f))
             moveBy(Offset(6f, 28f))
             moveBy(Offset(5f, 34f))
             moveBy(Offset(4f, 32f))
@@ -1234,7 +1101,6 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
 
         // 3D tab & 3D panel are completely removed
-        composeRule.onNodeWithTag("top_tool_corner_pin").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_3d").assertDoesNotExist()
         composeRule.onNodeWithTag("three_d_floating_panel").assertDoesNotExist()
@@ -1272,14 +1138,14 @@ class ComposeRegressionTest {
 
         val canvasAtRest = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
 
-        // 1. Outline tab shows Outline, Background, 3D, 3D Emboss, Shadow (None remains excluded)
+        // 1. Outline tab shows Outline, Background, and 3D (None, Emboss, Shadow excluded)
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed()
         composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_emboss").assertDoesNotExist()
+        composeRule.onNodeWithTag("outline_mode_card_shadow").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_stacked_tab_shadow").assertDoesNotExist()
         val canvasDuringOutline = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
@@ -1296,8 +1162,8 @@ class ComposeRegressionTest {
             drawerBounds.top < canvasDuringFont.bottom
         )
         assertTrue(
-            "Floating font drawer should not shrink canvas like docked Outline (${canvasDuringOutline.bottom})",
-            canvasDuringFont.bottom > canvasDuringOutline.bottom
+            "Canvas bottom (${canvasDuringOutline.bottom}) should remain full height behind Outline drawer (>= ${canvasAtRest.bottom})",
+            canvasDuringOutline.bottom >= canvasAtRest.bottom
         )
         assertTrue(
             "Canvas bottom (${canvasDuringFont.bottom}) should remain full height behind floating font drawer (>= ${canvasAtRest.bottom})",
@@ -1347,7 +1213,7 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
 
         val outlineDraft = vm.outlineDraftAccents.value[textId]!!
-        assertEquals(0f, outlineDraft.outlineWidth, 0.001f)
+        assertEquals(4f, outlineDraft.outlineWidth, 0.001f)
         composeRule.onNodeWithTag("outline_effect_preview").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
         composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
@@ -1456,27 +1322,6 @@ class ComposeRegressionTest {
 
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
-
-        // 2. Corner Pin: opens 4 direct corner handles with NO option menu or drawer
-        composeRule.onNodeWithTag("top_tool_corner_pin").performClick()
-        composeRule.waitForIdle()
-        assertTrue(vm.isCornerPinMode.value)
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
-        composeRule.onNodeWithTag("tool_drawer_container").assertDoesNotExist()
-        composeRule.onNodeWithTag("corner_pin_panel").assertDoesNotExist()
-        composeRule.onNodeWithTag("corner_pin_add_point_surface").assertDoesNotExist()
-        composeRule.onNodeWithTag("corner_pin_handle_0").assertExists()
-        composeRule.onNodeWithTag("corner_pin_handle_1").assertExists()
-        composeRule.onNodeWithTag("corner_pin_handle_2").assertExists()
-        composeRule.onNodeWithTag("corner_pin_handle_3").assertExists()
-
-        // Tapping empty canvas exits Corner Pin while keeping the layer selected
-        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            click(Offset(8f, 8f))
-        }
-        composeRule.waitForIdle()
-        assertFalse(vm.isCornerPinMode.value)
-        assertEquals(textId, vm.document.value.selectedLayerId)
 
         // 3. Save dialog: ONLY 5K quality + format options
         composeRule.onNodeWithTag("save_project_button").performClick()
@@ -1633,7 +1478,7 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun outlineTabDisplaysThreePerRowGridWith3DEmbossAndFiveSlidersWithoutColorControls() {
+    fun outlineTabDisplaysThreeModeCardsAndStagesAndAppliesOutlineBackgroundAnd3D() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         val textId = vm.addTextLayer("STACKED")!!
@@ -1651,176 +1496,57 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 3-per-row card grid: Row 1 = Outline, Background, 3D; Row 2 = 3D Emboss, Shadow, Glow
+        // 1. Row 1 card grid displays Outline, Background, and 3D
         val outlineNode = composeRule.onNodeWithTag("outline_mode_card_outline").assertIsDisplayed().fetchSemanticsNode()
         val bgNode = composeRule.onNodeWithTag("outline_mode_card_background").assertIsDisplayed().fetchSemanticsNode()
         val threeDNode = composeRule.onNodeWithTag("outline_mode_card_three_d").assertIsDisplayed().fetchSemanticsNode()
-        val embossCardNode = composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val shadowCardNode = composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val glowCardNode = composeRule.onNodeWithTag("outline_mode_card_glow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
         composeRule.onNodeWithTag("outline_mode_card_none").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_stacked_tab_emboss").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_stacked_tab_shadow").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_stacked_tab_glow").assertDoesNotExist()
-
-        assertTrue(
-            "3D Emboss, Shadow & Glow cards must wrap to the second row below Row 1",
-            outlineNode.positionInRoot.y + outlineNode.size.height <= embossCardNode.positionInRoot.y + 2f &&
-                kotlin.math.abs(embossCardNode.positionInRoot.y - shadowCardNode.positionInRoot.y) < 4f &&
-                kotlin.math.abs(embossCardNode.positionInRoot.y - glowCardNode.positionInRoot.y) < 4f
-        )
         assertTrue(
             "Row 1 cards must share the first row",
             kotlin.math.abs(outlineNode.positionInRoot.y - bgNode.positionInRoot.y) < 4f &&
                 kotlin.math.abs(outlineNode.positionInRoot.y - threeDNode.positionInRoot.y) < 4f
         )
 
-        // 2. Emboss detail: Full Photoshop Bevel & Emboss + Contour + Texture (mobile-friendly, no Type 1/2/3 cards)
-        composeRule.onNodeWithTag("outline_mode_card_emboss").performScrollTo().performClick()
+        // 2. Opening 3D defaults to AUTO shadow color mode & stays staged until Apply
+        composeRule.onNodeWithTag("outline_mode_card_three_d").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed().assertTextContains("Opacity ON")
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed().assertTextContains("Apply")
-        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_3d").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_soft").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_emboss_type_outer_emboss_classic").assertDoesNotExist()
-
-        // Sub-tab switcher: Bevel & Emboss | Contour | Texture
-        composeRule.onNodeWithTag("emboss_subtab_bevel_emboss").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_subtab_contour").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_subtab_texture").performScrollTo().assertIsDisplayed()
-
-        // Structure & Shading controls
-        composeRule.onNodeWithTag("emboss_style_outer_bevel").performScrollTo().performClick()
-        composeRule.onNodeWithTag("emboss_technique_chisel_hard").performScrollTo().performClick()
-        composeRule.onNodeWithTag("emboss_direction_down").performScrollTo().performClick()
-        composeRule.onNodeWithTag("emboss_depth_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_size_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_soften_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_light_dial").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_highlight_mode_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_highlight_color_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_shadow_mode_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_shadow_color_button").performScrollTo().assertIsDisplayed()
-
-        // Switch to Contour sub-tab & select a curve
-        composeRule.onNodeWithTag("emboss_subtab_contour").performScrollTo().performClick()
+        val draft3d = vm.outlineDraftAccents.value[textId]
+        assertEquals(ThreeDColorMode.AUTO, draft3d?.threeDColorMode)
+        composeRule.onNodeWithTag("outline_3d_type_perspective").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("emboss_contour_preset_ring").performScrollTo().performClick()
-        composeRule.onNodeWithTag("emboss_contour_range_slider").performScrollTo().assertIsDisplayed()
-
-        // Switch to Texture sub-tab & select a pattern
-        composeRule.onNodeWithTag("emboss_subtab_texture").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("emboss_texture_pattern_dots").performScrollTo().performClick()
-        composeRule.onNodeWithTag("emboss_texture_scale_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("emboss_texture_depth_slider").performScrollTo().assertIsDisplayed()
-        composeRule.waitForIdle()
-
-        val draft = vm.outlineDraftAccents.value[textId]
-        assertEquals(EmbossStyleType.OUTER_BEVEL, draft?.embossStyleType)
-        assertEquals(EmbossTechnique.CHISEL_HARD, draft?.embossTechnique)
-        assertEquals(EmbossDirection.DOWN, draft?.embossDirection)
-        assertEquals(true, draft?.embossContourEnabled)
-        assertEquals(EmbossContourPreset.RING, draft?.embossContourPreset)
-        assertEquals(true, draft?.embossTextureEnabled)
-        assertEquals(EmbossTexturePattern.DOTS, draft?.embossTexturePattern)
+        assertEquals(ThreeDStyleType.PERSPECTIVE, vm.outlineDraftAccents.value[textId]?.threeDType)
         assertFalse(
-            "Emboss change stays staged in draft until Apply",
+            "3D change stays staged in draft until Apply",
             (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer)
-                .accent.isEffectActive(LayerAccentMode.EMBOSS)
+                .accent.isEffectActive(LayerAccentMode.THREE_D)
         )
 
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        val appliedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
-        assertEquals(EmbossStyleType.OUTER_BEVEL, appliedAccent.embossStyleType)
-        assertEquals(EmbossTechnique.CHISEL_HARD, appliedAccent.embossTechnique)
-        assertEquals(EmbossContourPreset.RING, appliedAccent.embossContourPreset)
-        assertEquals(EmbossTexturePattern.DOTS, appliedAccent.embossTexturePattern)
+        val applied3d = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertTrue("3D must be active after Apply", applied3d.isEffectActive(LayerAccentMode.THREE_D))
+        assertEquals(ThreeDStyleType.PERSPECTIVE, applied3d.threeDType)
 
-        // 3. Shadow detail: Opacity ON/OFF, Apply, 4 styles (Drop, Long, Perspective, Soft), shared Intensity/Angle/Color controllers
-        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        // 3. Simultaneous Outline + 3D both stay active
+        composeRule.onNodeWithTag("outline_mode_card_outline").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
-        val sDrop = composeRule.onNodeWithTag("outline_shadow_style_drop_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val sLong = composeRule.onNodeWithTag("outline_shadow_style_long_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val sPersp = composeRule.onNodeWithTag("outline_shadow_style_perspective_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        val sSoft = composeRule.onNodeWithTag("outline_shadow_style_soft_shadow").performScrollTo().assertIsDisplayed().fetchSemanticsNode()
-        assertTrue(
-            "4 Shadow cards must share one compact row",
-            kotlin.math.abs(sDrop.positionInRoot.y - sLong.positionInRoot.y) < 4f &&
-                kotlin.math.abs(sDrop.positionInRoot.y - sPersp.positionInRoot.y) < 4f &&
-                kotlin.math.abs(sDrop.positionInRoot.y - sSoft.positionInRoot.y) < 4f
-        )
-        composeRule.onNodeWithTag("outline_shadow_style_perspective_shadow").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(
-            ShadowStyleType.PERSPECTIVE_SHADOW,
-            vm.outlineDraftAccents.value[textId]?.shadowStyleType
-        )
-        composeRule.onNodeWithTag("outline_shadow_intensity_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_angle_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_color_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_shadow_distance_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_shadow_blur_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_shadow_spread_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_shadow_colormode_auto").assertDoesNotExist()
-
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
+        val combined = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertTrue("3D must remain active when Outline is applied", combined.isEffectActive(LayerAccentMode.THREE_D))
+        assertTrue("Outline must remain active", combined.isEffectActive(LayerAccentMode.OUTLINE))
 
-        // 4. Simultaneous multi-effect check: Emboss + Shadow must both stay active after applying Shadow
-        val combinedAccent = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
-        assertTrue("3D Emboss must remain active when Shadow is also enabled", combinedAccent.isEffectActive(LayerAccentMode.EMBOSS))
-        assertTrue("Shadow must remain active", combinedAccent.isEffectActive(LayerAccentMode.SHADOW))
-
-        // 5. Glow detail: Opacity ON/OFF, Apply, Soft Glow ONLY, shared Intensity/Angle/Color controllers
-        composeRule.onNodeWithTag("outline_mode_card_glow").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_effect_reset_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_detail_done_button").assertDoesNotExist()
-
-        composeRule.onNodeWithTag("outline_glow_style_soft_glow").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(
-            GlowStyleType.SOFT_GLOW,
-            vm.outlineDraftAccents.value[textId]?.glowStyleType
-        )
-        composeRule.onNodeWithTag("outline_glow_style_outer_glow").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_glow_style_neon_bloom").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_glow_style_inner_glow").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_glow_intensity_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_glow_angle_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_glow_color_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("outline_glow_blur_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_glow_spread_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("outline_glow_colormode_auto").assertDoesNotExist()
-
-        // Toggling Glow Opacity OFF keeps Emboss & Shadow intact once applied
-        composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_effect_toggle_switch").assertTextContains("Opacity OFF")
-        assertFalse("Glow draft must be OFF", vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.GLOW))
-        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        val afterGlowOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
-        assertFalse("Glow must be OFF", afterGlowOff.isEffectActive(LayerAccentMode.GLOW))
-        assertTrue("Emboss must still be active after toggling Glow OFF", afterGlowOff.isEffectActive(LayerAccentMode.EMBOSS))
-        assertTrue("Shadow must still be active after toggling Glow OFF", afterGlowOff.isEffectActive(LayerAccentMode.SHADOW))
-
-        // Re-opening Shadow (already applied) and tapping Opacity OFF immediately disables Shadow on object while preserving style
-        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        // 4. Toggling 3D Opacity OFF turns it off immediately while preserving settings
+        composeRule.onNodeWithTag("outline_mode_card_three_d").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("outline_effect_toggle_switch").assertTextContains("Opacity ON").performClick()
         composeRule.waitForIdle()
-        val afterShadowOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
-        assertFalse("Tapping Opacity OFF on an applied effect turns it OFF immediately", afterShadowOff.isEffectActive(LayerAccentMode.SHADOW))
-        assertEquals(ShadowStyleType.PERSPECTIVE_SHADOW, afterShadowOff.shadowStyleType)
+        val after3dOff = (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).accent
+        assertFalse("Tapping Opacity OFF must disable 3D immediately", after3dOff.isEffectActive(LayerAccentMode.THREE_D))
+        assertTrue("Outline must remain active", after3dOff.isEffectActive(LayerAccentMode.OUTLINE))
+        assertEquals(ThreeDStyleType.PERSPECTIVE, after3dOff.threeDType)
     }
 
     @Test
@@ -2094,64 +1820,59 @@ class ComposeRegressionTest {
         val initialW = (boundsInitial.right - boundsInitial.left).value
         val initialH = (boundsInitial.bottom - boundsInitial.top).value
 
-        // 2. Open Outline -> Shadow, turn OFF, adjust type, leave & re-enter -> stays OFF, sliders show 0%-100% without OFF/∞
+        // 2. Open Outline -> 3D, turn OFF, adjust depth, leave & re-enter -> stays OFF, sliders show 0%-100% without OFF/∞
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        composeRule.onNodeWithTag("outline_mode_card_three_d").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("OFF", substring = false).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("∞", substring = false).fetchSemanticsNodes().size)
 
-        // Toggle Shadow Opacity OFF -> Apply
+        // Toggle 3D Opacity OFF -> Apply
         composeRule.onNodeWithTag("outline_effect_toggle_switch").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertFalse(vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW))
+        assertFalse(vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.THREE_D))
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Re-open Shadow -> must stay OFF, and sliding Distance right preserves OFF state
-        composeRule.onNodeWithTag("outline_mode_card_shadow").performScrollTo().performClick()
+        // Re-open 3D -> must stay OFF, and sliding Depth right preserves OFF state
+        composeRule.onNodeWithTag("outline_mode_card_three_d").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(
-            "Re-entering Shadow must preserve user's OFF toggle",
-            vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW)
+            "Re-entering 3D must preserve user's OFF toggle",
+            vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.THREE_D)
         )
-        composeRule.onNodeWithTag("outline_shadow_intensity_slider").performScrollTo().performTouchInput {
+        composeRule.onNodeWithTag("outline_3d_depth_slider").performScrollTo().performTouchInput {
             down(center)
             moveBy(Offset(80f, 0f))
             up()
         }
         composeRule.waitForIdle()
         assertFalse(
-            "Adjusting Shadow slider while OFF must NOT auto-turn Shadow back ON",
-            vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.SHADOW)
+            "Adjusting 3D slider while OFF must NOT auto-turn 3D back ON",
+            vm.outlineDraftAccents.value[textId]!!.isEffectActive(LayerAccentMode.THREE_D)
         )
         composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // 3. Turn ON max-sized Background + Shadow + Glow + Outline and commit via Tick -> selection box stays tight to text
+        // 3. Turn ON max-sized Background + Outline + 3D and commit -> selection box stays tight to text
         composeRule.runOnUiThread {
             vm.updateOutlineDraft(textId) { base ->
                 base.copy(
-                    mode = LayerAccentMode.SHADOW,
+                    mode = LayerAccentMode.THREE_D,
                     enabledEffects = setOf(
                         LayerAccentMode.OUTLINE,
                         LayerAccentMode.BACKGROUND,
-                        LayerAccentMode.SHADOW,
-                        LayerAccentMode.GLOW
+                        LayerAccentMode.THREE_D
                     ),
                     configuredEffects = setOf(
                         LayerAccentMode.OUTLINE,
                         LayerAccentMode.BACKGROUND,
-                        LayerAccentMode.SHADOW,
-                        LayerAccentMode.GLOW
+                        LayerAccentMode.THREE_D
                     ),
                     outlineWidth = 28f,
                     bgPadding = 48f,
-                    shadowDistance = 100f,
-                    shadowBlur = 50f,
-                    glowTabBlur = 65f,
-                    glowTabSpread = 100f
+                    threeDDepth = 60f
                 )
             }
             vm.commitOutlineDraft(textId)
@@ -2161,8 +1882,8 @@ class ComposeRegressionTest {
         val boundsWithEffects = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
         val effectW = (boundsWithEffects.right - boundsWithEffects.left).value
         val effectH = (boundsWithEffects.bottom - boundsWithEffects.top).value
-        assertEquals("Selection box width must not grow when Outline/BG/Shadow/Glow increase", initialW, effectW, 1.5f)
-        assertEquals("Selection box height must not grow when Outline/BG/Shadow/Glow increase", initialH, effectH, 1.5f)
+        assertEquals("Selection box width must not grow when Outline/BG/3D increase", initialW, effectW, 1.5f)
+        assertEquals("Selection box height must not grow when Outline/BG/3D increase", initialH, effectH, 1.5f)
 
         // 4. Format tab Flip V toggles flipVertical cleanly on TextLayer
         composeRule.onNodeWithTag("bottom_tool_format").performClick()
@@ -2188,6 +1909,57 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeRight() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun photoModeExposesFormatAndOutlineTabsAndSupportsPhoto3D() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val imgFile = java.io.File(ctx.cacheDir, "photo_format_outline_test.png")
+        Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.CYAN)
+            java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        vm.addImagesFromPicker(listOf(Uri.fromFile(imgFile)))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.document.value.layers.any { it is ImageLayer }
+        }
+        val photoId = vm.document.value.layers.first { it is ImageLayer }.id
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Swipe Page 0 -> Page 1 in Photo dock to access Format & Outline
+        composeRule.onNodeWithTag("bottom_tool_pager").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("format_tool_panel").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("outline_mode_card_three_d").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("outline_effect_apply_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val applied = StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!
+        assertTrue("Photo layer must retain active 3D effect after Apply", applied.effectStyle.accent.isEffectActive(LayerAccentMode.THREE_D))
     }
 }
 

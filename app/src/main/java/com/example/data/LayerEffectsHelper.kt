@@ -392,36 +392,90 @@ object LayerEffectsHelper {
                 // 2) 3D Extrusion
                 if (LayerAccentMode.THREE_D in activeEffects) {
                     val depthPx = (accent.threeDDepth.coerceIn(0f, 140f) * effectScale)
-                    if (depthPx > 0.25f) {
+                    val baseThreeDAlpha = (accent.threeDOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    if (depthPx > 0.25f && baseThreeDAlpha > 0) {
                         val rad = Math.toRadians(accent.threeDAngleDeg.toDouble())
                         val dxUnit = Math.cos(rad).toFloat()
                         val dyUnit = Math.sin(rad).toFloat()
-                        val steps = ceil((depthPx / 1.5f).toDouble()).toInt().coerceIn(6, 90)
-                        val blurPx = (accent.threeDBlur * effectScale).coerceIn(0f, 60f)
+                        val blurPx = when {
+                            accent.threeDType == com.example.model.ThreeDStyleType.SHADOW_3D ->
+                                max(accent.threeDBlur.coerceIn(0f, 45f), 3.5f) * effectScale
+                            accent.threeDBlur > 0.4f ->
+                                accent.threeDBlur.coerceIn(0f, 45f) * effectScale
+                            else -> 0f
+                        }.coerceIn(0f, 60f)
+                        val useBlur = blurPx > 0.5f
+                        val steps = when {
+                            accent.threeDType == com.example.model.ThreeDStyleType.STACKED ->
+                                (depthPx / (3.8f * effectScale)).roundToInt().coerceIn(3, 14)
+                            useBlur ->
+                                ceil((depthPx / 4.5f).toDouble()).toInt().coerceIn(4, 10)
+                            else ->
+                                ceil((depthPx / 2.2f).toDouble()).toInt().coerceIn(4, 36)
+                        }
                         val p3d = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            if (blurPx > 0.5f) {
+                            if (useBlur) {
                                 maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
                             }
                         }
                         val c1 = accent.threeDColorArgb.toInt() or (0xFF shl 24)
                         val c2 = accent.threeDGradientEndArgb.toInt() or (0xFF shl 24)
+                        val autoMode = (accent.threeDColorMode == com.example.model.ThreeDColorMode.AUTO)
+                        val shadeMatrix = if (autoMode) ColorMatrix() else null
+
                         for (i in steps downTo 1) {
                             val t = i.toFloat() / steps.toFloat()
-                            val baseRgb = if (accent.threeDColorMode == com.example.model.ThreeDColorMode.GRADIENT) {
-                                androidx.core.graphics.ColorUtils.blendARGB(c1, c2, t)
-                            } else {
-                                c1
+                            val shade = when {
+                                autoMode -> (0.24f + accent.threeDDarken * 0.68f * (0.35f + 0.65f * t)).coerceIn(0f, 0.96f)
+                                accent.threeDType == com.example.model.ThreeDStyleType.STACKED ->
+                                    (accent.threeDDarken * (0.15f + 0.85f * t) + if (i % 2 == 0) 0.14f else 0f).coerceIn(0f, 0.96f)
+                                else -> (accent.threeDDarken * (0.20f + 0.80f * t)).coerceIn(0f, 0.96f)
                             }
-                            val shade = (accent.threeDDarken * (0.2f + 0.8f * t)).coerceIn(0f, 0.96f)
-                            val finalRgb = androidx.core.graphics.ColorUtils.blendARGB(baseRgb, Color.BLACK, shade)
-                            p3d.colorFilter = PorterDuffColorFilter(finalRgb, PorterDuff.Mode.SRC_IN)
-                            p3d.alpha = (accent.threeDOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-                            canvas.drawBitmap(
-                                alphaMask,
-                                nomLeft + dxUnit * depthPx * t,
-                                nomTop + dyUnit * depthPx * t,
-                                p3d
-                            )
+                            val stepAlpha = if (accent.threeDType == com.example.model.ThreeDStyleType.SHADOW_3D) {
+                                (baseThreeDAlpha * (1f - 0.65f * t)).roundToInt().coerceIn(0, 255)
+                            } else {
+                                baseThreeDAlpha
+                            }
+                            p3d.alpha = stepAlpha
+
+                            val ox = dxUnit * depthPx * t
+                            val oy = dyUnit * depthPx * t
+                            canvas.save()
+                            canvas.translate(nomLeft + ox, nomTop + oy)
+                            if (accent.threeDType == com.example.model.ThreeDStyleType.PERSPECTIVE) {
+                                val shrink = (1f - accent.threeDPerspective.coerceIn(0f, 1f) * 0.36f * t).coerceAtLeast(0.45f)
+                                canvas.scale(shrink, shrink, w * 0.5f, h * 0.5f)
+                            }
+                            if (autoMode && shadeMatrix != null) {
+                                val gain = (1f - shade).coerceIn(0.04f, 1f)
+                                shadeMatrix.setScale(gain, gain, gain, 1f)
+                                p3d.colorFilter = ColorMatrixColorFilter(shadeMatrix)
+                                canvas.drawBitmap(filledSrc, 0f, 0f, p3d)
+                            } else {
+                                val baseRgb = if (accent.threeDColorMode == com.example.model.ThreeDColorMode.GRADIENT) {
+                                    androidx.core.graphics.ColorUtils.blendARGB(c1, c2, t)
+                                } else {
+                                    c1
+                                }
+                                val finalRgb = androidx.core.graphics.ColorUtils.blendARGB(baseRgb, Color.BLACK, shade)
+                                p3d.colorFilter = PorterDuffColorFilter(finalRgb, PorterDuff.Mode.SRC_IN)
+                                canvas.drawBitmap(alphaMask, 0f, 0f, p3d)
+                            }
+                            canvas.restore()
+                        }
+                    }
+
+                    if (accent.threeDRimWidth > 0.1f) {
+                        val rimPx = (accent.threeDRimWidth.coerceIn(0f, 14f) * effectScale).coerceIn(0.5f, 40f)
+                        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            colorFilter = PorterDuffColorFilter(accent.threeDRimColorArgb.toInt(), PorterDuff.Mode.SRC_IN)
+                        }
+                        val rimSteps = 12
+                        for (i in 0 until rimSteps) {
+                            val angle = (2.0 * Math.PI * i) / rimSteps
+                            val ox = (Math.cos(angle) * rimPx).toFloat()
+                            val oy = (Math.sin(angle) * rimPx).toFloat()
+                            canvas.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, rimPaint)
                         }
                     }
                 }

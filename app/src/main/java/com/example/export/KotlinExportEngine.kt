@@ -914,7 +914,8 @@ class KotlinExportEngine(private val context: Context) {
                 )
                 val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
-                    layer.fillStyle.hasFill()
+                    layer.fillStyle.hasFill() ||
+                    layer.effectStyle.hasEffects()
 
                 if (!requiresOffscreen) {
                     if (!layer.effectiveLiveCrop.isFull()) {

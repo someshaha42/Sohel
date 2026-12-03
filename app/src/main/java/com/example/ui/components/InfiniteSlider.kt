@@ -60,7 +60,7 @@ fun InfiniteSlider(
     label: String = "",
     sliderTag: String? = null,
     formattedValue: String = "",
-    horizontalInset: Dp = 18.dp,
+    horizontalInset: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
     val resolvedAccessibilityLabel = if (accessibilityLabel != "Slider" && accessibilityLabel != "Infinite slider") {
@@ -105,7 +105,7 @@ fun InfiniteSlider(
             .let { if (sliderTag != null) it.testTag(sliderTag) else it }
             .fillMaxWidth()
             .padding(horizontal = horizontalInset)
-            .height(38.dp)
+            .height(46.dp)
             .minimumInteractiveComponentSize()
             .semantics {
                 contentDescription = resolvedAccessibilityLabel
@@ -118,9 +118,9 @@ fun InfiniteSlider(
                 if (!enabled) return@pointerInput
                 fun mapXToValue(posX: Float, widthPx: Int): Float {
                     val w = widthPx.toFloat().coerceAtLeast(1f)
-                    val thumbR = (10.dp.toPx()).coerceAtMost(w * 0.25f)
-                    val usable = (w - thumbR * 2f).coerceAtLeast(1f)
-                    val frac = ((posX - thumbR) / usable).coerceIn(0f, 1f)
+                    val thumbHalfW = (7.dp.toPx()).coerceAtMost(w * 0.25f)
+                    val usable = (w - thumbHalfW * 2f).coerceAtLeast(1f)
+                    val frac = ((posX - thumbHalfW) / usable).coerceIn(0f, 1f)
                     val span = (latestMax - latestMin).coerceAtLeast(0.0001f)
                     val wrap = latestWrap
                     return if (wrap != null && wrap > 0f) {
@@ -155,31 +155,34 @@ fun InfiniteSlider(
             val w = size.width
             val h = size.height
             val cy = h * 0.5f
-            val thumbR = 10.dp.toPx()
-            val usableW = (w - thumbR * 2f).coerceAtLeast(1f)
-            val thumbX = (thumbR + normalizedFill * usableW).coerceIn(thumbR, (w - thumbR).coerceAtLeast(thumbR))
+            val thumbW = 14.dp.toPx().coerceAtMost(w * 0.45f)
+            val thumbHalfW = thumbW * 0.5f
+            val thumbH = 30.dp.toPx().coerceAtMost(h - 4.dp.toPx())
+            val thumbCorner = CornerRadius(thumbHalfW, thumbHalfW)
+            val usableW = (w - thumbW).coerceAtLeast(1f)
+            val thumbX = (thumbHalfW + normalizedFill * usableW).coerceIn(thumbHalfW, (w - thumbHalfW).coerceAtLeast(thumbHalfW))
 
-            val trackH = 10.dp.toPx()
+            val trackH = 7.dp.toPx()
             val trackTop = cy - trackH * 0.5f
             val trackCorner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
+            val fillLeft = thumbHalfW
 
             // Recessed track capsule (smooth, no ticks or notches)
             drawRoundRect(
                 color = trackBg,
-                topLeft = Offset(thumbR * 0.4f, trackTop),
-                size = Size((w - thumbR * 0.8f).coerceAtLeast(1f), trackH),
+                topLeft = Offset(fillLeft, trackTop),
+                size = Size(usableW, trackH),
                 cornerRadius = trackCorner
             )
             drawRoundRect(
                 color = style.glassBorderSubtle,
-                topLeft = Offset(thumbR * 0.4f, trackTop),
-                size = Size((w - thumbR * 0.8f).coerceAtLeast(1f), trackH),
+                topLeft = Offset(fillLeft, trackTop),
+                size = Size(usableW, trackH),
                 cornerRadius = trackCorner,
                 style = Stroke(width = 1.dp.toPx())
             )
 
             // Active smooth gradient fill from 0% up to thumb position
-            val fillLeft = thumbR * 0.4f
             val fillWidth = (thumbX - fillLeft).coerceAtLeast(0f)
             if (fillWidth > 0.5f) {
                 drawRoundRect(
@@ -197,27 +200,35 @@ fun InfiniteSlider(
                 )
             }
 
-            // Soft shadow + highlight + thumb body
-            drawCircle(
+            // Soft shadow + tall vertical rounded pill handle extending above & below track
+            val thumbLeft = thumbX - thumbHalfW
+            val thumbTop = cy - thumbH * 0.5f
+            drawRoundRect(
                 color = style.neuShadow.copy(alpha = 0.45f),
-                radius = thumbR + 1.5.dp.toPx(),
-                center = Offset(thumbX + 1.dp.toPx(), cy + 1.8.dp.toPx())
+                topLeft = Offset(thumbLeft + 1.dp.toPx(), thumbTop + 1.8.dp.toPx()),
+                size = Size(thumbW, thumbH),
+                cornerRadius = thumbCorner
             )
-            drawCircle(
+            drawRoundRect(
                 color = thumbFill,
-                radius = thumbR,
-                center = Offset(thumbX, cy)
+                topLeft = Offset(thumbLeft, thumbTop),
+                size = Size(thumbW, thumbH),
+                cornerRadius = thumbCorner
             )
-            drawCircle(
-                color = if (normalizedFill <= 0.002f) Color.Gray.copy(alpha = 0.65f) else accentBlue,
-                radius = thumbR * 0.46f,
-                center = Offset(thumbX, cy)
-            )
-            drawCircle(
+            drawRoundRect(
                 color = style.glassBorderHighlight,
-                radius = thumbR,
-                center = Offset(thumbX, cy),
+                topLeft = Offset(thumbLeft, thumbTop),
+                size = Size(thumbW, thumbH),
+                cornerRadius = thumbCorner,
                 style = Stroke(width = 1.2.dp.toPx())
+            )
+            val barW = 2.6.dp.toPx()
+            val barH = thumbH * 0.48f
+            drawRoundRect(
+                color = if (normalizedFill <= 0.002f) Color.Gray.copy(alpha = 0.65f) else accentBlue,
+                topLeft = Offset(thumbX - barW * 0.5f, cy - barH * 0.5f),
+                size = Size(barW, barH),
+                cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
             )
         }
     }
@@ -241,7 +252,7 @@ fun InfiniteSliderRow(
     enabled: Boolean = true,
     sliderTag: String,
     formatValue: ((Float) -> String)? = null,
-    horizontalInset: Dp = 18.dp,
+    horizontalInset: Dp = 36.dp,
     trailingHeaderContent: (@Composable () -> Unit)? = null
 ) {
     val resolvedMax = when {

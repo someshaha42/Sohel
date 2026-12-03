@@ -2,14 +2,18 @@ package com.example.fonts
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.SpannableStringBuilder
@@ -738,6 +742,7 @@ class FontRenderEngine(private val context: Context) {
                 layer = layer,
                 accent = accent,
                 baseTextPaint = textPaint,
+                metrics = metrics,
                 layoutWidth = layoutWidth,
                 alignment = alignment,
                 safeLineMult = safeLineMult,
@@ -746,7 +751,9 @@ class FontRenderEngine(private val context: Context) {
                 scaleRatio = scaleRatio,
                 emojiSourceMode = emojiSourceMode,
                 appEmojiFontId = appEmojiFontId,
-                layerAlpha = layerAlpha
+                layerAlpha = layerAlpha,
+                fillStyle = fillStyle,
+                fillMediaBmp = fillMediaBmp
             )
         }
 
@@ -1116,6 +1123,7 @@ class FontRenderEngine(private val context: Context) {
         layer: TextLayer,
         accent: LayerAccentStyle,
         baseTextPaint: TextPaint,
+        metrics: TextInkMetrics,
         layoutWidth: Int,
         alignment: Layout.Alignment,
         safeLineMult: Float,
@@ -1124,7 +1132,9 @@ class FontRenderEngine(private val context: Context) {
         scaleRatio: Float,
         emojiSourceMode: EmojiSourceMode,
         appEmojiFontId: String?,
-        layerAlpha: Int
+        layerAlpha: Int,
+        fillStyle: LayerFillStyle,
+        fillMediaBmp: Bitmap?
     ) {
         val depthPx = (accent.threeDDepth.coerceIn(0f, 160f) * scaleRatio)
         val threeDAlphaRatio = accent.threeDOpacity.coerceIn(0f, 1f) * layer.opacity.coerceIn(0f, 1f)
@@ -1154,16 +1164,45 @@ class FontRenderEngine(private val context: Context) {
         val dxUnit = cos(rad).toFloat()
         val dyUnit = sin(rad).toFloat()
         val darken = accent.threeDDarken.coerceIn(0f, 1f)
-        val frontSeedRgb = (layer.colorArgb.toInt() or (0xFF shl 24))
+        val frontSeedRgb = (fillStyle.fillColorArgb?.toInt() ?: layer.colorArgb.toInt()) or (0xFF shl 24)
         val color1Rgb = (accent.threeDColorArgb.toInt() or (0xFF shl 24))
         val color2Rgb = (accent.threeDGradientEndArgb.toInt() or (0xFF shl 24))
 
+        val hasTexturedAuto = (accent.threeDColorMode == ThreeDColorMode.AUTO) &&
+            fillStyle.hasActiveTexture() &&
+            fillMediaBmp != null &&
+            !fillMediaBmp.isRecycled &&
+            fillStyle.fillMediaOpacity > 0.01f
+
+        val textureShader = if (hasTexturedAuto && fillMediaBmp != null) {
+            val mw = fillMediaBmp.width.coerceAtLeast(1).toFloat()
+            val mh = fillMediaBmp.height.coerceAtLeast(1).toFloat()
+            val targetW = metrics.inkWidth.coerceAtLeast(16f)
+            val targetH = metrics.inkHeight.coerceAtLeast(16f)
+            val coverScale = max(targetW / mw, targetH / mh)
+            val cx = metrics.minInkLeft + targetW * (0.5f + fillStyle.fillMediaOffsetX)
+            val cy = metrics.minInkTop + targetH * (0.5f + fillStyle.fillMediaOffsetY)
+            val texMatrix = Matrix().apply {
+                postTranslate(-mw * 0.5f, -mh * 0.5f)
+                postScale(coverScale * fillStyle.fillMediaScale, coverScale * fillStyle.fillMediaScale)
+                postRotate(fillStyle.fillMediaRotationDeg)
+                postTranslate(cx, cy)
+            }
+            BitmapShader(fillMediaBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(texMatrix)
+            }
+        } else null
+
         if (depthPx > 0.25f && baseThreeDAlpha > 0) {
+            val useBlur = blurPx > 0.5f
             val stepPaint = TextPaint(baseTextPaint).apply {
                 style = Paint.Style.FILL
                 clearShadowLayer()
-                if (blurPx > 0.5f) {
+                if (useBlur) {
                     maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+                }
+                if (textureShader != null) {
+                    shader = textureShader
                 }
             }
             val stepLayout = StaticLayout.Builder
@@ -1175,32 +1214,26 @@ class FontRenderEngine(private val context: Context) {
                 .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
                 .build()
 
-            val steps = when (accent.threeDType) {
-                ThreeDStyleType.STACKED -> (depthPx / (3.8f * scaleRatio)).roundToInt().coerceIn(3, 14)
-                else -> ceil((depthPx / 0.85f).toDouble()).toInt().coerceIn(8, 200)
+            val steps = when {
+                accent.threeDType == ThreeDStyleType.STACKED ->
+                    (depthPx / (3.8f * scaleRatio)).roundToInt().coerceIn(3, 14)
+                useBlur ->
+                    ceil((depthPx / 4.5f).toDouble()).toInt().coerceIn(4, 10)
+                else ->
+                    ceil((depthPx / 2.2f).toDouble()).toInt().coerceIn(4, 36)
             }
+
+            val shadeMatrix = if (textureShader != null) ColorMatrix() else null
 
             for (i in steps downTo 1) {
                 val t = i.toFloat() / steps.toFloat()
-                val baseRgb = when (accent.threeDColorMode) {
-                    ThreeDColorMode.AUTO -> frontSeedRgb
-                    ThreeDColorMode.SOLID -> color1Rgb
-                    ThreeDColorMode.GRADIENT -> ColorUtils.blendARGB(color1Rgb, color2Rgb, t)
-                }
-
                 val shadeFactor = when {
                     accent.threeDColorMode == ThreeDColorMode.AUTO ->
-                        (0.30f + darken * 0.65f * (0.35f + 0.65f * t)).coerceIn(0f, 0.96f)
+                        (0.24f + darken * 0.68f * (0.35f + 0.65f * t)).coerceIn(0f, 0.96f)
                     accent.threeDType == ThreeDStyleType.STACKED ->
                         (darken * (0.15f + 0.85f * t) + if (i % 2 == 0) 0.14f else 0f).coerceIn(0f, 0.96f)
                     else ->
                         (darken * (0.20f + 0.80f * t)).coerceIn(0f, 0.96f)
-                }
-
-                val stepRgb = if (shadeFactor > 0.005f) {
-                    ColorUtils.blendARGB(baseRgb, android.graphics.Color.BLACK, shadeFactor)
-                } else {
-                    baseRgb
                 }
 
                 val stepAlpha = if (accent.threeDType == ThreeDStyleType.SHADOW_3D) {
@@ -1209,8 +1242,25 @@ class FontRenderEngine(private val context: Context) {
                     baseThreeDAlpha
                 }
 
-                stepPaint.color = stepRgb
-                stepPaint.alpha = stepAlpha
+                if (textureShader != null && shadeMatrix != null) {
+                    val gain = (1f - shadeFactor).coerceIn(0.04f, 1f)
+                    shadeMatrix.setScale(gain, gain, gain, 1f)
+                    stepPaint.colorFilter = ColorMatrixColorFilter(shadeMatrix)
+                    stepPaint.alpha = stepAlpha
+                } else {
+                    val baseRgb = when (accent.threeDColorMode) {
+                        ThreeDColorMode.AUTO -> frontSeedRgb
+                        ThreeDColorMode.SOLID -> color1Rgb
+                        ThreeDColorMode.GRADIENT -> ColorUtils.blendARGB(color1Rgb, color2Rgb, t)
+                    }
+                    val stepRgb = if (shadeFactor > 0.005f) {
+                        ColorUtils.blendARGB(baseRgb, android.graphics.Color.BLACK, shadeFactor)
+                    } else {
+                        baseRgb
+                    }
+                    stepPaint.color = stepRgb
+                    stepPaint.alpha = stepAlpha
+                }
 
                 canvas.save()
                 canvas.translate(dxUnit * depthPx * t, dyUnit * depthPx * t)

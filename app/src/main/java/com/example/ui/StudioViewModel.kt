@@ -1717,8 +1717,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (!layer.locked) {
-                    val nextX = if (isTopLevel) layer.offsetXNorm + effDx else (layer.offsetXNorm + effDx).coerceIn(-0.98f, 0.98f)
-                    val nextY = if (isTopLevel) layer.offsetYNorm + effDy else (layer.offsetYNorm + effDy).coerceIn(-0.98f, 0.98f)
+                    val nextX = layer.offsetXNorm + effDx
+                    val nextY = layer.offsetYNorm + effDy
                     val nextRot = if (effRotDelta != 0f) {
                         normalizeAngle180(layer.rotationDeg + effRotDelta)
                     } else {
@@ -1733,11 +1733,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         stretchY = (layer.stretchY * effStretchY).coerceAtLeast(0.25f),
                         rotationDeg = nextRot
                     ).withEffectToggles(fitSnapshot = null)
-                    val finalLayer = if (isTopLevel) clampLayerToCanvasWall(transformed) else transformed
-                    updatedLayerOffsetX = finalLayer.offsetXNorm
-                    updatedLayerOffsetY = finalLayer.offsetYNorm
-                    updatedLayerRot = finalLayer.rotationDeg
-                    finalLayer
+                    updatedLayerOffsetX = transformed.offsetXNorm
+                    updatedLayerOffsetY = transformed.offsetYNorm
+                    updatedLayerRot = transformed.rotationDeg
+                    transformed
                 } else layer
             }
         )
@@ -1782,12 +1781,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (_transformLocks.value.stretchLocked) return
         val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         if (targetLayer.locked) return
-        val isTopLevel = _document.value.layers.any { it.id == layerId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (layer.locked) return@mapLayerRecursive layer
-                val stretched = computeAnchoredStretchTransform(
+                computeAnchoredStretchTransform(
                     layer = layer,
                     signX = signX,
                     signY = signY,
@@ -1798,9 +1796,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     canvasWpx = canvasWpx,
                     canvasHpx = canvasHpx
                 )
-                if (isTopLevel) {
-                    clampLayerToCanvasWall(stretched, canvasWpx = canvasWpx, canvasHpx = canvasHpx)
-                } else stretched
             }
         )
     }
@@ -1872,18 +1867,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             dxCanvasPx = (shiftLocalX * cos(rad)).toFloat()
             dyCanvasPx = (shiftLocalX * sin(rad)).toFloat()
         }
-        val isTopLevel = doc.layers.any { it.id == layerId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (layer is TextLayer && !layer.locked) {
-                    val reflowed = layer.withTextWrapWidth(nextWrapNorm).withBaseTransform(
-                        offsetXNorm = if (isTopLevel) layer.offsetXNorm + dxCanvasPx / safeCanvasW else (layer.offsetXNorm + dxCanvasPx / safeCanvasW).coerceIn(-0.98f, 0.98f),
-                        offsetYNorm = if (isTopLevel) layer.offsetYNorm + dyCanvasPx / safeCanvasH else (layer.offsetYNorm + dyCanvasPx / safeCanvasH).coerceIn(-0.98f, 0.98f)
+                    layer.withTextWrapWidth(nextWrapNorm).withBaseTransform(
+                        offsetXNorm = layer.offsetXNorm + dxCanvasPx / safeCanvasW,
+                        offsetYNorm = layer.offsetYNorm + dyCanvasPx / safeCanvasH
                     )
-                    if (isTopLevel) {
-                        clampLayerToCanvasWall(reflowed, canvasWpx = safeCanvasW, canvasHpx = safeCanvasH, density = density)
-                    } else reflowed
                 } else layer
             }
         )
@@ -1921,22 +1912,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         transient: Boolean = false
     ) {
         val selId = _document.value.selectedLayerId ?: return
-        val isTopLevel = _document.value.layers.any { it.id == selId }
         if (transient) {
             beginTransformTransaction()
             _document.value = _document.value.copy(
                 layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                    val updated = layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
-                    if (isTopLevel) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
+                    layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
                 }
             )
         } else {
             commitChange { doc ->
-                val topLevelInDoc = doc.layers.any { it.id == selId }
                 doc.copy(
                     layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        val updated = layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
-                        if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
+                        layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
                     }
                 )
             }
@@ -1954,10 +1941,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         mode: LayerAccentMode,
         initializeDefaults: (LayerAccentStyle, LayerAccentMode) -> LayerAccentStyle
     ) {
-        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         val canon = canonicalOutlineMode(mode)
         if (canon == LayerAccentMode.NONE) return
-        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
         val isFirstOutlineOpen = canon == LayerAccentMode.OUTLINE && canon !in baseAccent.configuredEffects
         var nextDraft = baseAccent.openEffectTab(canon) { initBase ->
             initializeDefaults(initBase, canon)
@@ -1966,7 +1953,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (nextDraft.outlineWidth <= 0.05f) {
                 nextDraft = nextDraft.copy(outlineWidth = 6f)
             }
-            if (isFirstOutlineOpen && (currentLayer.colorArgb and 0xFFFFFFL) == 0L && (nextDraft.accentColorArgb and 0xFFFFFFL) == 0L) {
+            if (isFirstOutlineOpen &&
+                currentLayer is TextLayer &&
+                (currentLayer.colorArgb and 0xFFFFFFL) == 0L &&
+                (nextDraft.accentColorArgb and 0xFFFFFFL) == 0L
+            ) {
                 nextDraft = nextDraft.copy(accentColorArgb = 0xFFFFFFFFL)
             }
         }
@@ -1979,27 +1970,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleOutlineEffectOpacity(layerId: String, mode: LayerAccentMode) {
-        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         val canon = canonicalOutlineMode(mode)
         if (canon == LayerAccentMode.NONE) return
-        val baseDraft = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val baseDraft = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
         val nextEnabled = !baseDraft.isEffectActive(canon)
         var updatedDraft = baseDraft.withEffectEnabled(canon, nextEnabled).copy(mode = canon)
         if (nextEnabled && canon == LayerAccentMode.OUTLINE && updatedDraft.outlineWidth <= 0.05f) {
             updatedDraft = updatedDraft.copy(outlineWidth = 6f)
         }
         _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to updatedDraft)
-        if (!nextEnabled && currentLayer.accent.isEffectActive(canon)) {
+        if (!nextEnabled && currentLayer.effectStyle.accent.isEffectActive(canon)) {
             commitChange { doc ->
-                val topLevelInDoc = doc.layers.any { it.id == layerId }
                 doc.copy(
                     layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                        val updated = layer.withFilterStyle(
+                        layer.withFilterStyle(
                             effectStyle = layer.effectStyle.copy(
                                 accent = layer.effectStyle.accent.withEffectEnabled(canon, false)
                             )
                         )
-                        if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
                     }
                 )
             }
@@ -2007,18 +1996,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyOutlineDraftEffect(layerId: String, mode: LayerAccentMode) {
-        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         val canon = canonicalOutlineMode(mode)
-        val draft = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
-        val appliedAccent = currentLayer.accent.overlayEffectFrom(draft, canon)
+        val draft = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
+        val appliedAccent = currentLayer.effectStyle.accent.overlayEffectFrom(draft, canon)
         commitChange { doc ->
-            val topLevelInDoc = doc.layers.any { it.id == layerId }
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    val updated = layer.withFilterStyle(
+                    layer.withFilterStyle(
                         effectStyle = layer.effectStyle.copy(accent = appliedAccent)
                     )
-                    if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
                 }
             )
         }
@@ -2030,8 +2017,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         layerId: String,
         transform: (LayerAccentStyle) -> LayerAccentStyle
     ) {
-        val currentLayer = findLayerRecursive(_document.value.layers, layerId) as? TextLayer ?: return
-        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.accent
+        val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
+        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
         val nextAccent = transform(baseAccent)
         _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to nextAccent)
     }
@@ -2042,11 +2029,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val draft = overrideAccent ?: _outlineDraftAccents.value[layerId] ?: return
         commitChange { doc ->
-            val topLevelInDoc = doc.layers.any { it.id == layerId }
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    val updated = layer.withFilterStyle(effectStyle = layer.effectStyle.copy(accent = draft))
-                    if (topLevelInDoc) clampLayerToCanvasWall(updated, onlyWhenSmallerThanCanvas = true) else updated
+                    layer.withFilterStyle(effectStyle = layer.effectStyle.copy(accent = draft))
                 }
             )
         }
@@ -2288,16 +2273,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
-        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (layer.locked) layer else {
-                    val moved = layer.withBaseTransform(
-                        offsetXNorm = if (isTopLevel) layer.offsetXNorm + deltaXNorm else (layer.offsetXNorm + deltaXNorm).coerceIn(-0.98f, 0.98f),
-                        offsetYNorm = if (isTopLevel) layer.offsetYNorm + deltaYNorm else (layer.offsetYNorm + deltaYNorm).coerceIn(-0.98f, 0.98f)
+                    layer.withBaseTransform(
+                        offsetXNorm = layer.offsetXNorm + deltaXNorm,
+                        offsetYNorm = layer.offsetYNorm + deltaYNorm
                     )
-                    if (isTopLevel) clampLayerToCanvasWall(moved) else moved
                 }
             }
         )
@@ -2473,38 +2456,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return RectF(minRx, minRy, maxRx, maxRy)
     }
 
-    private fun clampLayerToCanvasWall(
-        layer: EditorLayer,
-        canvasWpx: Float = _canvasViewportSizePx.value.first,
-        canvasHpx: Float = _canvasViewportSizePx.value.second,
-        density: Float = context.resources.displayMetrics.density,
-        onlyWhenSmallerThanCanvas: Boolean = false
-    ): EditorLayer {
-        val safeW = canvasWpx.coerceAtLeast(1f)
-        val safeH = canvasHpx.coerceAtLeast(1f)
-        val bounds = computeLayerRotatedLocalBounds(layer, safeW, safeH, density)
-        val rawMinX = (-safeW * 0.5f - bounds.left) / safeW
-        val rawMaxX = (safeW * 0.5f - bounds.right) / safeW
-        val rawMinY = (-safeH * 0.5f - bounds.top) / safeH
-        val rawMaxY = (safeH * 0.5f - bounds.bottom) / safeH
-
-        val clampedX = if (onlyWhenSmallerThanCanvas && bounds.width() > safeW) {
-            layer.offsetXNorm
-        } else {
-            layer.offsetXNorm.coerceIn(minOf(rawMinX, rawMaxX), maxOf(rawMinX, rawMaxX))
-        }
-        val clampedY = if (onlyWhenSmallerThanCanvas && bounds.height() > safeH) {
-            layer.offsetYNorm
-        } else {
-            layer.offsetYNorm.coerceIn(minOf(rawMinY, rawMaxY), maxOf(rawMinY, rawMaxY))
-        }
-        return if (clampedX == layer.offsetXNorm && clampedY == layer.offsetYNorm) {
-            layer
-        } else {
-            layer.withBaseTransform(offsetXNorm = clampedX, offsetYNorm = clampedY)
-        }
-    }
-
     fun alignSelectedLayerToCanvas(
         action: CanvasAlignAction,
         canvasWpx: Float,
@@ -2522,7 +2473,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val maxRx = bounds.right
         val minRy = bounds.top
         val maxRy = bounds.bottom
-        val isTopLevel = _document.value.layers.any { it.id == selId }
 
         commitChange { doc ->
             doc.copy(
@@ -2530,7 +2480,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     if (layer.locked) {
                         layer
                     } else {
-                        val aligned = when (action) {
+                        when (action) {
                             CanvasAlignAction.LEFT -> layer.withBaseTransform(
                                 offsetXNorm = (-safeW * 0.5f - minRx) / safeW
                             )
@@ -2547,12 +2497,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 offsetXNorm = (-(minRx + maxRx) * 0.5f) / safeW
                             )
                             CanvasAlignAction.CENTER_Y -> layer.withBaseTransform(
-                                offsetYNorm = ((-(minRy + maxRy) * 0.5f) / safeH)
+                                offsetYNorm = (-(minRy + maxRy) * 0.5f) / safeH
                             )
                         }
-                        if (isTopLevel) {
-                            clampLayerToCanvasWall(aligned, canvasWpx = safeW, canvasHpx = safeH, density = density)
-                        } else aligned
                     }
                 }
             )
@@ -2706,8 +2653,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             minOf(safeW / unscaledW, safeH / unscaledH)
         }).coerceAtLeast(0.08f)
 
-        val newOffsetX = (-(minRx1 + maxRx1) * 0.5f * targetScale / safeW).coerceIn(-0.98f, 0.98f)
-        val newOffsetY = (-(minRy1 + maxRy1) * 0.5f * targetScale / safeH).coerceIn(-0.98f, 0.98f)
+        val newOffsetX = -(minRx1 + maxRx1) * 0.5f * targetScale / safeW
+        val newOffsetY = -(minRy1 + maxRy1) * 0.5f * targetScale / safeH
 
         val snap = CanvasFitSnapshot(
             mode = modeKey,
@@ -2755,14 +2702,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
-        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                if (!layer.locked) {
-                    val rotated = layer.withBaseTransform(rotationDeg = deg)
-                    if (isTopLevel) clampLayerToCanvasWall(rotated, onlyWhenSmallerThanCanvas = true) else rotated
-                } else layer
+                if (!layer.locked) layer.withBaseTransform(rotationDeg = deg) else layer
             }
         )
     }
@@ -2770,12 +2713,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun rotateSelectedLayerBy(deltaDeg: Float) {
         val selId = _document.value.selectedLayerId ?: return
         commitChange { doc ->
-            val isTopLevel = doc.layers.any { it.id == selId }
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, selId) { layer ->
                     if (!layer.locked) {
-                        val rotated = layer.withBaseTransform(rotationDeg = (layer.rotationDeg + deltaDeg) % 360f)
-                        if (isTopLevel) clampLayerToCanvasWall(rotated, onlyWhenSmallerThanCanvas = true) else rotated
+                        layer.withBaseTransform(rotationDeg = (layer.rotationDeg + deltaDeg) % 360f)
                     } else layer
                 }
             )
@@ -2786,14 +2727,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
-        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (!layer.locked) {
-                    val scaled = layer.withBaseTransform(scale = scale.coerceAtLeast(0.05f))
+                    layer.withBaseTransform(scale = scale.coerceAtLeast(0.05f))
                         .withEffectToggles(fitSnapshot = null)
-                    if (isTopLevel) clampLayerToCanvasWall(scaled, onlyWhenSmallerThanCanvas = true) else scaled
                 } else layer
             }
         )
@@ -3130,46 +3069,54 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         viewModelScope.launch {
             _exportFeedback.value = ExportFeedbackState.Exporting
-            val safeCustomW = customWidth.coerceIn(64, 8192)
-            val safeCustomH = customHeight.coerceIn(64, 8192)
-            settingsRepository.setExportPreferences(
-                format = format,
-                preset = preset,
-                customWidth = safeCustomW,
-                customHeight = safeCustomH
-            )
-            val doc = _document.value
-            val vpRatio = currentViewportAspectRatio()
-            val targetLongEdge = when (preset) {
-                ExportResolutionPreset.RES_5K -> 5120
-                ExportResolutionPreset.RES_4K -> 3840
-                ExportResolutionPreset.RES_2K -> 2048
-                ExportResolutionPreset.CUSTOM -> maxOf(safeCustomW, safeCustomH).coerceIn(64, 5120)
-            }
-            val thumbPath = mediaManager.saveProjectThumbnail(doc, fontRenderEngine, vpRatio)
-            projectRepository.saveDocument(doc, thumbPath)
+            try {
+                val safeCustomW = customWidth.coerceIn(64, 8192)
+                val safeCustomH = customHeight.coerceIn(64, 8192)
+                runCatching {
+                    settingsRepository.setExportPreferences(
+                        format = format,
+                        preset = preset,
+                        customWidth = safeCustomW,
+                        customHeight = safeCustomH
+                    )
+                }
+                val doc = _document.value
+                val vpRatio = currentViewportAspectRatio()
+                val targetLongEdge = when (preset) {
+                    ExportResolutionPreset.RES_5K -> 5120
+                    ExportResolutionPreset.RES_4K -> 3840
+                    ExportResolutionPreset.RES_2K -> 2048
+                    ExportResolutionPreset.CUSTOM -> maxOf(safeCustomW, safeCustomH).coerceIn(64, 5120)
+                }
+                runCatching {
+                    val thumbPath = mediaManager.saveProjectThumbnail(doc, fontRenderEngine, vpRatio)
+                    projectRepository.saveDocument(doc, thumbPath)
+                }
 
-            val res = mediaManager.exportAutoCroppedImageToAppAndGallery(
-                document = doc,
-                fontRenderEngine = fontRenderEngine,
-                format = format,
-                viewportAspectRatio = vpRatio,
-                targetLongEdge = targetLongEdge,
-                inMemoryBitmaps = _imageBitmaps.value,
-                cropMode = cropMode
-            )
-            res.onSuccess { exported ->
-                val destText = if (exported.galleryUri != null) "Pictures/PixelForge" else "App Exports"
-                _exportFeedback.value = ExportFeedbackState.Success(
-                    file = exported.file,
-                    message = "Saved ${format.label} (${exported.width}×${exported.height}px) to $destText",
-                    shareImmediately = shareImmediately
+                val res = mediaManager.exportAutoCroppedImageToAppAndGallery(
+                    document = doc,
+                    fontRenderEngine = fontRenderEngine,
+                    format = format,
+                    viewportAspectRatio = vpRatio,
+                    targetLongEdge = targetLongEdge,
+                    inMemoryBitmaps = _imageBitmaps.value,
+                    cropMode = cropMode
                 )
-                refreshSavedMedia()
-            }.onFailure { err ->
-                _exportFeedback.value = ExportFeedbackState.Error(err.localizedMessage ?: "Export failed")
+                res.onSuccess { exported ->
+                    val destText = if (exported.galleryUri != null) "Pictures/PixelForge" else "App Exports"
+                    _exportFeedback.value = ExportFeedbackState.Success(
+                        file = exported.file,
+                        message = "Saved ${format.label} (${exported.width}×${exported.height}px) to $destText",
+                        shareImmediately = shareImmediately
+                    )
+                    refreshSavedMedia()
+                }.onFailure { err ->
+                    _exportFeedback.value = ExportFeedbackState.Error(err.localizedMessage ?: "Export failed")
+                }
+                refreshDiagnostics(includeDetails = false)
+            } catch (t: Throwable) {
+                _exportFeedback.value = ExportFeedbackState.Error(t.localizedMessage ?: "Export failed")
             }
-            refreshDiagnostics(includeDetails = false)
         }
     }
 
@@ -3422,8 +3369,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val group = doc.layers[idx] as? GroupLayer ?: return doc
             val transformedChildren = group.children.map { child ->
                 child.withBaseTransform(
-                    offsetXNorm = (group.offsetXNorm + child.offsetXNorm).coerceIn(-0.95f, 0.95f),
-                    offsetYNorm = (group.offsetYNorm + child.offsetYNorm).coerceIn(-0.95f, 0.95f),
+                    offsetXNorm = group.offsetXNorm + child.offsetXNorm,
+                    offsetYNorm = group.offsetYNorm + child.offsetYNorm,
                     scale = (group.scale * child.scale).coerceIn(0.05f, 100f),
                     rotationDeg = (group.rotationDeg + child.rotationDeg) % 360f,
                     opacity = (group.opacity * child.opacity).coerceIn(0f, 1f)
@@ -3489,8 +3436,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val dyCanvasPx = (shiftLocalX * sin(rad) + shiftLocalY * cos(rad)).toFloat()
 
             return layer.withBaseTransform(
-                offsetXNorm = (layer.offsetXNorm + dxCanvasPx / safeCanvasW).coerceIn(-0.98f, 0.98f),
-                offsetYNorm = (layer.offsetYNorm + dyCanvasPx / safeCanvasH).coerceIn(-0.98f, 0.98f),
+                offsetXNorm = layer.offsetXNorm + dxCanvasPx / safeCanvasW,
+                offsetYNorm = layer.offsetYNorm + dyCanvasPx / safeCanvasH,
                 stretchX = nextStretchX,
                 stretchY = nextStretchY
             )
