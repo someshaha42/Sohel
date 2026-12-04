@@ -110,12 +110,31 @@ fun ExportCropOverlay(
                 when (cropSessionState) {
                     ExportCropSessionState.Idle -> Unit
                     ExportCropSessionState.Preparing -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(color = MinimalistRoyalBlue)
+                                Text(
+                                    text = "Detecting export area...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                                 .glassSurface(shape = RoundedCornerShape(999.dp), elevated = true)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("export_crop_bottom_bar"),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -138,33 +157,25 @@ fun ExportCropOverlay(
                             )
                             Spacer(Modifier.width(84.dp))
                         }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator(color = MinimalistRoyalBlue)
-                                Text(
-                                    text = "Detecting export area...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
                     }
 
                     is ExportCropSessionState.Error -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(cropSessionState.message, color = StudioCoral)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                                 .glassSurface(shape = RoundedCornerShape(999.dp), elevated = true)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("export_crop_bottom_bar"),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -178,15 +189,6 @@ fun ExportCropOverlay(
                             }
                             Text("Crop Error", fontWeight = FontWeight.Bold, color = Color.White)
                             Spacer(Modifier.width(64.dp))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(cropSessionState.message, color = StudioCoral)
                         }
                     }
 
@@ -218,69 +220,6 @@ fun ExportCropOverlay(
 
                         val finalCropRect = computeFinalCropRect()
                         val (outW, outH) = session.computeOutputDimensions(finalCropRect)
-
-                        // Top bar: Cancel (left), Title + Object-matched dimensions (center), Save (right)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .glassSurface(shape = RoundedCornerShape(999.dp), elevated = true)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = onCancel,
-                                enabled = !isExporting,
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("export_crop_cancel_button")
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Cancel", fontWeight = FontWeight.Bold)
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "Crop & Save",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "${outW} × ${outH} px",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    modifier = Modifier.testTag("export_crop_dimensions_text")
-                                )
-                            }
-
-                            Button(
-                                onClick = { onSaveCropped(computeFinalCropRect()) },
-                                enabled = !isExporting,
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MinimalistRoyalBlue,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("export_crop_save_button")
-                            ) {
-                                if (isExporting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
-                                    )
-                                } else {
-                                    Icon(Icons.Rounded.Save, contentDescription = "Save", modifier = Modifier.size(18.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isExporting) "Saving..." else "Save", fontWeight = FontWeight.Bold)
-                            }
-                        }
 
                         // Interactive Direct-Manipulation Crop Box (identical UX to PendingPhotoCropOverlay)
                         BoxWithConstraints(
@@ -541,6 +480,70 @@ fun ExportCropOverlay(
                                     .align(Alignment.CenterHorizontally)
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
                             )
+                        }
+
+                        // Bottom bar: Cancel (left), Title + Object-matched dimensions (center), Save (right)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .glassSurface(shape = RoundedCornerShape(999.dp), elevated = true)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("export_crop_bottom_bar"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onCancel,
+                                enabled = !isExporting,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("export_crop_cancel_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Cancel", fontWeight = FontWeight.Bold)
+                            }
+
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Crop & Save",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "${outW} × ${outH} px",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    modifier = Modifier.testTag("export_crop_dimensions_text")
+                                )
+                            }
+
+                            Button(
+                                onClick = { onSaveCropped(computeFinalCropRect()) },
+                                enabled = !isExporting,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MinimalistRoyalBlue,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("export_crop_save_button")
+                            ) {
+                                if (isExporting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Save, contentDescription = "Save", modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isExporting) "Saving..." else "Save", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

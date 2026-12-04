@@ -362,7 +362,7 @@ fun EditorCanvasViewport(
                                             liveEditingFillMedia &&
                                             targetLayer.fillStyle.hasActiveTexture() &&
                                             !liveLocks.positionLocked
-                                        val canPanEmptyViewport = allowViewportTransform && targetId == null
+                                        val canPanEmptyViewport = allowViewportTransform && targetId == null && liveCanvasZoom > 1.01f
 
                                         if (!pastDragSlop) {
                                             totalPan += delta
@@ -437,18 +437,13 @@ fun EditorCanvasViewport(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .onSizeChanged { sz ->
                     val w = sz.width.toFloat().coerceAtLeast(1f)
                     val h = sz.height.toFloat().coerceAtLeast(1f)
                     canvasBoxWpx = w
                     canvasBoxHpx = h
                     onCanvasViewportSizeChanged(w, h)
-                }
-                .graphicsLayer {
-                    scaleX = canvasZoom
-                    scaleY = canvasZoom
-                    translationX = canvasPan.first
-                    translationY = canvasPan.second
                 }
                 .testTag("editor_canvas_viewport")
                 .then(
@@ -463,121 +458,134 @@ fun EditorCanvasViewport(
                     } else Modifier
                 )
         ) {
-            // 1. Creator View Mask Background (transparent otherwise, showing clean theme surface without grid lines)
-            if (isCreatorViewActive && !isPreviewMirror) {
-                Canvas(modifier = Modifier.fillMaxSize().testTag("creator_view_mask_canvas")) {
-                    drawRect(color = Color(creatorViewMaskColorArgb.toInt()))
-                }
-            }
-
-            // 2. Layers Stack (Photos, Text/Color Emojis, Groups)
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val canvasWpx = with(LocalDensity.current) { maxWidth.toPx() }
-                val canvasHpx = with(LocalDensity.current) { maxHeight.toPx() }
-                val baseUnitPx = min(canvasWpx, canvasHpx)
-
-                document.layers.forEach { layer ->
-                    if (!isCreatorViewActive || isPreviewMirror || containsLayerId(layer, document.selectedLayerId)) {
-                        RenderCanvasLayerNode(
-                            layer = layer,
-                            document = document,
-                            selectedSet = selectedSet,
-                            primarySelectedId = document.selectedLayerId,
-                            parentGroup = null,
-                            parentLocked = false,
-                            parentScale = 1f,
-                            canvasZoom = canvasZoom,
-                            canvasWpx = canvasWpx,
-                            canvasHpx = canvasHpx,
-                            baseUnitPx = baseUnitPx,
-                            imageBitmaps = imageBitmaps,
-                            fontRenderEngine = fontRenderEngine,
-                            isZoomMode = isZoomMode,
-                            isCropMode = isCropMode,
-                            isEditingFillMedia = isEditingFillMedia,
-                            isPreviewMirror = isPreviewMirror,
-                            isCreatorViewActive = isCreatorViewActive,
-                            transformLocks = transformLocks,
-                            isEyedropperActive = isEyedropperActive,
-                            onSelectLayer = onSelectLayer,
-                            onLayerTapped = onLayerTapped,
-                            onLayerDoubleTapped = onLayerDoubleTapped,
-                            onDeleteLayer = onDeleteLayer,
-                            onDuplicateLayer = onDuplicateLayer,
-                            onFlipHorizontalLayer = onFlipHorizontalLayer,
-                            onTransformLayer = onTransformLayer,
-                            onAnchoredStretch = onAnchoredStretch,
-                            onTextWidthReflow = onTextWidthReflow,
-                            onTextLetterSpacingDrag = onTextLetterSpacingDrag,
-                            onTransformFillMedia = onTransformFillMedia,
-                            onBeginTransformTransaction = onBeginTransformTransaction,
-                            onEndTransformTransaction = onEndTransformTransaction,
-                            onUpdateCropTransient = onUpdateCropTransient,
-                            onCommitCrop = onCommitCrop
-                        )
+            // Inner canvas scene: zooms/pans strictly inside the fixed canvas bounds without moving border or frame
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = canvasZoom
+                        scaleY = canvasZoom
+                        translationX = canvasPan.first
+                        translationY = canvasPan.second
                     }
-                }
-
-                // Live Unsaved Draft Text Preview (renders directly over canvas while typing without adding a layer)
-                if (isDraftTextPreview && document.selectedLayerId == null && draftText.isNotEmpty() && draftTextStyle != null) {
-                    val draftPreviewLayer = remember(draftText, draftTextStyle) {
-                        draftTextStyle.copy(id = "__draft_text_preview__", text = draftText)
-                    }
-                    Box(modifier = Modifier.fillMaxSize().testTag("draft_text_live_preview")) {
-                        RenderCanvasLayerNode(
-                            layer = draftPreviewLayer,
-                            document = document,
-                            selectedSet = emptySet(),
-                            primarySelectedId = null,
-                            parentGroup = null,
-                            parentLocked = true,
-                            parentScale = 1f,
-                            canvasZoom = canvasZoom,
-                            canvasWpx = canvasWpx,
-                            canvasHpx = canvasHpx,
-                            baseUnitPx = baseUnitPx,
-                            imageBitmaps = imageBitmaps,
-                            fontRenderEngine = fontRenderEngine,
-                            isZoomMode = true,
-                            isCropMode = false,
-                            isEditingFillMedia = false,
-                            isPreviewMirror = true,
-                            isCreatorViewActive = false,
-                            transformLocks = transformLocks,
-                            isEyedropperActive = false,
-                            onSelectLayer = {},
-                            onLayerTapped = {},
-                            onLayerDoubleTapped = {},
-                            onDeleteLayer = {},
-                            onDuplicateLayer = {},
-                            onFlipHorizontalLayer = {},
-                            onTransformLayer = { _, _, _, _, _, _, _ -> },
-                            onAnchoredStretch = { _, _, _, _, _, _, _, _, _ -> },
-                            onTextWidthReflow = { _, _, _, _, _, _ -> },
-                            onTextLetterSpacingDrag = { _, _ -> },
-                            onTransformFillMedia = { _, _, _, _ -> },
-                            onBeginTransformTransaction = {},
-                            onEndTransformTransaction = {},
-                            onUpdateCropTransient = {},
-                            onCommitCrop = {}
-                        )
-                    }
-                }
-            }
-
-            if (!isPreviewMirror && snapGuides.isTransforming &&
-                (snapGuides.verticalCenterSnapped || snapGuides.horizontalCenterSnapped)
+                    .testTag("editor_canvas_inner_scene")
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val guideColor = StudioAzure.copy(alpha = 0.85f)
-                    val strokeW = 1.5.dp.toPx()
-                    if (snapGuides.verticalCenterSnapped) {
-                        val cx = size.width / 2f
-                        drawLine(guideColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = strokeW)
+                // 1. Creator View Mask Background (transparent otherwise, showing clean theme surface without grid lines)
+                if (isCreatorViewActive && !isPreviewMirror) {
+                    Canvas(modifier = Modifier.fillMaxSize().testTag("creator_view_mask_canvas")) {
+                        drawRect(color = Color(creatorViewMaskColorArgb.toInt()))
                     }
-                    if (snapGuides.horizontalCenterSnapped) {
-                        val cy = size.height / 2f
-                        drawLine(guideColor, Offset(0f, cy), Offset(size.width, cy), strokeWidth = strokeW)
+                }
+
+                // 2. Layers Stack (Photos, Text/Color Emojis, Groups)
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val canvasWpx = with(LocalDensity.current) { maxWidth.toPx() }
+                    val canvasHpx = with(LocalDensity.current) { maxHeight.toPx() }
+                    val baseUnitPx = min(canvasWpx, canvasHpx)
+
+                    document.layers.forEach { layer ->
+                        if (!isCreatorViewActive || isPreviewMirror || containsLayerId(layer, document.selectedLayerId)) {
+                            RenderCanvasLayerNode(
+                                layer = layer,
+                                document = document,
+                                selectedSet = selectedSet,
+                                primarySelectedId = document.selectedLayerId,
+                                parentGroup = null,
+                                parentLocked = false,
+                                parentScale = 1f,
+                                canvasZoom = canvasZoom,
+                                canvasWpx = canvasWpx,
+                                canvasHpx = canvasHpx,
+                                baseUnitPx = baseUnitPx,
+                                imageBitmaps = imageBitmaps,
+                                fontRenderEngine = fontRenderEngine,
+                                isZoomMode = isZoomMode,
+                                isCropMode = isCropMode,
+                                isEditingFillMedia = isEditingFillMedia,
+                                isPreviewMirror = isPreviewMirror,
+                                isCreatorViewActive = isCreatorViewActive,
+                                transformLocks = transformLocks,
+                                isEyedropperActive = isEyedropperActive,
+                                onSelectLayer = onSelectLayer,
+                                onLayerTapped = onLayerTapped,
+                                onLayerDoubleTapped = onLayerDoubleTapped,
+                                onDeleteLayer = onDeleteLayer,
+                                onDuplicateLayer = onDuplicateLayer,
+                                onFlipHorizontalLayer = onFlipHorizontalLayer,
+                                onTransformLayer = onTransformLayer,
+                                onAnchoredStretch = onAnchoredStretch,
+                                onTextWidthReflow = onTextWidthReflow,
+                                onTextLetterSpacingDrag = onTextLetterSpacingDrag,
+                                onTransformFillMedia = onTransformFillMedia,
+                                onBeginTransformTransaction = onBeginTransformTransaction,
+                                onEndTransformTransaction = onEndTransformTransaction,
+                                onUpdateCropTransient = onUpdateCropTransient,
+                                onCommitCrop = onCommitCrop
+                            )
+                        }
+                    }
+
+                    // Live Unsaved Draft Text Preview (renders directly over canvas while typing without adding a layer)
+                    if (isDraftTextPreview && document.selectedLayerId == null && draftText.isNotEmpty() && draftTextStyle != null) {
+                        val draftPreviewLayer = remember(draftText, draftTextStyle) {
+                            draftTextStyle.copy(id = "__draft_text_preview__", text = draftText)
+                        }
+                        Box(modifier = Modifier.fillMaxSize().testTag("draft_text_live_preview")) {
+                            RenderCanvasLayerNode(
+                                layer = draftPreviewLayer,
+                                document = document,
+                                selectedSet = emptySet(),
+                                primarySelectedId = null,
+                                parentGroup = null,
+                                parentLocked = true,
+                                parentScale = 1f,
+                                canvasZoom = canvasZoom,
+                                canvasWpx = canvasWpx,
+                                canvasHpx = canvasHpx,
+                                baseUnitPx = baseUnitPx,
+                                imageBitmaps = imageBitmaps,
+                                fontRenderEngine = fontRenderEngine,
+                                isZoomMode = true,
+                                isCropMode = false,
+                                isEditingFillMedia = false,
+                                isPreviewMirror = true,
+                                isCreatorViewActive = false,
+                                transformLocks = transformLocks,
+                                isEyedropperActive = false,
+                                onSelectLayer = {},
+                                onLayerTapped = {},
+                                onLayerDoubleTapped = {},
+                                onDeleteLayer = {},
+                                onDuplicateLayer = {},
+                                onFlipHorizontalLayer = {},
+                                onTransformLayer = { _, _, _, _, _, _, _ -> },
+                                onAnchoredStretch = { _, _, _, _, _, _, _, _, _ -> },
+                                onTextWidthReflow = { _, _, _, _, _, _ -> },
+                                onTextLetterSpacingDrag = { _, _ -> },
+                                onTransformFillMedia = { _, _, _, _ -> },
+                                onBeginTransformTransaction = {},
+                                onEndTransformTransaction = {},
+                                onUpdateCropTransient = {},
+                                onCommitCrop = {}
+                            )
+                        }
+                    }
+                }
+
+                if (!isPreviewMirror && snapGuides.isTransforming &&
+                    (snapGuides.verticalCenterSnapped || snapGuides.horizontalCenterSnapped)
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val guideColor = StudioAzure.copy(alpha = 0.85f)
+                        val strokeW = 1.5.dp.toPx()
+                        if (snapGuides.verticalCenterSnapped) {
+                            val cx = size.width / 2f
+                            drawLine(guideColor, Offset(cx, 0f), Offset(cx, size.height), strokeWidth = strokeW)
+                        }
+                        if (snapGuides.horizontalCenterSnapped) {
+                            val cy = size.height / 2f
+                            drawLine(guideColor, Offset(0f, cy), Offset(size.width, cy), strokeWidth = strokeW)
+                        }
                     }
                 }
             }

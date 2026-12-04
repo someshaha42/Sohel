@@ -102,6 +102,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -396,333 +397,306 @@ fun EditorScreen(
                     else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
                 }.coerceAtMost(maxSafeDrawerHeight)
 
-                // Layer 1: Full-screen Canvas Viewport spanning edge-to-edge underneath translucent bars
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onGloballyPositioned { coords ->
-                            val pos = coords.positionInRoot()
-                            canvasRightInRoot = pos.x + coords.size.width
-                            canvasTopInRoot = pos.y
-                            canvasBottomInRoot = pos.y + coords.size.height
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val activePreviewMode = if (activeToolDrawer == ToolDrawerTab.OUTLINE) activeOutlineDetailMode else null
-                    val activeDraftForSelection = if (activePreviewMode != null && selectedLayer != null) {
-                        outlineDraftAccents[selectedLayer.id]
-                    } else null
-                    val canvasDocument = remember(document, activePreviewMode, selectedLayer?.id, activeDraftForSelection) {
-                        if (activePreviewMode != null && selectedLayer != null && activeDraftForSelection != null) {
-                            document.copy(
-                                layers = StudioViewModel.mapLayerRecursive(document.layers, selectedLayer.id) { layer ->
-                                    layer.withFilterStyle(
-                                        effectStyle = layer.effectStyle.copy(
-                                            accent = layer.effectStyle.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
+                // Main Vertical Layout: Fixed Top Tab Bar -> Bounded Middle Canvas (+ Floating Drawers) -> Fixed Bottom Tab Bar
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Slot 1: Top Tab Bar
+                    Surface(
+                        color = Color.Transparent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { topBarHeightPx = it.height.toFloat() }
+                            .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                            .glassSurface(
+                                shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+                                strong = true,
+                                tintOverride = MinimalistRoyalBlue.copy(alpha = if (styleColors.isDark) 0.66f else 0.84f),
+                                borderWidth = 1.dp
+                            )
+                            .testTag("top_tab_bar_container")
+                            .then(if (!isCreatorViewActive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                        ) {
+                            val hasSelection = selectedLayer != null
+                            val topControls = buildList {
+                                if (deviceEnv.needsInAppBackButton) {
+                                    add(
+                                        TopBarControlSpec(
+                                            id = "top_back",
+                                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            label = "Back",
+                                            tag = "top_back_button",
+                                            onClick = {
+                                                viewModel.saveProjectToHistory(silent = true)
+                                                onNavigateBack()
+                                            }
                                         )
                                     )
                                 }
-                            )
-                        } else {
-                            document
-                        }
-                    }
-
-                    EditorCanvasViewport(
-                        document = canvasDocument,
-                        imageBitmaps = imageBitmaps,
-                        fontRenderEngine = viewModel.fontRenderEngine,
-                        isZoomMode = isZoomMode,
-                        isCropMode = activeToolDrawer == ToolDrawerTab.CROP,
-                        isEditingFillMedia = isEditingFillMedia,
-                        isCreatorViewActive = isCreatorViewActive,
-                        creatorViewMaskColorArgb = settings.creatorViewColorArgb,
-                        transformLocks = transformLocks,
-                        snapGuides = snapGuides,
-                        canvasZoom = canvasZoom,
-                        canvasPan = canvasPan,
-                        isEyedropperActive = isEyedropperActive,
-                        draftText = draftText,
-                        draftTextStyle = draftTextStyle,
-                        isDraftTextPreview = (isInlineTextEditing || activeToolDrawer == ToolDrawerTab.FONT || draftText.isNotBlank()) && document.selectedLayerId == null,
-                        onCanvasViewportTransform = { zoomDelta, dx, dy ->
-                            viewModel.updateCanvasViewportTransform(zoomDelta, dx, dy)
-                        },
-                        onSelectLayer = { viewModel.selectLayer(it) },
-                        onLayerTapped = { viewModel.onCanvasLayerTapped(it) },
-                        onLayerDoubleTapped = { viewModel.onCanvasLayerDoubleTapped(it) },
-                        onEmptyCanvasTap = { viewModel.onEmptyCanvasAreaTapped() },
-                        onDeleteLayer = { viewModel.deleteLayer(it) },
-                        onDuplicateLayer = { viewModel.duplicateLayer(it) },
-                        onFlipHorizontalLayer = { viewModel.flipLayerHorizontal(it) },
-                        onTransformLayer = { id, dx, dy, sc, rot, sx, sy ->
-                            viewModel.transformLayerTransient(id, dx, dy, sc, rot, sx, sy)
-                        },
-                        onAnchoredStretch = { id, sx, sy, sdx, sdy, bw, bh, cw, ch ->
-                            viewModel.transformLayerAnchoredStretch(id, sx, sy, sdx, sdy, bw, bh, cw, ch)
-                        },
-                        onTextWidthReflow = { id, signX, sdx, bw, cw, ch ->
-                            viewModel.updateSelectedTextWrapWidthTransient(id, signX, sdx, bw, cw, ch)
-                        },
-                        onTextLetterSpacingDrag = { id, deltaEm ->
-                            viewModel.updateTextLetterSpacingTransient(id, deltaEm)
-                        },
-                        onTransformFillMedia = { dx, dy, sc, rot ->
-                            viewModel.transformSelectedLayerFillMediaTransient(dx, dy, sc, rot)
-                        },
-                        onBeginTransformTransaction = { viewModel.beginTransformTransaction() },
-                        onEndTransformTransaction = { viewModel.endTransformTransaction() },
-                        onUpdateCropTransient = { viewModel.updateSelectedLayerCropTransient(it) },
-                        onCommitCrop = { viewModel.updateSelectedLayerCrop(it) },
-                        onEyedropperTap = { nx, ny ->
-                            scope.launch {
-                                val vpW = canvasViewportSizePx.first.coerceAtLeast(1f)
-                                val vpH = canvasViewportSizePx.second.coerceAtLeast(1f)
-                                val vpRatio = (vpW / vpH).coerceIn(0.1f, 10f)
-                                val bmp = viewModel.mediaManager.renderProjectToBitmap(
-                                    document = document,
-                                    fontRenderEngine = viewModel.fontRenderEngine,
-                                    targetWidth = 360,
-                                    targetHeight = (360f / vpRatio).roundToInt().coerceIn(120, 1200)
-                                )
-                                val px = (nx * (bmp.width - 1)).roundToInt().coerceIn(0, bmp.width - 1)
-                                val py = (ny * (bmp.height - 1)).roundToInt().coerceIn(0, bmp.height - 1)
-                                val sampled = bmp.getPixel(px, py)
-                                bmp.recycle()
-                                if (android.graphics.Color.alpha(sampled) > 0) {
-                                    viewModel.applyEyedropperColor(sampled)
-                                } else {
-                                    viewModel.setEyedropperActive(false)
-                                }
-                            }
-                        },
-                        onCanvasViewportSizeChanged = { w, h ->
-                            canvasViewportSizePx = w to h
-                            viewModel.updateCanvasViewportSize(w, h)
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // Layer 2: Floating Translucent Top Bar Overlay
-                Surface(
-                    color = Color.Transparent,
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .onSizeChanged { topBarHeightPx = it.height.toFloat() }
-                        .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
-                        .glassSurface(
-                            shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
-                            strong = true,
-                            tintOverride = MinimalistRoyalBlue.copy(alpha = if (styleColors.isDark) 0.66f else 0.84f),
-                            borderWidth = 1.dp
-                        )
-                        .then(if (!isCreatorViewActive) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                    ) {
-                        val hasSelection = selectedLayer != null
-                        val topControls = buildList {
-                            if (deviceEnv.needsInAppBackButton) {
                                 add(
                                     TopBarControlSpec(
-                                        id = "top_back",
-                                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        label = "Back",
-                                        tag = "top_back_button",
-                                        onClick = {
-                                            viewModel.saveProjectToHistory(silent = true)
-                                            onNavigateBack()
+                                        id = "top_add",
+                                        icon = Icons.Rounded.Add,
+                                        label = "Add",
+                                        tag = "top_add_button",
+                                        onClick = { showTopAddMenu = true },
+                                        dropdownContent = {
+                                            DropdownMenu(
+                                                expanded = showTopAddMenu,
+                                                onDismissRequest = { showTopAddMenu = false },
+                                                modifier = Modifier.testTag("top_add_menu")
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Text") },
+                                                    leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
+                                                    modifier = Modifier.testTag("top_add_text_option"),
+                                                    onClick = {
+                                                        showTopAddMenu = false
+                                                        viewModel.startNewTextDraft()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Image") },
+                                                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                                    modifier = Modifier.testTag("top_add_image_option"),
+                                                    onClick = {
+                                                        showTopAddMenu = false
+                                                        onPickPhotosDirect()
+                                                    }
+                                                )
+                                            }
                                         }
                                     )
                                 )
-                            }
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_add",
-                                    icon = Icons.Rounded.Add,
-                                    label = "Add",
-                                    tag = "top_add_button",
-                                    onClick = { showTopAddMenu = true },
-                                    dropdownContent = {
-                                        DropdownMenu(
-                                            expanded = showTopAddMenu,
-                                            onDismissRequest = { showTopAddMenu = false },
-                                            modifier = Modifier.testTag("top_add_menu")
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Text") },
-                                                leadingIcon = { Icon(Icons.Rounded.Title, contentDescription = null) },
-                                                modifier = Modifier.testTag("top_add_text_option"),
-                                                onClick = {
-                                                    showTopAddMenu = false
-                                                    viewModel.startNewTextDraft()
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Image") },
-                                                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                                modifier = Modifier.testTag("top_add_image_option"),
-                                                onClick = {
-                                                    showTopAddMenu = false
-                                                    onPickPhotosDirect()
-                                                }
-                                            )
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_undo",
+                                        icon = Icons.AutoMirrored.Rounded.Undo,
+                                        label = "Undo",
+                                        enabled = canUndo,
+                                        tag = "undo_button",
+                                        onClick = { viewModel.undo() }
+                                    )
+                                )
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_redo",
+                                        icon = Icons.AutoMirrored.Rounded.Redo,
+                                        label = "Redo",
+                                        enabled = canRedo,
+                                        tag = "redo_button",
+                                        onClick = { viewModel.redo() }
+                                    )
+                                )
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_save",
+                                        icon = Icons.Rounded.Save,
+                                        label = "Save",
+                                        tag = "save_project_button",
+                                        onClick = { viewModel.openSaveCropMode() }
+                                    )
+                                )
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_menu",
+                                        icon = Icons.Rounded.MoreVert,
+                                        label = "Menu",
+                                        tag = "three_dot_menu_button",
+                                        onClick = { showThreeDotMenu = true },
+                                        dropdownContent = {
+                                            DropdownMenu(
+                                                expanded = showThreeDotMenu,
+                                                onDismissRequest = { showThreeDotMenu = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("My Projects") },
+                                                    leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
+                                                    modifier = Modifier.testTag("menu_my_projects"),
+                                                    onClick = {
+                                                        showThreeDotMenu = false
+                                                        viewModel.setShowProjectsDrawer(true)
+                                                    }
+                                                )
+                                            }
                                         }
-                                    }
+                                    )
                                 )
-                            )
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_undo",
-                                    icon = Icons.AutoMirrored.Rounded.Undo,
-                                    label = "Undo",
-                                    enabled = canUndo,
-                                    tag = "undo_button",
-                                    onClick = { viewModel.undo() }
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_crop",
+                                        icon = Icons.Rounded.Crop,
+                                        label = "Crop",
+                                        enabled = hasSelection,
+                                        highlighted = activeToolDrawer == ToolDrawerTab.CROP,
+                                        highlightColor = StudioAmber,
+                                        tag = "top_tool_crop",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
+                                    )
                                 )
-                            )
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_redo",
-                                    icon = Icons.AutoMirrored.Rounded.Redo,
-                                    label = "Redo",
-                                    enabled = canRedo,
-                                    tag = "redo_button",
-                                    onClick = { viewModel.redo() }
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_position",
+                                        icon = Icons.Rounded.OpenWith,
+                                        label = "Position",
+                                        enabled = hasSelection,
+                                        highlighted = activeToolDrawer == ToolDrawerTab.POSITION,
+                                        highlightColor = StudioAmber,
+                                        tag = "top_tool_position",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                    )
                                 )
-                            )
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_save",
-                                    icon = Icons.Rounded.Save,
-                                    label = "Save",
-                                    tag = "save_project_button",
-                                    onClick = { viewModel.openSaveCropMode() }
-                                )
-                            )
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_menu",
-                                    icon = Icons.Rounded.MoreVert,
-                                    label = "Menu",
-                                    tag = "three_dot_menu_button",
-                                    onClick = { showThreeDotMenu = true },
-                                    dropdownContent = {
-                                        DropdownMenu(
-                                            expanded = showThreeDotMenu,
-                                            onDismissRequest = { showThreeDotMenu = false }
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("My Projects") },
-                                                leadingIcon = { Icon(Icons.Rounded.FolderCopy, contentDescription = null) },
-                                                modifier = Modifier.testTag("menu_my_projects"),
-                                                onClick = {
-                                                    showThreeDotMenu = false
-                                                    viewModel.setShowProjectsDrawer(true)
-                                                }
-                                            )
-                                        }
-                                    }
-                                )
-                            )
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_crop",
-                                    icon = Icons.Rounded.Crop,
-                                    label = "Crop",
-                                    enabled = hasSelection,
-                                    highlighted = activeToolDrawer == ToolDrawerTab.CROP,
-                                    highlightColor = StudioAmber,
-                                    tag = "top_tool_crop",
-                                    onClick = { viewModel.openToolDrawer(ToolDrawerTab.CROP) }
-                                )
-                            )
-                            add(
-                                TopBarControlSpec(
-                                    id = "top_position",
-                                    icon = Icons.Rounded.OpenWith,
-                                    label = "Position",
-                                    enabled = hasSelection,
-                                    highlighted = activeToolDrawer == ToolDrawerTab.POSITION,
-                                    highlightColor = StudioAmber,
-                                    tag = "top_tool_position",
-                                    onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
-                                )
-                            )
-                        }.filter { it.id !in settings.hiddenTabIds }
+                            }.filter { it.id !in settings.hiddenTabIds }
 
-                        if (topControls.isNotEmpty()) {
-                            TopUnifiedToolPager(
-                                controls = topControls,
-                                onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
-                            )
+                            if (topControls.isNotEmpty()) {
+                                TopUnifiedToolPager(
+                                    controls = topControls,
+                                    onRequestHideTab = { id, lbl -> pendingHideTab = id to lbl }
+                                )
+                            }
                         }
                     }
-                }
 
-                // Layer 3: Zoom Reset Pill (positioned safely below translucent top bar)
-                if (canvasZoom != 1f || canvasPan.first != 0f || canvasPan.second != 0f) {
+                    // Slot 2: Canvas Viewport filling the exact empty space strictly between Top Bar and Bottom Tab Bar
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = topBarHeightDp + 12.dp, end = 72.dp)
-                            .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
-                            .glassSurface(
-                                shape = RoundedCornerShape(999.dp),
-                                strong = true,
-                                tintOverride = Color(0xFF101833).copy(alpha = 0.78f)
-                            )
-                            .clickable { viewModel.resetCanvasViewport() }
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds()
                     ) {
-                            val zoomPctText = if (canvasZoom < 0.01f) {
-                                String.format(java.util.Locale.US, "%.2f%% ✕", canvasZoom * 100f)
-                            } else {
-                                "${(canvasZoom * 100).roundToInt()}% ✕"
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onGloballyPositioned { coords ->
+                                    val pos = coords.positionInRoot()
+                                    canvasRightInRoot = pos.x + coords.size.width
+                                    canvasTopInRoot = pos.y
+                                    canvasBottomInRoot = pos.y + coords.size.height
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val activePreviewMode = if (activeToolDrawer == ToolDrawerTab.OUTLINE) activeOutlineDetailMode else null
+                            val activeDraftForSelection = if (activePreviewMode != null && selectedLayer != null) {
+                                outlineDraftAccents[selectedLayer.id]
+                            } else null
+                            val canvasDocument = remember(document, activePreviewMode, selectedLayer?.id, activeDraftForSelection) {
+                                if (activePreviewMode != null && selectedLayer != null && activeDraftForSelection != null) {
+                                    document.copy(
+                                        layers = StudioViewModel.mapLayerRecursive(document.layers, selectedLayer.id) { layer ->
+                                            layer.withFilterStyle(
+                                                effectStyle = layer.effectStyle.copy(
+                                                    accent = layer.effectStyle.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
+                                                )
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    document
+                                }
                             }
-                            Text(
-                                text = zoomPctText,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+
+                            EditorCanvasViewport(
+                                document = canvasDocument,
+                                imageBitmaps = imageBitmaps,
+                                fontRenderEngine = viewModel.fontRenderEngine,
+                                isZoomMode = isZoomMode,
+                                isCropMode = activeToolDrawer == ToolDrawerTab.CROP,
+                                isEditingFillMedia = isEditingFillMedia,
+                                isCreatorViewActive = isCreatorViewActive,
+                                creatorViewMaskColorArgb = settings.creatorViewColorArgb,
+                                transformLocks = transformLocks,
+                                snapGuides = snapGuides,
+                                canvasZoom = canvasZoom,
+                                canvasPan = canvasPan,
+                                isEyedropperActive = isEyedropperActive,
+                                draftText = draftText,
+                                draftTextStyle = draftTextStyle,
+                                isDraftTextPreview = (isInlineTextEditing || activeToolDrawer == ToolDrawerTab.FONT || draftText.isNotBlank()) && document.selectedLayerId == null,
+                                onCanvasViewportTransform = { zoomDelta, dx, dy ->
+                                    viewModel.updateCanvasViewportTransform(zoomDelta, dx, dy)
+                                },
+                                onSelectLayer = { viewModel.selectLayer(it) },
+                                onLayerTapped = { viewModel.onCanvasLayerTapped(it) },
+                                onLayerDoubleTapped = { viewModel.onCanvasLayerDoubleTapped(it) },
+                                onEmptyCanvasTap = { viewModel.onEmptyCanvasAreaTapped() },
+                                onDeleteLayer = { viewModel.deleteLayer(it) },
+                                onDuplicateLayer = { viewModel.duplicateLayer(it) },
+                                onFlipHorizontalLayer = { viewModel.flipLayerHorizontal(it) },
+                                onTransformLayer = { id, dx, dy, sc, rot, sx, sy ->
+                                    viewModel.transformLayerTransient(id, dx, dy, sc, rot, sx, sy)
+                                },
+                                onAnchoredStretch = { id, sx, sy, sdx, sdy, bw, bh, cw, ch ->
+                                    viewModel.transformLayerAnchoredStretch(id, sx, sy, sdx, sdy, bw, bh, cw, ch)
+                                },
+                                onTextWidthReflow = { id, signX, sdx, bw, cw, ch ->
+                                    viewModel.updateSelectedTextWrapWidthTransient(id, signX, sdx, bw, cw, ch)
+                                },
+                                onTextLetterSpacingDrag = { id, deltaEm ->
+                                    viewModel.updateTextLetterSpacingTransient(id, deltaEm)
+                                },
+                                onTransformFillMedia = { dx, dy, sc, rot ->
+                                    viewModel.transformSelectedLayerFillMediaTransient(dx, dy, sc, rot)
+                                },
+                                onBeginTransformTransaction = { viewModel.beginTransformTransaction() },
+                                onEndTransformTransaction = { viewModel.endTransformTransaction() },
+                                onUpdateCropTransient = { viewModel.updateSelectedLayerCropTransient(it) },
+                                onCommitCrop = { viewModel.updateSelectedLayerCrop(it) },
+                                onEyedropperTap = { nx, ny ->
+                                    scope.launch {
+                                        val vpW = canvasViewportSizePx.first.coerceAtLeast(1f)
+                                        val vpH = canvasViewportSizePx.second.coerceAtLeast(1f)
+                                        val vpRatio = (vpW / vpH).coerceIn(0.1f, 10f)
+                                        val bmp = viewModel.mediaManager.renderProjectToBitmap(
+                                            document = document,
+                                            fontRenderEngine = viewModel.fontRenderEngine,
+                                            targetWidth = 360,
+                                            targetHeight = (360f / vpRatio).roundToInt().coerceIn(120, 1200)
+                                        )
+                                        val px = (nx * (bmp.width - 1)).roundToInt().coerceIn(0, bmp.width - 1)
+                                        val py = (ny * (bmp.height - 1)).roundToInt().coerceIn(0, bmp.height - 1)
+                                        val sampled = bmp.getPixel(px, py)
+                                        bmp.recycle()
+                                        if (android.graphics.Color.alpha(sampled) > 0) {
+                                            viewModel.applyEyedropperColor(sampled)
+                                        } else {
+                                            viewModel.setEyedropperActive(false)
+                                        }
+                                    }
+                                },
+                                onCanvasViewportSizeChanged = { w, h ->
+                                    canvasViewportSizePx = w to h
+                                    viewModel.updateCanvasViewportSize(w, h)
+                                },
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    }
-                // Layer 4: Floating Translucent Bottom Dock & Drawers
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .imePadding()
-                        .navigationBarsPadding()
-                ) {
-                    if (activeToolDrawer == ToolDrawerTab.FONT) {
-                        val floatingShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-                        val closeThresholdPx = with(density) { 14.dp.toPx() }
-                        val floatingFontHeight = (availH * 0.42f)
-                            .coerceIn(230.dp, 330.dp)
-                            .coerceAtMost((availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(180.dp))
-                        var fontDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
 
-                        Surface(
-                            shape = floatingShape,
-                            color = Color.Transparent,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(floatingFontHeight)
-                                .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                                .glassSurface(shape = floatingShape, strong = true)
-                                .pointerInput(Unit) { detectTapGestures { } }
-                                .testTag("tool_drawer_container")
-                        ) {
+                        if (activeToolDrawer == ToolDrawerTab.FONT) {
+                            val floatingShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                            val closeThresholdPx = with(density) { 14.dp.toPx() }
+                            val floatingFontHeight = (availH * 0.42f)
+                                .coerceIn(230.dp, 330.dp)
+                                .coerceAtMost((availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(180.dp))
+                            var fontDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
+
+                            Surface(
+                                shape = floatingShape,
+                                color = Color.Transparent,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(floatingFontHeight)
+                                    .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
+                                    .glassSurface(shape = floatingShape, strong = true)
+                                    .pointerInput(Unit) { detectTapGestures { } }
+                                    .testTag("tool_drawer_container")
+                            ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 DrawerDragCloseHandle(
                                     onDragDeltaY = { dy ->
@@ -767,17 +741,7 @@ fun EditorScreen(
                         }
                     }
 
-                    // Bottom Dock Area: Docked Scrollable Option Panel (when open) + Bottom Tool Bar
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(Unit) { detectTapGestures { } }
-                            .testTag("bottom_dock_area")
-                    ) {
-
-                    // Full-screen text input overlay is rendered at root level when isInlineTextEditing is true
-
-                    // Docked Non-Floating Tool Option Panel (top capped below canvas, scrollable top-to-bottom inside)
+                    // Docked Tool Option Panel floating at the bottom edge of the middle canvas Box
                     if (activeToolDrawer != ToolDrawerTab.NONE &&
                         activeToolDrawer != ToolDrawerTab.TEXT &&
                         activeToolDrawer != ToolDrawerTab.FONT &&
@@ -792,6 +756,7 @@ fun EditorScreen(
                                 color = Color.Transparent,
                                 tonalElevation = 0.dp,
                                 modifier = Modifier
+                                    .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .height(dockedPanelHeight)
                                     .offset { IntOffset(0, drawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
@@ -991,14 +956,23 @@ fun EditorScreen(
                                 }
                             }
                         }
-                    }
+                        }
+                    } // End Slot 2: middle Canvas + Floating Drawer Box
 
-                    // Original-Size Context-Sensitive Bottom Tool Bar (stays visible even during inline text typing; hidden visually via alpha in Creator View)
+                    // Slot 3: Fixed Bottom Tab Bar (never overlapped by Canvas)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .testTag("bottom_dock_area")
                     ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = if (isCreatorViewActive) 0f else 1f }
+                        ) {
                         val dockShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                         Surface(
                             color = Color.Transparent,

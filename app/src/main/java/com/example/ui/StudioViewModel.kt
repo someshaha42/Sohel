@@ -359,8 +359,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (widthPx > 1f && heightPx > 1f) {
             _canvasViewportSizePx.value = widthPx to heightPx
             val zoom = _canvasZoom.value.coerceIn(0.5f, 5f)
-            val maxPanX = abs(widthPx * (zoom - 1f)) * 0.5f
-            val maxPanY = abs(heightPx * (zoom - 1f)) * 0.5f
+            val maxPanX = ((widthPx * (zoom - 1f)) * 0.5f).coerceAtLeast(0f)
+            val maxPanY = ((heightPx * (zoom - 1f)) * 0.5f).coerceAtLeast(0f)
             val (px, py) = _canvasPan.value
             _canvasZoom.value = zoom
             _canvasPan.value = px.coerceIn(-maxPanX, maxPanX) to py.coerceIn(-maxPanY, maxPanY)
@@ -566,8 +566,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _canvasZoom.value.coerceIn(0.5f, 5f)
         }
         _canvasZoom.value = nextZoom
-        val maxPanX = abs(safeW * (nextZoom - 1f)) * 0.5f
-        val maxPanY = abs(safeH * (nextZoom - 1f)) * 0.5f
+        val maxPanX = ((safeW * (nextZoom - 1f)) * 0.5f).coerceAtLeast(0f)
+        val maxPanY = ((safeH * (nextZoom - 1f)) * 0.5f).coerceAtLeast(0f)
         val (px, py) = _canvasPan.value
         val nextPx = (px + panDx).let { if (it.isFinite()) it else px }.coerceIn(-maxPanX, maxPanX)
         val nextPy = (py + panDy).let { if (it.isFinite()) it else py }.coerceIn(-maxPanY, maxPanY)

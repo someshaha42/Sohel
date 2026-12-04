@@ -428,13 +428,18 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("my_projects_side_drawer").assertDoesNotExist()
 
-        // Bottom horizontal layer strip is removed and middle canvas expands up to the bottom dock
+        // Bottom horizontal layer strip is removed and middle canvas sits strictly between top bar and bottom dock
         composeRule.onNodeWithTag("horizontal_layer_strip").assertDoesNotExist()
+        val topBounds = composeRule.onNodeWithTag("top_tab_bar_container").getBoundsInRoot()
         val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
         val dockBounds = composeRule.onNodeWithTag("bottom_dock_area").getBoundsInRoot()
         assertTrue(
-            "Full-screen canvas (${canvasBounds.bottom}) extends across screen beneath bottom dock (${dockBounds.top})",
-            canvasBounds.bottom >= dockBounds.bottom - 4.dp
+            "Canvas top (${canvasBounds.top}) must start at or below top tab bar bottom (${topBounds.bottom})",
+            canvasBounds.top >= topBounds.bottom - 1.dp
+        )
+        assertTrue(
+            "Canvas bottom (${canvasBounds.bottom}) must end at or above bottom dock top (${dockBounds.top})",
+            canvasBounds.bottom <= dockBounds.top + 1.dp
         )
         composeRule.onNodeWithTag("top_tool_crop").assertExists()
     }
@@ -524,8 +529,12 @@ class ComposeRegressionTest {
         val outlineDrawerTopPx = with(composeRule.density) {
             composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().top.toPx()
         }
+        val viewportTopPx = with(composeRule.density) {
+            composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot().top.toPx()
+        }
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            click(Offset(width * 0.08f, (outlineDrawerTopPx - 8f).coerceAtLeast(height * 0.28f)))
+            val localY = (outlineDrawerTopPx - viewportTopPx - 8f).coerceIn(height * 0.12f, height * 0.35f)
+            click(Offset(width * 0.08f, localY))
         }
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
@@ -2075,6 +2084,12 @@ class ComposeRegressionTest {
             }
         }
         composeRule.waitForIdle()
+        val bottomBarBounds = composeRule.onNodeWithTag("export_crop_bottom_bar").getBoundsInRoot()
+        val sceneBounds = composeRule.onNodeWithTag("export_crop_scene_image").getBoundsInRoot()
+        assertTrue(
+            "Export crop Cancel/Crop&Save/Save bar (${bottomBarBounds.top}) must be at bottom below scene (${sceneBounds.bottom})",
+            bottomBarBounds.top >= sceneBounds.bottom - 32.dp && bottomBarBounds.top > sceneBounds.top
+        )
 
         // 1. 2-finger pinch OUT in middle expands the exported scene region cleanly (> 0.6 initial span)
         composeRule.onNodeWithTag("export_crop_scene_image").performTouchInput {
@@ -2159,6 +2174,85 @@ class ComposeRegressionTest {
         assertEquals("Canvas UI border must NOT be rendered in export", 0, android.graphics.Color.alpha(exported.getPixel(0, 0)))
         assertEquals("Canvas UI border must NOT be rendered in export", 0, android.graphics.Color.alpha(exported.getPixel(199, 199)))
         exported.recycle()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun canvasRemainsBoundedBetweenTabBarsImmovableDuringZoomAndHidesTopZoomPercent() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        val textId = vm.addTextLayer("BOUNDED")!!
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val topBounds = composeRule.onNodeWithTag("top_tab_bar_container").getBoundsInRoot()
+        val dockBounds = composeRule.onNodeWithTag("bottom_dock_area").getBoundsInRoot()
+        val viewportBefore = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+        val borderBefore = composeRule.onNodeWithTag("canvas_boundary_border").getBoundsInRoot()
+
+        assertTrue("Canvas top (${viewportBefore.top}) must not enter top bar (${topBounds.bottom})", viewportBefore.top >= topBounds.bottom - 1.dp)
+        assertTrue("Canvas bottom (${viewportBefore.bottom}) must not enter bottom bar (${dockBounds.top})", viewportBefore.bottom <= dockBounds.top + 1.dp)
+
+        // Attempt extreme vertical drag on layer -> object must stay strictly inside middle canvas and out of top/bottom tabs
+        composeRule.runOnUiThread {
+            vm.transformLayerTransient(textId, 0f, -5f, 1f, 0f, 1f, 1f)
+            vm.endTransformTransaction()
+        }
+        composeRule.waitForIdle()
+        val hitTopBounds = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("Object at top limit (${hitTopBounds.top}) must stay out of top bar (${topBounds.bottom})", hitTopBounds.top >= topBounds.bottom - 4.dp)
+
+        composeRule.runOnUiThread {
+            vm.transformLayerTransient(textId, 0f, 10f, 1f, 0f, 1f, 1f)
+            vm.endTransformTransaction()
+        }
+        composeRule.waitForIdle()
+        val hitBottomBounds = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("Object at bottom limit (${hitBottomBounds.bottom}) must stay out of bottom bar (${dockBounds.top})", hitBottomBounds.bottom <= dockBounds.top + 4.dp)
+
+        // Deselect layer and capture fixed unselected canvas/border bounds before zooming
+        composeRule.runOnUiThread { vm.selectLayer(null) }
+        composeRule.waitForIdle()
+        val unselectedDockBounds = composeRule.onNodeWithTag("bottom_dock_area").getBoundsInRoot()
+        val viewportBeforeZoom = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+        val borderBeforeZoom = composeRule.onNodeWithTag("canvas_boundary_border").getBoundsInRoot()
+        assertTrue("Deselected canvas bottom (${viewportBeforeZoom.bottom}) stays out of bottom dock (${unselectedDockBounds.top})", viewportBeforeZoom.bottom <= unselectedDockBounds.top + 1.dp)
+
+        // Pinch-zoom canvas inner view out & in -> frame, border & pan at <=1x stay locked, NO zoom % badge
+        composeRule.runOnUiThread {
+            vm.updateCanvasViewportTransform(zoomDelta = 0.6f, panDx = 200f, panDy = -200f)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("Canvas pan X must remain 0 when zoom <= 1f", 0f, vm.canvasPan.value.first, 0.01f)
+        assertEquals("Canvas pan Y must remain 0 when zoom <= 1f", 0f, vm.canvasPan.value.second, 0.01f)
+        assertEquals(0, composeRule.onAllNodesWithText("% ✕", substring = true).fetchSemanticsNodes().size)
+
+        composeRule.runOnUiThread {
+            vm.updateCanvasViewportTransform(zoomDelta = 3f, panDx = 20f, panDy = 20f)
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithText("% ✕", substring = true).fetchSemanticsNodes().size)
+
+        val viewportAfter = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
+        val borderAfter = composeRule.onNodeWithTag("canvas_boundary_border").getBoundsInRoot()
+        assertEquals("Canvas left must stay immovable", viewportBeforeZoom.left.value, viewportAfter.left.value, 0.5f)
+        assertEquals("Canvas top must stay immovable", viewportBeforeZoom.top.value, viewportAfter.top.value, 0.5f)
+        assertEquals("Canvas right must stay immovable", viewportBeforeZoom.right.value, viewportAfter.right.value, 0.5f)
+        assertEquals("Canvas bottom must stay immovable", viewportBeforeZoom.bottom.value, viewportAfter.bottom.value, 0.5f)
+        assertEquals("Canvas border must stay immovable on top", borderBeforeZoom.top.value, borderAfter.top.value, 0.5f)
+        assertEquals("Canvas border must stay immovable on bottom", borderBeforeZoom.bottom.value, borderAfter.bottom.value, 0.5f)
     }
 }
 
