@@ -299,7 +299,7 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun threeDotMenuShowsEmojiAndMyProjectsOnlyWithoutCanvasBackgroundOrSettings() {
+    fun topMenuButtonIsRemovedAndRemoveAndWebTabsAppearInUpperBar() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
 
@@ -315,9 +315,10 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("three_dot_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed()
+        composeRule.onNodeWithTag("three_dot_menu_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_my_projects").assertDoesNotExist()
+        composeRule.onNodeWithTag("top_tool_remove").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_web").assertIsDisplayed()
         composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
         composeRule.onNodeWithText("2. Background").assertDoesNotExist()
         composeRule.onNodeWithText("Settings").assertDoesNotExist()
@@ -401,7 +402,7 @@ class ComposeRegressionTest {
     }
 
     @Test
-    fun threeDotMenuOpensMyProjectsDrawerAndCanvasFillsMiddleAreaWithoutBottomLayerStrip() {
+    fun topBarRemovesMenuAndCanvasFillsMiddleAreaWithoutBottomLayerStrip() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
 
@@ -417,17 +418,9 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        // Open 3-dot menu -> 2. My Projects -> opens right-side drawer; 1. Canvas is completely gone
-        composeRule.onNodeWithTag("three_dot_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
-        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("my_projects_side_drawer").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("close_projects_drawer_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("my_projects_side_drawer").assertDoesNotExist()
+        composeRule.onNodeWithTag("three_dot_menu_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("top_tool_remove").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_web").assertIsDisplayed()
 
         // Bottom horizontal layer strip is removed and middle canvas sits strictly between top bar and bottom dock
         composeRule.onNodeWithTag("horizontal_layer_strip").assertDoesNotExist()
@@ -633,19 +626,13 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("bottom_tool_outline").performClick()
         composeRule.waitForIdle()
 
-        // 2. Canvas, Preview Window, Settings & Background options are absent from 3-Dot Menu
+        // 2. Preview Window, Settings & 3-Dot Menu are absent from Top Bar
         composeRule.onNodeWithTag("floating_preview_window").assertDoesNotExist()
-        composeRule.onNodeWithTag("three_dot_menu_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("three_dot_menu_button").assertDoesNotExist()
         composeRule.onNodeWithTag("menu_preview_toggle").assertDoesNotExist()
         composeRule.onNodeWithText("2. Background").assertDoesNotExist()
         composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
-        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed()
         composeRule.onNodeWithText("4. Settings").assertDoesNotExist()
-        composeRule.onNodeWithTag("editor_root_theme_background").performTouchInput {
-            click(Offset(width * 0.08f, height * 0.45f))
-        }
-        composeRule.waitForIdle()
 
         // Confirming empty/already-committed state keeps 1 layer
         assertEquals(1, vm.document.value.layers.size)
@@ -807,10 +794,8 @@ class ComposeRegressionTest {
         assertTrue("Layers button moves horizontally", layersAfter.left < layersBefore.left)
         assertTrue("Layers button moves vertically", layersAfter.top > layersBefore.top)
 
-        // 2. 3-Dot Menu no longer contains Settings or its two options
-        composeRule.onNodeWithTag("three_dot_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("menu_my_projects").assertIsDisplayed()
+        // 2. 3-Dot Menu & Settings remain absent from Top Bar
+        composeRule.onNodeWithTag("three_dot_menu_button").assertDoesNotExist()
         composeRule.onNodeWithTag("menu_settings").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_hide_tabs_switch").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_creator_view_switch").assertDoesNotExist()

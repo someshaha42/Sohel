@@ -2,8 +2,15 @@ package com.example.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.net.Uri
+import com.example.bgremove.BackgroundRemover
+import com.example.bgremove.BgRemovalModel
+import com.example.bgremove.MatteCompositor
+import com.example.bgremove.OnnxBackgroundRemover
+import com.example.bgremove.SelectedRemoveMedia
+import com.example.bgremove.SelectedRemoveMediaKind
 import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
 import androidx.lifecycle.AndroidViewModel
@@ -48,6 +55,12 @@ import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextCaseTransformer
 import com.example.model.TextLayer
+import com.example.websearch.WebImageFormat
+import com.example.websearch.WebImageResult
+import com.example.websearch.WebImageSearchClient
+import com.example.websearch.WebImageSearchRepository
+import com.example.websearch.WebSearchEngine
+import com.example.websearch.WebSearchSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +71,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -113,7 +127,9 @@ enum class ToolDrawerTab(val label: String) {
     ROTATE("Rotate"),
     THREE_D("3D"),
     FILTER("Filter"),
-    TEXTURE("Texture")
+    TEXTURE("Texture"),
+    REMOVE("REMOVE"),
+    WEB("WEB")
 }
 
 enum class CanvasAlignAction {
@@ -177,6 +193,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val mediaManager = MediaStorageManager(context)
     val fontRenderEngine = FontRenderEngine(context)
     val fontRepository = FontRepository(context, fontRenderEngine)
+
+    internal var backgroundRemover: BackgroundRemover = OnnxBackgroundRemover(context)
+    internal var webImageSearchClient: WebImageSearchClient = WebImageSearchRepository()
 
     private val _previewWindowOverride = MutableStateFlow<Boolean?>(null)
     private val _tabHideOverride = MutableStateFlow<Boolean?>(null)
@@ -334,6 +353,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _savedMediaItems = MutableStateFlow<List<SavedMediaItem>>(emptyList())
     val savedMediaItems: StateFlow<List<SavedMediaItem>> = _savedMediaItems.asStateFlow()
 
+    private val _selectedRemoveMedia = MutableStateFlow(SelectedRemoveMedia())
+    val selectedRemoveMedia: StateFlow<SelectedRemoveMedia> = _selectedRemoveMedia.asStateFlow()
+
+    private val _removePreviewBitmap = MutableStateFlow<Bitmap?>(null)
+    val removePreviewBitmap: StateFlow<Bitmap?> = _removePreviewBitmap.asStateFlow()
+
+    private val _selectedBgRemovalModel = MutableStateFlow(BgRemovalModel.U2NETP)
+    val selectedBgRemovalModel: StateFlow<BgRemovalModel> = _selectedBgRemovalModel.asStateFlow()
+
+    private val _isRemovingBackground = MutableStateFlow(false)
+    val isRemovingBackground: StateFlow<Boolean> = _isRemovingBackground.asStateFlow()
+
+    private val _removeErrorMessage = MutableStateFlow<String?>(null)
+    val removeErrorMessage: StateFlow<String?> = _removeErrorMessage.asStateFlow()
+
+    private var nextWebSessionNumber = 2
+    private val initialWebSession = WebSearchSession(indexNumber = 1)
+    private val _webSessions = MutableStateFlow(listOf(initialWebSession))
+    val webSessions: StateFlow<List<WebSearchSession>> = _webSessions.asStateFlow()
+
+    private val _activeWebSessionId = MutableStateFlow(initialWebSession.id)
+    val activeWebSessionId: StateFlow<String> = _activeWebSessionId.asStateFlow()
+
     private var autoSaveThumbJob: Job? = null
     private var hasSavedCurrentProjectOnce = false
 
@@ -342,11 +384,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _activeToolDrawer,
         _document
     ) { s, tab, doc ->
-        s.creatorViewEnabled && tab != ToolDrawerTab.NONE && doc.selectedLayerId != null
+        s.creatorViewEnabled &&
+            tab != ToolDrawerTab.NONE &&
+            tab != ToolDrawerTab.REMOVE &&
+            tab != ToolDrawerTab.WEB &&
+            doc.selectedLayerId != null
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     init {
         viewModelScope.launch {
+            val savedModelId = runCatching { settingsRepository.settingsFlow.first().selectedBgRemovalModelId }
+                .getOrNull()
+            _selectedBgRemovalModel.value = BgRemovalModel.fromId(savedModelId)
             fontRepository.initialize()
             _draftTextStyle.value = _draftTextStyle.value.copy(fontId = fontRepository.selectedFontId.value)
             syncPinnedFonts()
@@ -733,6 +782,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         flushAutoSave()
+        (backgroundRemover as? OnnxBackgroundRemover)?.close()
         super.onCleared()
     }
 
@@ -3464,6 +3514,371 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             fontRepository.deleteImportedFont(fontId)
             syncPinnedFonts()
             refreshDiagnostics(includeDetails = false)
+        }
+    }
+
+    // =========================================================================
+    // REMOVE TAB — Offline ONNX Background Removal
+    // =========================================================================
+
+    fun selectBgRemovalModel(model: BgRemovalModel) {
+        _selectedBgRemovalModel.value = model
+        viewModelScope.launch {
+            settingsRepository.setSelectedBgRemovalModelId(model.id)
+        }
+    }
+
+    fun onMediaPickedForRemove(uri: Uri) {
+        viewModelScope.launch {
+            _removeErrorMessage.value = null
+            val inspected = mediaManager.inspectPickedRemoveMedia(uri)
+            if (inspected.kind == SelectedRemoveMediaKind.PHOTO) {
+                val docId = _document.value.id
+                // Copy picked photo locally without resizing/compression so SAF grant never expires
+                val imported = mediaManager.importImage(
+                    sourceUri = uri,
+                    projectId = docId,
+                    keepLocalCopy = true
+                )
+                val preview = mediaManager.decodeRgba8888Bitmap(imported.uriString, maxDimension = 1080)
+                _removePreviewBitmap.value = preview
+                _selectedRemoveMedia.value = inspected.copy(
+                    uriString = imported.uriString,
+                    displayName = imported.displayName,
+                    width = imported.width,
+                    height = imported.height
+                )
+            } else {
+                _removePreviewBitmap.value = null
+                _selectedRemoveMedia.value = inspected
+            }
+        }
+    }
+
+    fun clearSelectedRemoveMedia() {
+        _selectedRemoveMedia.value = SelectedRemoveMedia()
+        _removePreviewBitmap.value = null
+        _removeErrorMessage.value = null
+    }
+
+    fun runBackgroundRemovalAndAddLayer() {
+        val media = _selectedRemoveMedia.value
+        if (_isRemovingBackground.value) return
+        if (media.kind != SelectedRemoveMediaKind.PHOTO || media.uriString.isBlank()) return
+        if (!canAddLayer(1)) return
+
+        val model = _selectedBgRemovalModel.value
+        val docId = _document.value.id
+
+        viewModelScope.launch {
+            _isRemovingBackground.value = true
+            _removeErrorMessage.value = null
+            try {
+                val metaAndBmp = withContext(Dispatchers.Default) {
+                    val fullBitmap = mediaManager.decodeFullResolutionBitmapWithExif(media.uriString)
+                        ?: error("Unable to decode the selected photo at full resolution.")
+                    val cutoutBitmap: Bitmap
+                    try {
+                        val matte = backgroundRemover.predictForegroundMatte(fullBitmap, model)
+                        cutoutBitmap = MatteCompositor.applySoftAlphaMaskToOriginal(fullBitmap, matte)
+                    } finally {
+                        if (!fullBitmap.isRecycled) {
+                            fullBitmap.recycle()
+                        }
+                    }
+                    val baseName = media.displayName.substringBeforeLast('.').ifBlank { "cutout" } + "_removed"
+                    val meta = mediaManager.saveBitmapLosslessToProjectMedia(
+                        bitmap = cutoutBitmap,
+                        projectId = docId,
+                        namePrefix = baseName
+                    )
+                    meta to cutoutBitmap
+                }
+                val meta = metaAndBmp.first
+                val cutoutBitmap = metaAndBmp.second
+                val decodedMap = _imageBitmaps.value.toMutableMap()
+                decodedMap[meta.uriString] = cutoutBitmap
+                _imageBitmaps.value = decodedMap
+
+                val layer = ImageLayer(
+                    name = media.displayName.substringBeforeLast('.').take(16).ifBlank { "Cutout" },
+                    uriString = meta.uriString,
+                    originalWidth = meta.width,
+                    originalHeight = meta.height
+                )
+                commitChange { current ->
+                    current.copy(
+                        layers = current.layers + layer,
+                        selectedLayerId = layer.id,
+                        selectionOrder = listOf(layer.id)
+                    )
+                }
+                _activeToolDrawer.value = ToolDrawerTab.NONE
+                _statusBanner.value = "Background removed (${model.displayName} • ${meta.width}×${meta.height})"
+            } catch (t: Throwable) {
+                _removeErrorMessage.value = t.message ?: "Background removal failed. Please try again."
+            } finally {
+                _isRemovingBackground.value = false
+            }
+        }
+    }
+
+    // =========================================================================
+    // WEB TAB — Dedicated Compliant Image Search & Multi-Session Browser
+    // =========================================================================
+
+    private fun updateSessionById(sessionId: String, transform: (WebSearchSession) -> WebSearchSession) {
+        _webSessions.value = _webSessions.value.map { s ->
+            if (s.id == sessionId) transform(s) else s
+        }
+    }
+
+    fun createNewWebSession() {
+        val currentActive = _webSessions.value.firstOrNull { it.id == _activeWebSessionId.value }
+        val newSession = WebSearchSession(
+            indexNumber = nextWebSessionNumber++,
+            engine = currentActive?.engine ?: WebSearchEngine.GOOGLE,
+            format = currentActive?.format ?: WebImageFormat.PNG
+        )
+        _webSessions.value = _webSessions.value + newSession
+        _activeWebSessionId.value = newSession.id
+    }
+
+    fun selectWebSession(sessionId: String) {
+        if (_webSessions.value.any { it.id == sessionId }) {
+            _activeWebSessionId.value = sessionId
+        }
+    }
+
+    fun closeWebSession(sessionId: String) {
+        val list = _webSessions.value
+        if (list.size <= 1) {
+            val fresh = WebSearchSession(indexNumber = 1)
+            nextWebSessionNumber = 2
+            _webSessions.value = listOf(fresh)
+            _activeWebSessionId.value = fresh.id
+            return
+        }
+        val idx = list.indexOfFirst { it.id == sessionId }
+        if (idx < 0) return
+        val remaining = list.filterNot { it.id == sessionId }
+        _webSessions.value = remaining
+        if (_activeWebSessionId.value == sessionId) {
+            val fallback = remaining.getOrElse((idx - 1).coerceAtLeast(0)) { remaining.first() }
+            _activeWebSessionId.value = fallback.id
+        }
+    }
+
+    fun updateWebQuery(sessionId: String, query: String) {
+        updateSessionById(sessionId) {
+            if (it.query == query) it else it.copy(query = query, errorMessage = null)
+        }
+    }
+
+    fun setActiveWebEngine(engine: WebSearchEngine) {
+        val id = _activeWebSessionId.value
+        val session = _webSessions.value.firstOrNull { it.id == id } ?: return
+        if (session.engine == engine) return
+        updateSessionById(id) { it.copy(engine = engine, errorMessage = null) }
+        if (session.query.isNotBlank() && (session.results.isNotEmpty() || session.errorMessage != null)) {
+            executeWebSearch(id)
+        }
+    }
+
+    fun setActiveWebFormat(format: WebImageFormat) {
+        val id = _activeWebSessionId.value
+        val session = _webSessions.value.firstOrNull { it.id == id } ?: return
+        if (session.format == format) return
+        updateSessionById(id) { it.copy(format = format, errorMessage = null) }
+        if (session.query.isNotBlank() && (session.results.isNotEmpty() || session.errorMessage != null)) {
+            executeWebSearch(id)
+        }
+    }
+
+    fun updateWebSessionScroll(sessionId: String, index: Int, offset: Int) {
+        updateSessionById(sessionId) {
+            if (it.scrollIndex == index && it.scrollOffset == offset) it
+            else it.copy(scrollIndex = index, scrollOffset = offset)
+        }
+    }
+
+    fun openWebImagePreview(item: WebImageResult) {
+        val id = _activeWebSessionId.value
+        updateSessionById(id) { it.copy(previewItem = item, importError = null) }
+    }
+
+    fun closeWebImagePreview() {
+        val id = _activeWebSessionId.value
+        updateSessionById(id) {
+            it.copy(previewItem = null, isDownloadingImport = false, importError = null)
+        }
+    }
+
+    fun executeWebSearch(targetSessionId: String = _activeWebSessionId.value) {
+        val session = _webSessions.value.firstOrNull { it.id == targetSessionId } ?: return
+        val q = session.query.trim()
+        if (q.isEmpty()) {
+            updateSessionById(targetSessionId) {
+                it.copy(errorMessage = "Please enter image keywords to search.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            updateSessionById(targetSessionId) {
+                it.copy(
+                    isLoading = true,
+                    isLoadingMore = false,
+                    errorMessage = null,
+                    previewItem = null,
+                    scrollIndex = 0,
+                    scrollOffset = 0,
+                    nextPage = 1
+                )
+            }
+            val result = webImageSearchClient.searchImages(
+                query = q,
+                engine = session.engine,
+                format = session.format,
+                page = 1
+            )
+            result.fold(
+                onSuccess = { pageRes ->
+                    updateSessionById(targetSessionId) {
+                        it.copy(
+                            results = pageRes.items,
+                            isLoading = false,
+                            errorMessage = if (pageRes.items.isEmpty()) {
+                                "No matching images found for \"$q\" (${session.format.displayName})."
+                            } else null,
+                            noticeMessage = pageRes.providerNotice,
+                            nextPage = pageRes.nextPage ?: 1,
+                            hasMore = pageRes.nextPage != null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    updateSessionById(targetSessionId) {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Image search failed. Check your connection.",
+                            hasMore = false
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun loadMoreWebResults(targetSessionId: String = _activeWebSessionId.value) {
+        val session = _webSessions.value.firstOrNull { it.id == targetSessionId } ?: return
+        if (session.isLoading || session.isLoadingMore || !session.hasMore) return
+        val q = session.query.trim()
+        if (q.isEmpty()) return
+        val pageToLoad = session.nextPage
+
+        viewModelScope.launch {
+            updateSessionById(targetSessionId) { it.copy(isLoadingMore = true, errorMessage = null) }
+            val result = webImageSearchClient.searchImages(
+                query = q,
+                engine = session.engine,
+                format = session.format,
+                page = pageToLoad
+            )
+            result.fold(
+                onSuccess = { pageRes ->
+                    updateSessionById(targetSessionId) {
+                        val existingUrls = it.results.mapTo(HashSet()) { item -> item.imageUrl }
+                        val merged = it.results + pageRes.items.filterNot { item -> item.imageUrl in existingUrls }
+                        it.copy(
+                            results = merged,
+                            isLoadingMore = false,
+                            noticeMessage = pageRes.providerNotice ?: it.noticeMessage,
+                            nextPage = pageRes.nextPage ?: pageToLoad,
+                            hasMore = pageRes.nextPage != null && pageRes.items.isNotEmpty()
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    updateSessionById(targetSessionId) {
+                        it.copy(
+                            isLoadingMore = false,
+                            errorMessage = err.message ?: "Unable to load more images."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadAndImportWebImage(targetSessionId: String = _activeWebSessionId.value) {
+        val session = _webSessions.value.firstOrNull { it.id == targetSessionId } ?: return
+        val preview = session.previewItem ?: return
+        if (session.isDownloadingImport) return
+        if (!canAddLayer(1)) return
+
+        val docId = _document.value.id
+        viewModelScope.launch {
+            updateSessionById(targetSessionId) {
+                it.copy(isDownloadingImport = true, importError = null)
+            }
+            val downloadRes = webImageSearchClient.downloadAndValidateImage(preview, session.format)
+            downloadRes.fold(
+                onSuccess = { validated ->
+                    val meta = mediaManager.saveValidatedImageBytesToProjectMedia(
+                        bytes = validated.bytes,
+                        fileExtension = validated.fileExtension,
+                        projectId = docId,
+                        namePrefix = preview.title.ifBlank { "web_image" }
+                    )
+                    if (meta == null) {
+                        updateSessionById(targetSessionId) {
+                            it.copy(
+                                isDownloadingImport = false,
+                                importError = "Downloaded image could not be saved."
+                            )
+                        }
+                        return@fold
+                    }
+                    val fullBmp = withContext(Dispatchers.IO) {
+                        BitmapFactory.decodeByteArray(validated.bytes, 0, validated.bytes.size, BitmapFactory.Options().apply {
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                            inPremultiplied = true
+                            inMutable = false
+                        })
+                    }
+                    if (fullBmp != null) {
+                        val decodedMap = _imageBitmaps.value.toMutableMap()
+                        decodedMap[meta.uriString] = fullBmp
+                        _imageBitmaps.value = decodedMap
+                    }
+                    val layer = ImageLayer(
+                        name = preview.title.take(18).ifBlank { "Web Image" },
+                        uriString = meta.uriString,
+                        originalWidth = meta.width,
+                        originalHeight = meta.height
+                    )
+                    commitChange { current ->
+                        current.copy(
+                            layers = current.layers + layer,
+                            selectedLayerId = layer.id,
+                            selectionOrder = listOf(layer.id)
+                        )
+                    }
+                    updateSessionById(targetSessionId) {
+                        it.copy(isDownloadingImport = false, importError = null)
+                    }
+                    _activeToolDrawer.value = ToolDrawerTab.NONE
+                    _statusBanner.value = "Imported ${validated.fileExtension.uppercase()} (${meta.width}×${meta.height})"
+                },
+                onFailure = { err ->
+                    updateSessionById(targetSessionId) {
+                        it.copy(
+                            isDownloadingImport = false,
+                            importError = err.message ?: "Failed to download image."
+                        )
+                    }
+                }
+            )
         }
     }
 

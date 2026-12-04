@@ -46,6 +46,7 @@ xz = "1.10"
 junrar = "7.5.5"
 brotli = "0.1.2"
 kotlinxSerializationJson = "1.8.0"
+onnxruntime = "1.22.0"
 
 
 [libraries]
@@ -110,6 +111,7 @@ tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 brotli-dec = { group = "org.brotli", name = "dec", version.ref = "brotli" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntime" }
 
 
 [plugins]

@@ -33,7 +33,8 @@ data class AppSettings(
     val creatorViewEnabled: Boolean = false,
     val creatorViewColorArgb: Long = 0xFF00FF00L,
     val favoritePresetIds: Set<String> = emptySet(),
-    val recentPresetIds: List<String> = emptyList()
+    val recentPresetIds: List<String> = emptyList(),
+    val selectedBgRemovalModelId: String = "U2NETP"
 )
 
 class SettingsRepository(private val context: Context) {
@@ -54,6 +55,7 @@ class SettingsRepository(private val context: Context) {
         val CREATOR_VIEW_COLOR_ARGB = longPreferencesKey("creator_view_color_argb")
         val FAVORITE_PRESET_IDS = stringPreferencesKey("favorite_preset_ids")
         val RECENT_PRESET_IDS = stringPreferencesKey("recent_preset_ids")
+        val SELECTED_BG_MODEL_ID = stringPreferencesKey("selected_bg_removal_model_id")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -96,7 +98,8 @@ class SettingsRepository(private val context: Context) {
             creatorViewEnabled = prefs[Keys.CREATOR_VIEW_ENABLED] ?: false,
             creatorViewColorArgb = prefs[Keys.CREATOR_VIEW_COLOR_ARGB] ?: 0xFF00FF00L,
             favoritePresetIds = favPresets,
-            recentPresetIds = recentPresets
+            recentPresetIds = recentPresets,
+            selectedBgRemovalModelId = prefs[Keys.SELECTED_BG_MODEL_ID] ?: "U2NETP"
         )
     }
 
@@ -189,5 +192,9 @@ class SettingsRepository(private val context: Context) {
             val updated = (listOf(presetId) + current).take(24)
             prefs[Keys.RECENT_PRESET_IDS] = updated.joinToString(",")
         }
+    }
+
+    suspend fun setSelectedBgRemovalModelId(modelId: String) {
+        context.settingsDataStore.edit { it[Keys.SELECTED_BG_MODEL_ID] = modelId }
     }
 }

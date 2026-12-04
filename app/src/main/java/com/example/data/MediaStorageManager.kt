@@ -8,17 +8,21 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import com.example.bgremove.SelectedRemoveMedia
+import com.example.bgremove.SelectedRemoveMediaKind
 import com.example.compat.NativePixelEngine
 import com.example.export.KotlinExportEngine
 import com.example.export.WorldRect
@@ -1076,6 +1080,163 @@ class MediaStorageManager(private val context: Context) {
             upscaled.recycle()
         }
         return sharpened
+    }
+
+    suspend fun inspectPickedRemoveMedia(uri: Uri): SelectedRemoveMedia = withContext(Dispatchers.IO) {
+        val displayName = queryDisplayName(uri)
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.substringBefore('?')
+            ?: "media_${System.currentTimeMillis()}"
+        val resolvedMime = (context.contentResolver.getType(uri) ?: "").lowercase()
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+
+        val isVideo = resolvedMime.startsWith("video/") ||
+            ext in setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v", "ts")
+        if (isVideo) {
+            return@withContext SelectedRemoveMedia(
+                uriString = uri.toString(),
+                displayName = displayName,
+                mimeType = resolvedMime.ifBlank { "video/*" },
+                kind = SelectedRemoveMediaKind.VIDEO
+            )
+        }
+
+        val isImageMime = resolvedMime.startsWith("image/") ||
+            ext in setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        openBitmapStream(uri.toString(), bounds)
+        val decodedImage = bounds.outWidth > 0 && bounds.outHeight > 0
+
+        if (isImageMime || decodedImage) {
+            return@withContext SelectedRemoveMedia(
+                uriString = uri.toString(),
+                displayName = displayName,
+                mimeType = resolvedMime.ifBlank { bounds.outMimeType ?: "image/*" },
+                kind = SelectedRemoveMediaKind.PHOTO,
+                width = bounds.outWidth.coerceAtLeast(0),
+                height = bounds.outHeight.coerceAtLeast(0)
+            )
+        }
+
+        SelectedRemoveMedia(
+            uriString = uri.toString(),
+            displayName = displayName,
+            mimeType = resolvedMime.ifBlank { "application/octet-stream" },
+            kind = SelectedRemoveMediaKind.UNSUPPORTED
+        )
+    }
+
+    suspend fun decodeFullResolutionBitmapWithExif(uriOrPath: String): Bitmap? = withContext(Dispatchers.IO) {
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPremultiplied = true
+            inSampleSize = 1
+            inMutable = false
+        }
+        val raw = openBitmapStream(uriOrPath, opts) ?: return@withContext null
+        val orientation = readExifOrientation(uriOrPath)
+        if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+            return@withContext raw
+        }
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+            else -> return@withContext raw
+        }
+        val rotated = runCatching {
+            Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        }.getOrNull()
+        if (rotated != null && rotated !== raw) {
+            raw.recycle()
+            rotated
+        } else {
+            raw
+        }
+    }
+
+    private fun readExifOrientation(uriOrPath: String): Int {
+        return runCatching {
+            if (uriOrPath.startsWith("/")) {
+                ExifInterface(uriOrPath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                context.contentResolver.openInputStream(Uri.parse(uriOrPath))?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            } else {
+                ExifInterface.ORIENTATION_NORMAL
+            }
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    }
+
+    suspend fun saveBitmapLosslessToProjectMedia(
+        bitmap: Bitmap,
+        projectId: String,
+        namePrefix: String
+    ): ImportedImageMeta = withContext(Dispatchers.IO) {
+        val safeName = namePrefix.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .ifBlank { "cutout" }
+            .take(36)
+        val dir = File(context.filesDir, "projects_media/$projectId")
+        if (!dir.exists()) dir.mkdirs()
+        val destFile = File(dir, "${UUID.randomUUID().toString().take(8)}_${safeName}.png")
+        FileOutputStream(destFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.flush()
+        }
+        ImportedImageMeta(
+            uriString = destFile.absolutePath,
+            width = bitmap.width,
+            height = bitmap.height,
+            displayName = destFile.name
+        )
+    }
+
+    suspend fun saveValidatedImageBytesToProjectMedia(
+        bytes: ByteArray,
+        fileExtension: String,
+        projectId: String,
+        namePrefix: String
+    ): ImportedImageMeta? = withContext(Dispatchers.IO) {
+        if (bytes.isEmpty()) return@withContext null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+        val safeExt = fileExtension.lowercase().replace(Regex("[^a-z0-9]"), "")
+            .ifBlank { "png" }
+        val safeName = namePrefix.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .ifBlank { "web_image" }
+            .take(36)
+        val dir = File(context.filesDir, "projects_media/$projectId")
+        if (!dir.exists()) dir.mkdirs()
+        val destFile = File(dir, "${UUID.randomUUID().toString().take(8)}_${safeName}.$safeExt")
+        FileOutputStream(destFile).use { out ->
+            out.write(bytes)
+            out.flush()
+        }
+        ImportedImageMeta(
+            uriString = destFile.absolutePath,
+            width = bounds.outWidth,
+            height = bounds.outHeight,
+            displayName = destFile.name
+        )
     }
 
     companion object {
