@@ -66,6 +66,7 @@ import com.example.model.LayerAccentStyle
 import com.example.model.ThreeDColorMode
 import com.example.model.ThreeDStyleType
 import com.example.ui.EyedropperTarget
+import com.example.ui.StudioViewModel
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
@@ -128,7 +129,8 @@ fun OutlineToolPanel(
         onUpdateDraftAccent(updater)
     }
 
-    val currentAccent = draftAccent ?: selectedLayer.effectStyle.accent
+    val layerAccent = StudioViewModel.representativeAccentStyle(selectedLayer)
+    val currentAccent = draftAccent ?: layerAccent
     val activeUiMode = when (activeDetailMode) {
         LayerAccentMode.REVERSE_OUTLINE -> LayerAccentMode.OUTLINE
         LayerAccentMode.REVERSE_BACKGROUND -> LayerAccentMode.BACKGROUND
@@ -162,7 +164,7 @@ fun OutlineToolPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowModes.forEach { mode ->
-                            val isSelected = selectedLayer.effectStyle.accent.isEffectActive(mode)
+                            val isSelected = layerAccent.isEffectActive(mode)
                             OutlineModeCard(
                                 mode = mode,
                                 selected = isSelected,

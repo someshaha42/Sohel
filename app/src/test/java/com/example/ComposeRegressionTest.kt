@@ -40,6 +40,7 @@ import com.example.fonts.FontRenderEngine
 import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.model.CanvasDimensions
+import com.example.model.GroupLayer
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
@@ -1027,23 +1028,39 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("vertical_stretch_handle_1").assertDoesNotExist()
         composeRule.onNodeWithTag("corner_zoom_dot_0").assertDoesNotExist()
 
-        // 2. Single-finger drag OUTSIDE the object hit box (on selection border padding / empty canvas) must NOT move the object
-        val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
-        val emptyTopLeft = Offset(
-            x = (canvasBounds.left.value + 24f),
-            y = (canvasBounds.top.value + 24f)
-        )
+        // 2. Trackpad mode: single-finger drag anywhere on empty canvas moves selected object strictly locked to one cardinal axis
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            down(Offset(width * 0.12f, height * 0.30f))
-            moveBy(Offset(40f, 8f))
-            moveBy(Offset(40f, 8f))
+            down(Offset(width * 0.12f, height * 0.25f))
+            moveBy(Offset(40f, 5f))
+            moveBy(Offset(40f, 5f))
             up()
         }
         composeRule.waitForIdle()
 
-        val afterOutsideDrag = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals("Touching/dragging outside object hit box must NOT move X", 0f, afterOutsideDrag.offsetXNorm, 0.0001f)
-        assertEquals("Touching/dragging outside object hit box must NOT move Y", 0f, afterOutsideDrag.offsetYNorm, 0.0001f)
+        val afterTrackpadHoriz = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Trackpad horizontal drag on empty canvas must move positively on X (was ${afterTrackpadHoriz.offsetXNorm})", afterTrackpadHoriz.offsetXNorm > 0.03f)
+        assertEquals("Trackpad horizontal drag must keep Y strictly unchanged", 0f, afterTrackpadHoriz.offsetYNorm, 0.0001f)
+        assertEquals("Trackpad drag must not rotate layer", 0f, afterTrackpadHoriz.rotationDeg, 0.0001f)
+
+        val xAfterTrackpadHoriz = afterTrackpadHoriz.offsetXNorm
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            down(Offset(width * 0.12f, height * 0.25f))
+            moveBy(Offset(4f, 40f))
+            moveBy(Offset(4f, 40f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val afterTrackpadVert = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Trackpad vertical drag on empty canvas must move positively on Y (was ${afterTrackpadVert.offsetYNorm})", afterTrackpadVert.offsetYNorm > 0.03f)
+        assertEquals("Trackpad vertical drag must keep X strictly unchanged", xAfterTrackpadHoriz, afterTrackpadVert.offsetXNorm, 0.0001f)
+
+        // Reset position back to center via VM before Step 3 direct object drag checks
+        composeRule.runOnUiThread {
+            vm.centerSelectedLayer()
+            vm.endTransformTransaction()
+        }
+        composeRule.waitForIdle()
 
         // 3. Direct single-finger horizontal drag on object hit box moves smoothly locked to X axis
         composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
@@ -1105,7 +1122,6 @@ class ComposeRegressionTest {
         assertEquals("Two-finger pinch must NOT rotate layer", 0f, afterPinch.rotationDeg, 0.0001f)
         assertEquals("Two-finger pinch must NOT pan X", xBeforePinch, afterPinch.offsetXNorm, 0.0001f)
         assertEquals("Two-finger pinch must NOT pan Y", yBeforePinch, afterPinch.offsetYNorm, 0.0001f)
-        assertTrue(emptyTopLeft.x >= 0f)
     }
 
     @Test
@@ -2342,6 +2358,196 @@ class ComposeRegressionTest {
         val topBar = composeRule.onNodeWithTag("top_tab_bar_container").getBoundsInRoot()
         val hitBounds = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
         assertTrue("Tiny object at top-right corner (${hitBounds.top}) must not enter top bar (${topBar.bottom})", hitBounds.top >= topBar.bottom - 2.dp)
+    }
+
+    @Test
+    fun directSwipeOnUnselectedObjectMovesSmoothlyWithoutEnteringSelectionMode() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        var textId = ""
+        composeRule.runOnUiThread {
+            vm.createNewProject()
+            textId = vm.addTextLayer("DRAG DIRECT")!!
+            // Deselect so no selection box or selection mode is active
+            vm.selectLayer(null)
+        }
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(null, vm.document.value.selectedLayerId)
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertDoesNotExist()
+
+        // Swipe directly on unselected object -> moves horizontally smoothly WITHOUT entering selection mode
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(45f, 4f))
+            moveBy(Offset(45f, 4f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val moved = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Direct swipe on unselected object must move X (was ${moved.offsetXNorm})", moved.offsetXNorm > 0.04f)
+        assertEquals("Direct horizontal swipe must keep Y unchanged", 0f, moved.offsetYNorm, 0.0001f)
+        assertEquals("Direct swipe on unselected object must NOT auto-select it", null, vm.document.value.selectedLayerId)
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertDoesNotExist()
+
+        // Quick tap on empty canvas while another object is selected still deselects cleanly
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performClick()
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        assertEquals(textId, vm.document.value.selectedLayerId)
+
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            click(Offset(width * 0.1f, height * 0.15f))
+        }
+        composeRule.waitForIdle()
+        assertEquals("Quick tap on empty canvas must still deselect selected layer", null, vm.document.value.selectedLayerId)
+    }
+
+    @Test
+    fun pureTextGroupDisplaysAllTextToolsAndAppliesChangesTogether() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        var textId1 = ""
+        var textId2 = ""
+        var groupId = ""
+        composeRule.runOnUiThread {
+            vm.createNewProject()
+            textId1 = vm.addTextLayer("one")!!
+            textId2 = vm.addTextLayer("two")!!
+            vm.mergeLayersToGroup(setOf(textId1, textId2))
+            groupId = vm.document.value.selectedLayerId!!
+        }
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(StudioViewModel.findLayerRecursive(vm.document.value.layers, groupId) is GroupLayer)
+
+        // All 6 Text bottom tools + Top Crop/Position must appear for Pure-Text Group
+        composeRule.onNodeWithTag("top_tool_crop").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_position").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_font").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_format").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_spacing").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
+
+        // Open Format -> toggle Bold & apply UPPERCASE -> applies to BOTH text layers inside group
+        composeRule.onNodeWithTag("bottom_tool_format").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("format_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("format_bold_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("format_case_uppercase").performClick()
+        composeRule.waitForIdle()
+
+        // Apply Color, Font, Spacing, and Outline via ViewModel (backed by UI panel actions)
+        val altFontId = vm.fonts.value.last().id
+        composeRule.runOnUiThread {
+            vm.applyFontGloballyAndToSelection(altFontId)
+            vm.applyColorToSelectedLayer(0xFFFF3355L)
+            vm.updateSelectedTextLayer { it.copy(letterSpacing = 0.25f) }
+            vm.openOutlineEffectDetail(groupId, LayerAccentMode.OUTLINE) { base, _ -> base }
+            vm.updateOutlineDraft(groupId) { it.copy(outlineWidth = 8f, accentColorArgb = 0xFF112233L) }
+            vm.applyOutlineDraftEffect(groupId, LayerAccentMode.OUTLINE)
+        }
+        composeRule.waitForIdle()
+
+        val group = StudioViewModel.findLayerRecursive(vm.document.value.layers, groupId) as GroupLayer
+        val children = group.children.filterIsInstance<TextLayer>()
+        assertEquals(2, children.size)
+        children.forEach { child ->
+            assertTrue("All text children in group must become Bold", child.isBold)
+            assertEquals("All text children in group must adopt font", altFontId, child.fontId)
+            assertEquals("All text children in group must adopt color", 0xFFFF3355L, child.colorArgb)
+            assertEquals("All text children in group must adopt letterSpacing", 0.25f, child.letterSpacing, 0.001f)
+            assertTrue("All text children in group must activate Outline effect", child.effectStyle.accent.isEffectActive(LayerAccentMode.OUTLINE))
+            assertEquals("All text children in group must receive outline width", 8f, child.effectStyle.accent.outlineWidth, 0.01f)
+        }
+        assertEquals("ONE", children[0].text)
+        assertEquals("TWO", children[1].text)
+    }
+
+    @Test
+    fun mixedAndPhotoGroupActsAsPhotoModeAndAppliesAdjustEdits() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val imgFile = java.io.File(ctx.cacheDir, "mixed_group_test.png")
+        Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.CYAN)
+            java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        val textId = vm.addTextLayer("CAPTION")!!
+        vm.addImagesFromPicker(listOf(Uri.fromFile(imgFile)))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.document.value.layers.any { it is ImageLayer }
+        }
+        val photoId = vm.document.value.layers.first { it is ImageLayer }.id
+        composeRule.runOnUiThread {
+            vm.mergeLayersToGroup(setOf(textId, photoId))
+        }
+        val groupId = vm.document.value.selectedLayerId!!
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Mixed group acts as Photo mode: Color, Adjust, Texture, Outline shown; Font/Format/Spacing hidden
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_adjust").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_texture").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_font").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_format").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_spacing").assertDoesNotExist()
+
+        // Open Adjust -> group stays selected, and updating adjustments applies to ImageLayer descendant
+        composeRule.onNodeWithTag("bottom_tool_adjust").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Group must stay selected in Adjust mode", groupId, vm.document.value.selectedLayerId)
+
+        composeRule.runOnUiThread {
+            vm.updateSelectedImageAdjustments { it.copy(brightness = 0.4f, saturation = 1.6f) }
+            vm.endTransformTransaction()
+        }
+        composeRule.waitForIdle()
+
+        val groupAfter = StudioViewModel.findLayerRecursive(vm.document.value.layers, groupId) as GroupLayer
+        val imgAfter = groupAfter.children.filterIsInstance<ImageLayer>().first()
+        assertEquals(0.4f, imgAfter.adjustments.brightness, 0.001f)
+        assertEquals(1.6f, imgAfter.adjustments.saturation, 0.001f)
     }
 }
 

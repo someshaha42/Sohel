@@ -85,6 +85,7 @@ import com.example.model.LayerEffectStyle
 import com.example.model.TextLayer
 import com.example.model.TextStylePreset
 import com.example.ui.EyedropperTarget
+import com.example.ui.StudioViewModel
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
@@ -187,7 +188,7 @@ fun FilterToolPanel(
 
         if (activeTab == FilterSubTab.PRESET) {
             PresetToolContent(
-                selectedPreset = selectedLayer.effectStyle.preset,
+                selectedPreset = StudioViewModel.representativeEffectStyle(selectedLayer).preset,
                 collectionTab = activePresetCollection,
                 favoritePresetIds = favoritePresetIds,
                 recentPresetIds = recentPresetIds,
@@ -233,8 +234,8 @@ fun FilterToolPanel(
             }
 
             FilterSubTab.STROKE -> {
-                val eff = selectedLayer.effectStyle
-                val textLayer = selectedLayer as? TextLayer
+                val eff = StudioViewModel.representativeEffectStyle(selectedLayer)
+                val textLayer = StudioViewModel.representativeTextLayer(selectedLayer)
                 val strokeOn = if (textLayer != null) textLayer.strokeWidth > 0.01f else eff.strokeWidth > 0.01f
                 val strokeW = if (textLayer != null) textLayer.strokeWidth else eff.strokeWidth
                 val strokeCol = if (textLayer != null) textLayer.strokeColorArgb else eff.strokeColorArgb
@@ -302,7 +303,7 @@ fun FilterToolPanel(
             }
 
             FilterSubTab.FILL -> {
-                val fill = selectedLayer.fillStyle
+                val fill = StudioViewModel.representativeFillStyle(selectedLayer)
                 Text(
                     text = "Fill Color",
                     style = MaterialTheme.typography.labelLarge,
@@ -431,8 +432,8 @@ fun FilterToolPanel(
             }
 
             FilterSubTab.ACCENT -> {
-                val eff = selectedLayer.effectStyle
-                val currentAccent = (selectedLayer as? TextLayer)?.accent ?: eff.accent
+                val eff = StudioViewModel.representativeEffectStyle(selectedLayer)
+                val currentAccent = StudioViewModel.representativeAccentStyle(selectedLayer)
 
                 if (!isEditingAccent || currentAccent.mode == LayerAccentMode.NONE) {
                     val rows = remember {
@@ -681,11 +682,11 @@ fun FilterToolPanel(
 
     val paletteTarget = activePaletteTarget
     if (paletteTarget != null && selectedLayer != null) {
-        val textLayer = selectedLayer as? TextLayer
-        val eff = selectedLayer.effectStyle
+        val textLayer = StudioViewModel.representativeTextLayer(selectedLayer)
+        val eff = StudioViewModel.representativeEffectStyle(selectedLayer)
         val seedColor = when (paletteTarget) {
             FilterPaletteTarget.STROKE -> textLayer?.strokeColorArgb ?: eff.strokeColorArgb
-            FilterPaletteTarget.FILL -> selectedLayer.fillStyle.fillColorArgb ?: 0xFFFF4D4FL
+            FilterPaletteTarget.FILL -> StudioViewModel.representativeFillStyle(selectedLayer).fillColorArgb ?: 0xFFFF4D4FL
             FilterPaletteTarget.ACCENT -> textLayer?.accent?.accentColorArgb ?: eff.accent.accentColorArgb
         }
         ColorPalettePickerDialog(

@@ -328,9 +328,13 @@ fun EditorScreen(
     }
 
     val selectedLayer = StudioViewModel.findLayerRecursive(document.layers, document.selectedLayerId)
-    val selectedTextLayer = selectedLayer as? TextLayer
+    val isGroupTextMode = StudioViewModel.isTextGroupLayer(selectedLayer)
+    val isGroupPhotoMode = StudioViewModel.isPhotoGroupLayer(selectedLayer)
+    val selectedTextLayer = (selectedLayer as? TextLayer)
+        ?: if (isGroupTextMode) StudioViewModel.representativeTextLayer(selectedLayer) else null
     val selectedImageLayer = (selectedLayer as? ImageLayer)
-        ?: document.layers.filterIsInstance<ImageLayer>().lastOrNull()
+        ?: if (isGroupPhotoMode) StudioViewModel.representativeImageLayer(selectedLayer)
+        else document.layers.filterIsInstance<ImageLayer>().lastOrNull()
     val activeFont = fonts.firstOrNull { it.id == (selectedTextLayer?.fontId ?: selectedFontId) }
     val motionSpecs = rememberUiMotionSpecs()
 
@@ -379,9 +383,9 @@ fun EditorScreen(
                 val availWpx = with(density) { availW.toPx() }
                 val availHpx = with(density) { availH.toPx() }
                 val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
-                val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer ||
+                val isInTextMode = isInlineTextEditing || selectedLayer is TextLayer || isGroupTextMode ||
                     (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
-                val isPhotoSelected = selectedLayer is ImageLayer
+                val isPhotoSelected = selectedLayer is ImageLayer || isGroupPhotoMode
                 val visibleBottomToolCount = when {
                     isInTextMode -> listOf("dock_font", "dock_color", "dock_format", "dock_outline", "dock_spacing", "dock_texture")
                     isPhotoSelected -> listOf("dock_color", "dock_adjust", "dock_texture", "dock_outline")
@@ -586,12 +590,14 @@ fun EditorScreen(
                             val canvasDocument = remember(document, activePreviewMode, selectedLayer?.id, activeDraftForSelection) {
                                 if (activePreviewMode != null && selectedLayer != null && activeDraftForSelection != null) {
                                     document.copy(
-                                        layers = StudioViewModel.mapLayerRecursive(document.layers, selectedLayer.id) { layer ->
-                                            layer.withFilterStyle(
-                                                effectStyle = layer.effectStyle.copy(
-                                                    accent = layer.effectStyle.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
+                                        layers = StudioViewModel.mapLayerRecursive(document.layers, selectedLayer.id) { target ->
+                                            StudioViewModel.mapLeafLayersWithinTarget(target) { layer ->
+                                                layer.withFilterStyle(
+                                                    effectStyle = layer.effectStyle.copy(
+                                                        accent = layer.effectStyle.accent.overlayEffectFrom(activeDraftForSelection, activePreviewMode)
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
                                     )
                                 } else {

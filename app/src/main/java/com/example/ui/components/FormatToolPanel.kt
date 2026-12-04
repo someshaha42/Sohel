@@ -34,6 +34,7 @@ import com.example.model.EditorLayer
 import com.example.model.TextAlignOption
 import com.example.model.TextCaseMode
 import com.example.model.TextLayer
+import com.example.ui.StudioViewModel
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
@@ -44,7 +45,7 @@ fun FormatToolPanel(
     onUpdateTextLayer: ((TextLayer) -> TextLayer) -> Unit,
     onApplyTextCase: (TextCaseMode) -> Unit
 ) {
-    val textLayer = selectedLayer as? TextLayer
+    val textLayer = StudioViewModel.representativeTextLayer(selectedLayer)
     if (textLayer == null) {
         Box(
             modifier = Modifier

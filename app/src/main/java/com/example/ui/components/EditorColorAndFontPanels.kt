@@ -68,6 +68,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import com.example.ui.StudioViewModel
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -636,15 +637,26 @@ fun ColorToolPanel(
             return
         }
 
-        val currentLayerColor: Long? = when (selectedLayer) {
-            is TextLayer -> selectedLayer.colorArgb
-            is ImageLayer -> selectedLayer.tintColorArgb
-            is GroupLayer -> null
+        val repText = if (selectedLayer is GroupLayer && StudioViewModel.isTextGroupLayer(selectedLayer)) {
+            StudioViewModel.representativeTextLayer(selectedLayer)
+        } else null
+        val repImage = if (selectedLayer is GroupLayer && StudioViewModel.isPhotoGroupLayer(selectedLayer)) {
+            StudioViewModel.representativeImageLayer(selectedLayer)
+        } else null
+        val actsAsImageTint = selectedLayer is ImageLayer || repImage != null
+        val currentLayerColor: Long? = when {
+            selectedLayer is TextLayer -> selectedLayer.colorArgb
+            selectedLayer is ImageLayer -> selectedLayer.tintColorArgb
+            repImage != null -> repImage.tintColorArgb
+            repText != null -> repText.colorArgb
+            else -> null
         }
-        val isDefaultState = when (selectedLayer) {
-            is ImageLayer -> selectedLayer.tintColorArgb == null
-            is TextLayer -> selectedLayer.colorArgb == 0xFFFFFFFFL
-            is GroupLayer -> true
+        val isDefaultState = when {
+            selectedLayer is ImageLayer -> selectedLayer.tintColorArgb == null
+            selectedLayer is TextLayer -> selectedLayer.colorArgb == 0xFFFFFFFFL
+            repImage != null -> repImage.tintColorArgb == null
+            repText != null -> repText.colorArgb == 0xFFFFFFFFL
+            else -> true
         }
 
         val effectiveSeedColorInt = (currentLayerColor ?: 0xFFFF4D4FL).toInt()
@@ -658,7 +670,7 @@ fun ColorToolPanel(
         var valueBrightness by remember(selectedLayer.id) { mutableFloatStateOf(initialHsv[2].coerceAtLeast(0.15f)) }
         var alphaFraction by remember(selectedLayer.id) {
             mutableFloatStateOf(
-                if (selectedLayer is ImageLayer && selectedLayer.tintColorArgb == null) 0.65f
+                if (actsAsImageTint && currentLayerColor == null) 0.65f
                 else (AndroidColor.alpha(effectiveSeedColorInt) / 255f).coerceIn(0f, 1f)
             )
         }
@@ -774,7 +786,7 @@ fun ColorToolPanel(
             // 4. Direct Color Swatches
             items(EXTENDED_PALETTE_SWATCHES) { baseArgb ->
                 val baseRgb = baseArgb.toInt()
-                val currentAlphaInt = (alphaFraction.coerceAtLeast(if (isDefaultState && selectedLayer is ImageLayer) 0.65f else alphaFraction) * 255f)
+                val currentAlphaInt = (alphaFraction.coerceAtLeast(if (isDefaultState && actsAsImageTint) 0.65f else alphaFraction) * 255f)
                     .roundToInt().coerceIn(0, 255)
                 val appliedArgb = ((currentAlphaInt.toLong() and 0xFFL) shl 24) or (baseArgb and 0x00FFFFFFL)
                 val isSelected = currentLayerColor != null && ((currentLayerColor and 0x00FFFFFFL) == (baseArgb and 0x00FFFFFFL))
@@ -794,7 +806,7 @@ fun ColorToolPanel(
                             hue = hsv[0]
                             sat = hsv[1]
                             valueBrightness = hsv[2]
-                            if (selectedLayer is ImageLayer && isDefaultState) {
+                            if (actsAsImageTint && isDefaultState) {
                                 alphaFraction = 0.65f
                             } else if (alphaFraction <= 0.02f) {
                                 alphaFraction = 1f
@@ -1122,7 +1134,7 @@ fun TextureToolPanel(
             .testTag("texture_tool_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (selectedLayer == null || selectedLayer is GroupLayer) {
+        if (selectedLayer == null || StudioViewModel.collectLeafLayers(selectedLayer).isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1138,7 +1150,7 @@ fun TextureToolPanel(
             return
         }
 
-        val fillStyle = selectedLayer.fillStyle
+        val fillStyle = StudioViewModel.representativeFillStyle(selectedLayer)
         val hasTexture = !fillStyle.fillMediaUri.isNullOrBlank()
         val textureBmp = fillStyle.fillMediaUri?.let { imageBitmaps[it] }
 

@@ -260,7 +260,7 @@ fun EditorCanvasViewport(
                                             val safeW = canvasBoxWpx.coerceAtLeast(1f)
                                             val safeH = canvasBoxHpx.coerceAtLeast(1f)
                                             val locks = liveLocks
-                                            if (liveEditingFillMedia && !targetLayer.fillStyle.fillMediaUri.isNullOrBlank()) {
+                                            if (liveEditingFillMedia && hasActiveTextureRecursive(targetLayer)) {
                                                 val pan = event.calculatePan()
                                                 val rot = event.calculateRotation()
                                                 if (zoom != 1f || rot != 0f || pan != Offset.Zero) {
@@ -298,10 +298,11 @@ fun EditorCanvasViewport(
                                 }
                             }
                         }
-                        // Main-pass: quick-tap empty canvas dismisses selection, or drags active fill-media texture (canvas position stays permanently locked)
+                        // Main-pass: quick-tap empty canvas dismisses selection; 1-finger drag when selected acts as trackpad (strictly axis-locked cardinal move) or pans active fill-media texture
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             val safeDensity = viewportDensity.coerceAtLeast(1f)
-                            val initialDragSlopPx = (6f * safeDensity).coerceAtLeast(4f)
+                            val initialDragSlopPx = (6f * safeDensity).coerceAtLeast(5f)
+                            val axisSwitchThresholdPx = (10f * safeDensity).coerceAtLeast(8f)
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
                                 val activeId = down.id
@@ -311,6 +312,27 @@ fun EditorCanvasViewport(
                                 var childConsumedOrMulti = down.isConsumed
                                 var releasedChange: PointerInputChange? = null
                                 var gestureStarted = false
+                                var trackpadMode = false
+                                var lockedAxis = DragAxis.NONE
+                                var trackpadAxisSwitchPx = 0f
+
+                                fun dispatchTrackpadMove(dxScreen: Float, dyScreen: Float) {
+                                    val curTargetId = liveSelectedId ?: return
+                                    val curTarget = liveSelectedLayer ?: return
+                                    if (curTarget.locked || liveLocks.positionLocked) return
+                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
+                                    val safeW = canvasBoxWpx.coerceAtLeast(1f)
+                                    val safeH = canvasBoxHpx.coerceAtLeast(1f)
+                                    onTransformLayer(
+                                        curTargetId,
+                                        (dxScreen / safeCanvasZ) / safeW,
+                                        (dyScreen / safeCanvasZ) / safeH,
+                                        1f,
+                                        0f,
+                                        1f,
+                                        1f
+                                    )
+                                }
 
                                 try {
                                     while (true) {
@@ -347,7 +369,13 @@ fun EditorCanvasViewport(
                                             targetLayer != null &&
                                             !targetLayer.locked &&
                                             liveEditingFillMedia &&
-                                            targetLayer.fillStyle.hasActiveTexture() &&
+                                            hasActiveTextureRecursive(targetLayer) &&
+                                            !liveLocks.positionLocked
+                                        val isViewportTrackpadMove = allowViewportTransform &&
+                                            targetId != null &&
+                                            targetLayer != null &&
+                                            !targetLayer.locked &&
+                                            !liveEditingFillMedia &&
                                             !liveLocks.positionLocked
 
                                         if (!pastDragSlop) {
@@ -360,6 +388,7 @@ fun EditorCanvasViewport(
                                                 pastDragSlop = true
                                                 if (isViewportTexturePan) {
                                                     gestureStarted = true
+                                                    trackpadMode = false
                                                     onBeginTransformTransaction()
                                                     val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
                                                         .coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
@@ -371,13 +400,26 @@ fun EditorCanvasViewport(
                                                         0f
                                                     )
                                                     active.consume()
+                                                } else if (isViewportTrackpadMove) {
+                                                    gestureStarted = true
+                                                    trackpadMode = true
+                                                    onBeginTransformTransaction()
+                                                    if (abs(totalPan.x) >= abs(totalPan.y)) {
+                                                        lockedAxis = DragAxis.HORIZONTAL
+                                                        dispatchTrackpadMove(totalPan.x, 0f)
+                                                    } else {
+                                                        lockedAxis = DragAxis.VERTICAL
+                                                        dispatchTrackpadMove(0f, totalPan.y)
+                                                    }
+                                                    trackpadAxisSwitchPx = 0f
+                                                    active.consume()
                                                 }
                                             }
                                         } else {
                                             if (totalPan.getDistance() >= viewConfiguration.touchSlop) {
                                                 pastTapSlop = true
                                             }
-                                            if (gestureStarted && isViewportTexturePan) {
+                                            if (gestureStarted && !trackpadMode && isViewportTexturePan) {
                                                 active.consume()
                                                 val span = min(canvasBoxWpx.coerceAtLeast(1f), canvasBoxHpx.coerceAtLeast(1f))
                                                     .coerceAtLeast(48f) * targetLayer.scale.coerceAtLeast(0.2f)
@@ -388,6 +430,45 @@ fun EditorCanvasViewport(
                                                     1f,
                                                     0f
                                                 )
+                                            } else if (gestureStarted && trackpadMode && isViewportTrackpadMove) {
+                                                active.consume()
+                                                when (lockedAxis) {
+                                                    DragAxis.HORIZONTAL -> {
+                                                        if (abs(delta.y) > abs(delta.x) * 1.15f && abs(delta.y) > 0.35f) {
+                                                            trackpadAxisSwitchPx += delta.y
+                                                            if (abs(trackpadAxisSwitchPx) >= axisSwitchThresholdPx) {
+                                                                lockedAxis = DragAxis.VERTICAL
+                                                                dispatchTrackpadMove(0f, trackpadAxisSwitchPx)
+                                                                trackpadAxisSwitchPx = 0f
+                                                            }
+                                                        } else {
+                                                            if (abs(delta.x) > abs(delta.y) * 1.15f) {
+                                                                trackpadAxisSwitchPx = 0f
+                                                            }
+                                                            if (delta.x != 0f) {
+                                                                dispatchTrackpadMove(delta.x, 0f)
+                                                            }
+                                                        }
+                                                    }
+                                                    DragAxis.VERTICAL -> {
+                                                        if (abs(delta.x) > abs(delta.y) * 1.15f && abs(delta.x) > 0.35f) {
+                                                            trackpadAxisSwitchPx += delta.x
+                                                            if (abs(trackpadAxisSwitchPx) >= axisSwitchThresholdPx) {
+                                                                lockedAxis = DragAxis.HORIZONTAL
+                                                                dispatchTrackpadMove(trackpadAxisSwitchPx, 0f)
+                                                                trackpadAxisSwitchPx = 0f
+                                                            }
+                                                        } else {
+                                                            if (abs(delta.y) > abs(delta.x) * 1.15f) {
+                                                                trackpadAxisSwitchPx = 0f
+                                                            }
+                                                            if (delta.y != 0f) {
+                                                                dispatchTrackpadMove(0f, delta.y)
+                                                            }
+                                                        }
+                                                    }
+                                                    DragAxis.NONE -> Unit
+                                                }
                                             }
                                         }
                                     }
@@ -700,8 +781,8 @@ private fun RenderCanvasLayerNode(
     val isFillMediaEditActive = !isPreviewMirror &&
         isEditingFillMedia &&
         isPrimarySelected &&
-        parentGroup == null &&
-        !interactiveTarget.fillStyle.fillMediaUri.isNullOrBlank()
+        (parentGroup == null || !parentGroup.isExpanded) &&
+        hasActiveTextureRecursive(interactiveTarget)
     val showDots = (isPrimarySelected || isMultiSelected) &&
         !isBeingCropped &&
         !isFillMediaEditActive
@@ -765,7 +846,6 @@ private fun RenderCanvasLayerNode(
                             Offset(dxCanvasPx * safeCanvasZ, dyCanvasPx * safeCanvasZ)
                         },
                         onGestureStart = {
-                            onSelectLayer(interactiveTargetId)
                             onBeginTransformTransaction()
                         },
                         onGestureEnd = { onEndTransformTransaction() },
@@ -898,7 +978,6 @@ private fun RenderCanvasLayerNode(
                             density = density,
                             screenDeltaConverter = { it },
                             onGestureStart = {
-                                onSelectLayer(interactiveTargetId)
                                 onBeginTransformTransaction()
                             },
                             onGestureEnd = { onEndTransformTransaction() },
@@ -2722,7 +2801,7 @@ private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
     onTwoFingerZoom: (zoomFactor: Float) -> Unit
 ) {
     val safeDensity = density.coerceAtLeast(1f)
-    val initialSlopScreenPx = (6f * safeDensity).coerceAtLeast(4f)
+    val initialSlopScreenPx = (4f * safeDensity).coerceAtLeast(3f)
     val axisSwitchThresholdPx = (10f * safeDensity).coerceAtLeast(8f)
 
     awaitEachGesture {
@@ -2957,3 +3036,9 @@ private suspend fun PointerInputScope.detectScaleAwareTransformGestures(
         }
     }
 }
+
+private fun hasActiveTextureRecursive(layer: EditorLayer): Boolean {
+    return layer.fillStyle.hasActiveTexture() ||
+        (layer is GroupLayer && layer.children.any { hasActiveTextureRecursive(it) })
+}
+

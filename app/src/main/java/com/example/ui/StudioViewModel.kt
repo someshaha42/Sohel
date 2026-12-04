@@ -424,7 +424,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isEditingFillMedia.value = when (nextTab) {
             ToolDrawerTab.TEXTURE -> selected != null &&
                 !isLayerOrAncestorLocked(_document.value.layers, selected.id) &&
-                selected.fillStyle.hasActiveTexture()
+                hasActiveTextureRecursive(selected)
             ToolDrawerTab.FILTER -> _isEditingFillMedia.value
             else -> false
         }
@@ -433,7 +433,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _activeOutlineDetailMode.value = null
         }
         if (nextTab == ToolDrawerTab.NONE) {
-            if (selected !is TextLayer) {
+            if (!isTextToolCompatible(selected)) {
                 _draftText.value = ""
                 lastAppliedCaseMode = null
             }
@@ -446,7 +446,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _activeOutlineDetailMode.value = null
         _activeToolDrawer.value = ToolDrawerTab.NONE
         val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
-        if (selected !is TextLayer) {
+        if (!isTextToolCompatible(selected)) {
             _draftText.value = ""
             lastAppliedCaseMode = null
         }
@@ -1015,12 +1015,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             selectionOrder = listOf(layerId)
         )
         val layer = findLayerRecursive(_document.value.layers, layerId)
-        if (layer !is TextLayer && _activeToolDrawer.value == ToolDrawerTab.FORMAT) {
+        if (!isTextToolCompatible(layer) && _activeToolDrawer.value == ToolDrawerTab.FORMAT) {
             _activeToolDrawer.value = ToolDrawerTab.NONE
         }
-        if (layer is TextLayer) {
-            fontRepository.selectFont(layer.fontId)
-            _draftTextStyle.value = layer
+        representativeTextLayer(layer)?.let { repText ->
+            fontRepository.selectFont(repText.fontId)
+            _draftTextStyle.value = repText
         }
     }
 
@@ -1033,8 +1033,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (!_isMultiSelectMode.value) {
             val incompatibleWithOpenTab = when (currentTab) {
-                ToolDrawerTab.TEXT, ToolDrawerTab.FONT -> targetLayer !is TextLayer
-                ToolDrawerTab.ADJUST -> targetLayer !is ImageLayer
+                ToolDrawerTab.TEXT, ToolDrawerTab.FONT -> !isTextToolCompatible(targetLayer)
+                ToolDrawerTab.ADJUST -> !isPhotoToolCompatible(targetLayer)
                 else -> false
             }
             if (incompatibleWithOpenTab) {
@@ -1271,7 +1271,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmTextBox() {
         val current = _document.value
         val selected = findLayerRecursive(current.layers, current.selectedLayerId)
-        if (selected is TextLayer) {
+        if (isTextToolCompatible(selected)) {
             saveProjectToHistory(silent = true)
             _isInlineTextEditing.value = false
             _activeToolDrawer.value = ToolDrawerTab.NONE
@@ -1338,17 +1338,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun updateSelectedTextLayer(transform: (TextLayer) -> TextLayer) {
         val selId = _document.value.selectedLayerId
         val existing = findLayerRecursive(_document.value.layers, selId)
-        if (selId == null || existing !is TextLayer) {
+        if (selId == null || !isTextToolCompatible(existing)) {
             updateDraftStyle(transform)
             return
         }
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                    if (layer is TextLayer) {
-                        val updated = transform(layer)
-                        updated.copy(name = updated.text.take(14).ifBlank { "Text" })
-                    } else layer
+                layers = mapLayerRecursive(doc.layers, selId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        if (layer is TextLayer && !layer.locked) {
+                            val updated = transform(layer)
+                            updated.copy(name = updated.text.take(14).ifBlank { "Text" })
+                        } else layer
+                    }
                 }
             )
         }
@@ -1357,17 +1359,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun updateSelectedTextLayerTransient(transform: (TextLayer) -> TextLayer) {
         val selId = _document.value.selectedLayerId
         val existing = findLayerRecursive(_document.value.layers, selId)
-        if (selId == null || existing !is TextLayer) {
+        if (selId == null || !isTextToolCompatible(existing)) {
             updateDraftStyle(transform)
             return
         }
         beginTransformTransaction()
         _document.value = _document.value.copy(
-            layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                if (layer is TextLayer) {
-                    val updated = transform(layer)
-                    updated.copy(name = updated.text.take(14).ifBlank { "Text" })
-                } else layer
+            layers = mapLayerRecursive(_document.value.layers, selId) { target ->
+                mapLeafLayersWithinTarget(target) { layer ->
+                    if (layer is TextLayer && !layer.locked) {
+                        val updated = transform(layer)
+                        updated.copy(name = updated.text.take(14).ifBlank { "Text" })
+                    } else layer
+                }
             }
         )
     }
@@ -1406,18 +1410,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         val selId = _document.value.selectedLayerId
         val selected = findLayerRecursive(_document.value.layers, selId)
-        if (selected is TextLayer && selId != null) {
-            val transformed = TextCaseTransformer.apply(selected.text, nextMode)
+        if (isTextToolCompatible(selected) && selId != null) {
             commitChange { doc ->
                 doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        if (layer is TextLayer) {
-                            layer.copy(
-                                text = transformed,
-                                name = transformed.take(14).ifBlank { "Text" },
-                                textCaseMode = nextMode
-                            )
-                        } else layer
+                    layers = mapLayerRecursive(doc.layers, selId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            if (layer is TextLayer && !layer.locked) {
+                                val transformed = TextCaseTransformer.apply(layer.text, nextMode)
+                                layer.copy(
+                                    text = transformed,
+                                    name = transformed.take(14).ifBlank { "Text" },
+                                    textCaseMode = nextMode
+                                )
+                            } else layer
+                        }
                     }
                 )
             }
@@ -1430,32 +1436,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun applyTextCaseMode(mode: TextCaseMode) {
         val selId = _document.value.selectedLayerId ?: return
         val selected = findLayerRecursive(_document.value.layers, selId)
-        if (selected is TextLayer) {
-            val togglingOff = selected.textCaseMode == mode
+        val repText = representativeTextLayer(selected) ?: return
+        if (isTextToolCompatible(selected)) {
+            val togglingOff = repText.textCaseMode == mode
             lastAppliedCaseMode = if (togglingOff) null else mode
             commitChange { doc ->
                 doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        if (layer is TextLayer && !layer.locked) {
-                            if (togglingOff) {
-                                val restored = layer.preCaseText ?: layer.text
-                                layer.copy(
-                                    text = restored,
-                                    name = restored.take(14).ifBlank { "Text" },
-                                    textCaseMode = null,
-                                    preCaseText = null
-                                )
-                            } else {
-                                val baseText = layer.preCaseText ?: layer.text
-                                val transformed = TextCaseTransformer.apply(baseText, mode)
-                                layer.copy(
-                                    text = transformed,
-                                    name = transformed.take(14).ifBlank { "Text" },
-                                    textCaseMode = mode,
-                                    preCaseText = baseText
-                                )
-                            }
-                        } else layer
+                    layers = mapLayerRecursive(doc.layers, selId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            if (layer is TextLayer && !layer.locked) {
+                                if (togglingOff) {
+                                    val restored = layer.preCaseText ?: layer.text
+                                    layer.copy(
+                                        text = restored,
+                                        name = restored.take(14).ifBlank { "Text" },
+                                        textCaseMode = null,
+                                        preCaseText = null
+                                    )
+                                } else {
+                                    val baseText = layer.preCaseText ?: layer.text
+                                    val transformed = TextCaseTransformer.apply(baseText, mode)
+                                    layer.copy(
+                                        text = transformed,
+                                        name = transformed.take(14).ifBlank { "Text" },
+                                        textCaseMode = mode,
+                                        preCaseText = baseText
+                                    )
+                                }
+                            } else layer
+                        }
                     }
                 )
             }
@@ -1476,7 +1485,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleSpacingEnabled(enabled: Boolean? = null) {
         val selId = _document.value.selectedLayerId
         val selected = findLayerRecursive(_document.value.layers, selId)
-        if (selId == null || selected !is TextLayer) {
+        if (selId == null || !isTextToolCompatible(selected)) {
             updateDraftStyle { it.copy(spacingEnabled = enabled ?: !it.spacingEnabled) }
             return
         }
@@ -1488,7 +1497,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun resetSelectedSpacing() {
         val selId = _document.value.selectedLayerId
         val selected = findLayerRecursive(_document.value.layers, selId)
-        if (selId == null || selected !is TextLayer) {
+        if (selId == null || !isTextToolCompatible(selected)) {
             updateDraftStyle {
                 it.copy(letterSpacing = 0f, wordSpacing = 0f, spacingEnabled = true)
             }
@@ -1501,8 +1510,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun ensureImageLayerSelectedForAdjust(): ImageLayer? {
         val doc = _document.value
-        val current = findLayerRecursive(doc.layers, doc.selectedLayerId) as? ImageLayer
-        if (current != null) return current
+        val selected = findLayerRecursive(doc.layers, doc.selectedLayerId)
+        if (selected is ImageLayer) return selected
+        if (isPhotoGroupLayer(selected)) {
+            return representativeImageLayer(selected)
+        }
         val lastPhoto = collectImageLayers(doc.layers).lastOrNull()
         if (lastPhoto != null) {
             _document.value = doc.copy(
@@ -1514,25 +1526,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateSelectedImageAdjustments(transform: (ImageAdjustments) -> ImageAdjustments) {
-        val target = ensureImageLayerSelectedForAdjust() ?: return
+        val doc = _document.value
+        val selected = findLayerRecursive(doc.layers, doc.selectedLayerId)
+        val targetId = if (isPhotoGroupLayer(selected) && selected != null) {
+            selected.id
+        } else {
+            ensureImageLayerSelectedForAdjust()?.id ?: return
+        }
         beginTransformTransaction()
         _document.value = _document.value.copy(
-            layers = mapLayerRecursive(_document.value.layers, target.id) { layer ->
-                if (layer is ImageLayer) {
-                    layer.copy(adjustments = transform(layer.adjustments))
-                } else layer
+            layers = mapLayerRecursive(_document.value.layers, targetId) { target ->
+                mapLeafLayersWithinTarget(target) { layer ->
+                    if (layer is ImageLayer && !layer.locked) {
+                        layer.copy(adjustments = transform(layer.adjustments))
+                    } else layer
+                }
             }
         )
     }
 
     fun resetSelectedImageAdjustments() {
-        val target = ensureImageLayerSelectedForAdjust() ?: return
-        commitChange { doc ->
-            doc.copy(
-                layers = mapLayerRecursive(doc.layers, target.id) { layer ->
-                    if (layer is ImageLayer) {
-                        layer.copy(adjustments = ImageAdjustments())
-                    } else layer
+        val doc = _document.value
+        val selected = findLayerRecursive(doc.layers, doc.selectedLayerId)
+        val targetId = if (isPhotoGroupLayer(selected) && selected != null) {
+            selected.id
+        } else {
+            ensureImageLayerSelectedForAdjust()?.id ?: return
+        }
+        commitChange { current ->
+            current.copy(
+                layers = mapLayerRecursive(current.layers, targetId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        if (layer is ImageLayer && !layer.locked) {
+                            layer.copy(adjustments = ImageAdjustments())
+                        } else layer
+                    }
                 }
             )
         }
@@ -1669,11 +1697,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         layerId: String,
         colorArgb: Long?
     ): List<EditorLayer> {
-        return mapLayerRecursive(layers, layerId) { layer ->
-            when (layer) {
-                is TextLayer -> layer.copy(colorArgb = colorArgb ?: 0xFFFFFFFFL)
-                is ImageLayer -> layer.copy(tintColorArgb = colorArgb)
-                is GroupLayer -> layer
+        return mapLayerRecursive(layers, layerId) { target ->
+            mapLeafLayersWithinTarget(target) { layer ->
+                when (layer) {
+                    is TextLayer -> layer.copy(colorArgb = colorArgb ?: 0xFFFFFFFFL)
+                    is ImageLayer -> layer.copy(tintColorArgb = colorArgb)
+                    is GroupLayer -> layer
+                }
             }
         }
     }
@@ -1683,11 +1713,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _draftTextStyle.value = _draftTextStyle.value.copy(fontId = fontId)
         val selId = _document.value.selectedLayerId
         val selected = findLayerRecursive(_document.value.layers, selId)
-        if (selected is TextLayer && selId != null) {
+        if (isTextToolCompatible(selected) && selId != null) {
             commitChange { doc ->
                 doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        if (layer is TextLayer) layer.copy(fontId = fontId) else layer
+                    layers = mapLayerRecursive(doc.layers, selId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            if (layer is TextLayer && !layer.locked) layer.copy(fontId = fontId) else layer
+                        }
                     }
                 )
             }
@@ -1966,15 +1998,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (transient) {
             beginTransformTransaction()
             _document.value = _document.value.copy(
-                layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                    layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
+                layers = mapLayerRecursive(_document.value.layers, selId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
+                    }
                 }
             )
         } else {
             commitChange { doc ->
                 doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
+                    layers = mapLayerRecursive(doc.layers, selId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            layer.withFilterStyle(effectStyle = transform(layer.effectStyle))
+                        }
                     }
                 )
             }
@@ -1995,7 +2031,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         val canon = canonicalOutlineMode(mode)
         if (canon == LayerAccentMode.NONE) return
-        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
+        val baseAccent = _outlineDraftAccents.value[layerId] ?: representativeAccentStyle(currentLayer)
         val isFirstOutlineOpen = canon == LayerAccentMode.OUTLINE && canon !in baseAccent.configuredEffects
         var nextDraft = baseAccent.openEffectTab(canon) { initBase ->
             initializeDefaults(initBase, canon)
@@ -2004,9 +2040,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (nextDraft.outlineWidth <= 0.05f) {
                 nextDraft = nextDraft.copy(outlineWidth = 6f)
             }
+            val repText = representativeTextLayer(currentLayer)
             if (isFirstOutlineOpen &&
-                currentLayer is TextLayer &&
-                (currentLayer.colorArgb and 0xFFFFFFL) == 0L &&
+                repText != null &&
+                (repText.colorArgb and 0xFFFFFFL) == 0L &&
                 (nextDraft.accentColorArgb and 0xFFFFFFL) == 0L
             ) {
                 nextDraft = nextDraft.copy(accentColorArgb = 0xFFFFFFFFL)
@@ -2024,22 +2061,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         val canon = canonicalOutlineMode(mode)
         if (canon == LayerAccentMode.NONE) return
-        val baseDraft = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
+        val currentAccent = representativeAccentStyle(currentLayer)
+        val baseDraft = _outlineDraftAccents.value[layerId] ?: currentAccent
         val nextEnabled = !baseDraft.isEffectActive(canon)
         var updatedDraft = baseDraft.withEffectEnabled(canon, nextEnabled).copy(mode = canon)
         if (nextEnabled && canon == LayerAccentMode.OUTLINE && updatedDraft.outlineWidth <= 0.05f) {
             updatedDraft = updatedDraft.copy(outlineWidth = 6f)
         }
         _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to updatedDraft)
-        if (!nextEnabled && currentLayer.effectStyle.accent.isEffectActive(canon)) {
+        if (!nextEnabled && currentAccent.isEffectActive(canon)) {
             commitChange { doc ->
                 doc.copy(
-                    layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                        layer.withFilterStyle(
-                            effectStyle = layer.effectStyle.copy(
-                                accent = layer.effectStyle.accent.withEffectEnabled(canon, false)
+                    layers = mapLayerRecursive(doc.layers, layerId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            layer.withFilterStyle(
+                                effectStyle = layer.effectStyle.copy(
+                                    accent = layer.effectStyle.accent.withEffectEnabled(canon, false)
+                                )
                             )
-                        )
+                        }
                     }
                 )
             }
@@ -2049,14 +2089,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun applyOutlineDraftEffect(layerId: String, mode: LayerAccentMode) {
         val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         val canon = canonicalOutlineMode(mode)
-        val draft = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
-        val appliedAccent = currentLayer.effectStyle.accent.overlayEffectFrom(draft, canon)
+        val draft = _outlineDraftAccents.value[layerId] ?: representativeAccentStyle(currentLayer)
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    layer.withFilterStyle(
-                        effectStyle = layer.effectStyle.copy(accent = appliedAccent)
-                    )
+                layers = mapLayerRecursive(doc.layers, layerId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(
+                            effectStyle = layer.effectStyle.copy(
+                                accent = layer.effectStyle.accent.overlayEffectFrom(draft, canon)
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -2069,7 +2112,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         transform: (LayerAccentStyle) -> LayerAccentStyle
     ) {
         val currentLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
-        val baseAccent = _outlineDraftAccents.value[layerId] ?: currentLayer.effectStyle.accent
+        val baseAccent = _outlineDraftAccents.value[layerId] ?: representativeAccentStyle(currentLayer)
         val nextAccent = transform(baseAccent)
         _outlineDraftAccents.value = _outlineDraftAccents.value + (layerId to nextAccent)
     }
@@ -2081,8 +2124,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val draft = overrideAccent ?: _outlineDraftAccents.value[layerId] ?: return
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    layer.withFilterStyle(effectStyle = layer.effectStyle.copy(accent = draft))
+                layers = mapLayerRecursive(doc.layers, layerId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(effectStyle = layer.effectStyle.copy(accent = draft))
+                    }
                 }
             )
         }
@@ -2095,15 +2140,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (transient) {
             beginTransformTransaction()
             _document.value = _document.value.copy(
-                layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                    layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillColorArgb = colorArgb))
+                layers = mapLayerRecursive(_document.value.layers, selId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillColorArgb = colorArgb))
+                    }
                 }
             )
         } else {
             commitChange { doc ->
                 doc.copy(
-                    layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                        layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillColorArgb = colorArgb))
+                    layers = mapLayerRecursive(doc.layers, selId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillColorArgb = colorArgb))
+                        }
                     }
                 )
             }
@@ -2116,7 +2165,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isEditingFillMedia.value = editing &&
             selected != null &&
             !isLayerOrAncestorLocked(_document.value.layers, selected.id) &&
-            selected.fillStyle.hasActiveTexture()
+            hasActiveTextureRecursive(selected)
     }
 
     fun applyFillMediaFromUri(uri: Uri) {
@@ -2136,18 +2185,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             commitChange { current ->
                 current.copy(
-                    layers = mapLayerRecursive(current.layers, selId) { layer ->
-                        layer.withFilterStyle(
-                            fillStyle = layer.fillStyle.copy(
-                                fillMediaUri = meta.uriString,
-                                fillMediaOffsetX = 0f,
-                                fillMediaOffsetY = 0f,
-                                fillMediaScale = 1f,
-                                fillMediaRotationDeg = 0f,
-                                fillMediaEnabled = true,
-                                fillMediaOpacity = 1f
+                    layers = mapLayerRecursive(current.layers, selId) { target ->
+                        mapLeafLayersWithinTarget(target) { layer ->
+                            layer.withFilterStyle(
+                                fillStyle = layer.fillStyle.copy(
+                                    fillMediaUri = meta.uriString,
+                                    fillMediaOffsetX = 0f,
+                                    fillMediaOffsetY = 0f,
+                                    fillMediaScale = 1f,
+                                    fillMediaRotationDeg = 0f,
+                                    fillMediaEnabled = true,
+                                    fillMediaOpacity = 1f
+                                )
                             )
-                        )
+                        }
                     }
                 )
             }
@@ -2161,18 +2212,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isEditingFillMedia.value = false
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                    layer.withFilterStyle(
-                        fillStyle = layer.fillStyle.copy(
-                            fillMediaUri = null,
-                            fillMediaOffsetX = 0f,
-                            fillMediaOffsetY = 0f,
-                            fillMediaScale = 1f,
-                            fillMediaRotationDeg = 0f,
-                            fillMediaEnabled = true,
-                            fillMediaOpacity = 1f
+                layers = mapLayerRecursive(doc.layers, selId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(
+                            fillStyle = layer.fillStyle.copy(
+                                fillMediaUri = null,
+                                fillMediaOffsetX = 0f,
+                                fillMediaOffsetY = 0f,
+                                fillMediaScale = 1f,
+                                fillMediaRotationDeg = 0f,
+                                fillMediaEnabled = true,
+                                fillMediaOpacity = 1f
+                            )
                         )
-                    )
+                    }
                 }
             )
         }
@@ -2182,8 +2235,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         beginTransformTransaction()
         _document.value = _document.value.copy(
-            layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                layer.withFilterStyle(fillStyle = transform(layer.fillStyle))
+            layers = mapLayerRecursive(_document.value.layers, selId) { target ->
+                mapLeafLayersWithinTarget(target) { layer ->
+                    layer.withFilterStyle(fillStyle = transform(layer.fillStyle))
+                }
             }
         )
     }
@@ -2191,12 +2246,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleSelectedLayerTextureEnabled() {
         val selId = _document.value.selectedLayerId ?: return
         val target = findLayerRecursive(_document.value.layers, selId) ?: return
-        if (target.fillStyle.fillMediaUri.isNullOrBlank()) return
-        val nextEnabled = !target.fillStyle.fillMediaEnabled
+        val repFill = representativeFillStyle(target)
+        if (repFill.fillMediaUri.isNullOrBlank()) return
+        val nextEnabled = !repFill.fillMediaEnabled
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                    layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillMediaEnabled = nextEnabled))
+                layers = mapLayerRecursive(doc.layers, selId) { layerTarget ->
+                    mapLeafLayersWithinTarget(layerTarget) { layer ->
+                        layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillMediaEnabled = nextEnabled))
+                    }
                 }
             )
         }
@@ -2208,17 +2266,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         endTransformTransaction()
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, selId) { layer ->
-                    layer.withFilterStyle(
-                        fillStyle = layer.fillStyle.copy(
-                            fillMediaOffsetX = 0f,
-                            fillMediaOffsetY = 0f,
-                            fillMediaScale = 1f,
-                            fillMediaRotationDeg = 0f,
-                            fillMediaOpacity = 1f,
-                            fillMediaEnabled = true
+                layers = mapLayerRecursive(doc.layers, selId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(
+                            fillStyle = layer.fillStyle.copy(
+                                fillMediaOffsetX = 0f,
+                                fillMediaOffsetY = 0f,
+                                fillMediaScale = 1f,
+                                fillMediaRotationDeg = 0f,
+                                fillMediaOpacity = 1f,
+                                fillMediaEnabled = true
+                            )
                         )
-                    )
+                    }
                 }
             )
         }
@@ -2235,17 +2295,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val target = findLayerRecursive(_document.value.layers, layerId)
         _isEditingFillMedia.value = target != null &&
             !isLayerOrAncestorLocked(_document.value.layers, layerId) &&
-            target.fillStyle.hasActiveTexture()
+            hasActiveTextureRecursive(target)
     }
 
     fun toggleTextureEnabledForLayer(layerId: String) {
         val target = findLayerRecursive(_document.value.layers, layerId) ?: return
-        if (target.fillStyle.fillMediaUri.isNullOrBlank()) return
-        val nextEnabled = !target.fillStyle.fillMediaEnabled
+        val repFill = representativeFillStyle(target)
+        if (repFill.fillMediaUri.isNullOrBlank()) return
+        val nextEnabled = !repFill.fillMediaEnabled
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillMediaEnabled = nextEnabled))
+                layers = mapLayerRecursive(doc.layers, layerId) { layerTarget ->
+                    mapLeafLayersWithinTarget(layerTarget) { layer ->
+                        layer.withFilterStyle(fillStyle = layer.fillStyle.copy(fillMediaEnabled = nextEnabled))
+                    }
                 }
             )
         }
@@ -2262,18 +2325,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         commitChange { doc ->
             doc.copy(
-                layers = mapLayerRecursive(doc.layers, layerId) { layer ->
-                    layer.withFilterStyle(
-                        fillStyle = layer.fillStyle.copy(
-                            fillMediaUri = null,
-                            fillMediaOffsetX = 0f,
-                            fillMediaOffsetY = 0f,
-                            fillMediaScale = 1f,
-                            fillMediaRotationDeg = 0f,
-                            fillMediaEnabled = true,
-                            fillMediaOpacity = 1f
+                layers = mapLayerRecursive(doc.layers, layerId) { target ->
+                    mapLeafLayersWithinTarget(target) { layer ->
+                        layer.withFilterStyle(
+                            fillStyle = layer.fillStyle.copy(
+                                fillMediaUri = null,
+                                fillMediaOffsetX = 0f,
+                                fillMediaOffsetY = 0f,
+                                fillMediaScale = 1f,
+                                fillMediaRotationDeg = 0f,
+                                fillMediaEnabled = true,
+                                fillMediaOpacity = 1f
+                            )
                         )
-                    )
+                    }
                 }
             )
         }
@@ -2293,17 +2358,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val effRot = if (locks.rotationLocked) 0f else rotDeltaDeg
         beginTransformTransaction()
         _document.value = _document.value.copy(
-            layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                val f = layer.fillStyle
-                if (!f.hasActiveTexture()) layer
-                else layer.withFilterStyle(
-                    fillStyle = f.copy(
-                        fillMediaOffsetX = (f.fillMediaOffsetX + effDx).coerceIn(-1.5f, 1.5f),
-                        fillMediaOffsetY = (f.fillMediaOffsetY + effDy).coerceIn(-1.5f, 1.5f),
-                        fillMediaScale = (f.fillMediaScale * effScale).coerceIn(0.2f, 8f),
-                        fillMediaRotationDeg = (f.fillMediaRotationDeg + effRot) % 360f
+            layers = mapLayerRecursive(_document.value.layers, selId) { target ->
+                mapLeafLayersWithinTarget(target) { layer ->
+                    val f = layer.fillStyle
+                    if (!f.hasActiveTexture()) layer
+                    else layer.withFilterStyle(
+                        fillStyle = f.copy(
+                            fillMediaOffsetX = (f.fillMediaOffsetX + effDx).coerceIn(-1.5f, 1.5f),
+                            fillMediaOffsetY = (f.fillMediaOffsetY + effDy).coerceIn(-1.5f, 1.5f),
+                            fillMediaScale = (f.fillMediaScale * effScale).coerceIn(0.2f, 8f),
+                            fillMediaRotationDeg = (f.fillMediaRotationDeg + effRot) % 360f
+                        )
                     )
-                )
+                }
             }
         )
     }
@@ -3423,6 +3490,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             return null
+        }
+
+        fun collectLeafLayers(layer: EditorLayer?): List<EditorLayer> = when (layer) {
+            null -> emptyList()
+            is GroupLayer -> layer.children.flatMap { collectLeafLayers(it) }
+            else -> listOf(layer)
+        }
+
+        fun collectLeafTextLayers(layer: EditorLayer?): List<TextLayer> =
+            collectLeafLayers(layer).filterIsInstance<TextLayer>()
+
+        fun collectLeafImageLayers(layer: EditorLayer?): List<ImageLayer> =
+            collectLeafLayers(layer).filterIsInstance<ImageLayer>()
+
+        fun isTextGroupLayer(layer: EditorLayer?): Boolean {
+            if (layer !is GroupLayer) return false
+            val leaves = collectLeafLayers(layer)
+            return leaves.isNotEmpty() && leaves.all { it is TextLayer }
+        }
+
+        fun isPhotoGroupLayer(layer: EditorLayer?): Boolean {
+            if (layer !is GroupLayer) return false
+            return collectLeafImageLayers(layer).isNotEmpty()
+        }
+
+        fun isTextToolCompatible(layer: EditorLayer?): Boolean =
+            layer is TextLayer || isTextGroupLayer(layer)
+
+        fun isPhotoToolCompatible(layer: EditorLayer?): Boolean =
+            layer is ImageLayer || isPhotoGroupLayer(layer)
+
+        fun representativeTextLayer(layer: EditorLayer?): TextLayer? = when (layer) {
+            is TextLayer -> layer
+            is GroupLayer -> if (isTextGroupLayer(layer)) {
+                collectLeafTextLayers(layer).firstOrNull()?.copy(id = layer.id, locked = layer.locked)
+            } else null
+            else -> null
+        }
+
+        fun representativeImageLayer(layer: EditorLayer?): ImageLayer? = when (layer) {
+            is ImageLayer -> layer
+            is GroupLayer -> collectLeafImageLayers(layer).firstOrNull()?.copy(id = layer.id, locked = layer.locked)
+            else -> null
+        }
+
+        fun representativeAccentStyle(layer: EditorLayer?): LayerAccentStyle = when (layer) {
+            null -> LayerAccentStyle()
+            is GroupLayer -> collectLeafLayers(layer).firstOrNull()?.effectStyle?.accent ?: layer.effectStyle.accent
+            else -> layer.effectStyle.accent
+        }
+
+        fun representativeFillStyle(layer: EditorLayer?): LayerFillStyle = when (layer) {
+            null -> LayerFillStyle()
+            is GroupLayer -> {
+                val leaves = collectLeafLayers(layer)
+                leaves.firstOrNull { it.fillStyle.hasActiveTexture() }?.fillStyle
+                    ?: leaves.firstOrNull()?.fillStyle
+                    ?: layer.fillStyle
+            }
+            else -> layer.fillStyle
+        }
+
+        fun representativeEffectStyle(layer: EditorLayer?): LayerEffectStyle = when (layer) {
+            null -> LayerEffectStyle()
+            is GroupLayer -> collectLeafLayers(layer).firstOrNull()?.effectStyle ?: layer.effectStyle
+            else -> layer.effectStyle
+        }
+
+        fun hasActiveTextureRecursive(layer: EditorLayer?): Boolean = when (layer) {
+            null -> false
+            is GroupLayer -> layer.fillStyle.hasActiveTexture() || layer.children.any { hasActiveTextureRecursive(it) }
+            else -> layer.fillStyle.hasActiveTexture()
+        }
+
+        fun mapLeafLayersWithinTarget(
+            layer: EditorLayer,
+            transform: (EditorLayer) -> EditorLayer
+        ): EditorLayer = when (layer) {
+            is GroupLayer -> layer.copy(
+                children = layer.children.map { child -> mapLeafLayersWithinTarget(child, transform) }
+            )
+            else -> transform(layer)
         }
 
         fun mapLayerRecursive(
