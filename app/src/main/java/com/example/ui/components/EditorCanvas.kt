@@ -2428,46 +2428,12 @@ private fun SelectionDotHandlesOverlay(
 ) {
     if (hideVisuals) return
     val liveLayer by rememberUpdatedState(targetLayer)
-    val invScaleX = (1f / (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f)).coerceIn(0.01f, 4f)
-    val invScaleY = (1f / (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)).coerceIn(0.01f, 4f)
-    val strokeCompensation = min(invScaleX, invScaleY)
-
-    val quadPts = LayerTransformMatrix.mapQuadForRect(
-        left = localRect.left,
-        top = localRect.top,
-        right = localRect.right,
-        bottom = localRect.bottom,
-        boxW = boxWpx.coerceAtLeast(1f),
-        boxH = boxHpx.coerceAtLeast(1f),
-        transform3D = liveLayer.transform3D
-    )
-    val tlX = originX + quadPts[0]; val tlY = originY + quadPts[1]
-    val trX = originX + quadPts[2]; val trY = originY + quadPts[3]
-    val brX = originX + quadPts[4]; val brY = originY + quadPts[5]
-    val blX = originX + quadPts[6]; val blY = originY + quadPts[7]
-
-    Box(modifier = Modifier.fillMaxSize().testTag("selection_bounding_box_${liveLayer.id}")) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val qPath = Path().apply {
-                moveTo(tlX, tlY)
-                lineTo(trX, trY)
-                lineTo(brX, brY)
-                lineTo(blX, blY)
-                close()
-            }
-            drawPath(
-                path = qPath,
-                color = dotColor.copy(alpha = 0.65f),
-                style = Stroke(width = 1.2.dp.toPx() * strokeCompensation)
-            )
-        }
-    }
+    Box(modifier = Modifier.fillMaxSize().testTag("selection_bounding_box_${liveLayer.id}"))
 }
 
 /**
  * Clean Selection Bounding Box Overlay (Text):
- * Draws ONLY the thin rectangular bounding box fitted to the selected text layer,
- * with all rotate, stretch, align/spacing, delete, and resize icons removed.
+ * Completely borderless selection: no visible frame/border drawn, preserving testTag & accessibility.
  */
 @Composable
 private fun TextSelectionHandlesOverlay(
@@ -2481,45 +2447,7 @@ private fun TextSelectionHandlesOverlay(
 ) {
     if (hideVisuals) return
     val liveLayer by rememberUpdatedState(targetLayer)
-    val invScaleX = (1f / (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f)).coerceIn(0.01f, 20f)
-    val invScaleY = (1f / (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)).coerceIn(0.01f, 20f)
-    val strokeCompensation = min(invScaleX, invScaleY)
-
-    val quadPts = LayerTransformMatrix.mapQuadForRect(
-        left = localRect.left,
-        top = localRect.top,
-        right = localRect.right,
-        bottom = localRect.bottom,
-        boxW = boxWpx.coerceAtLeast(1f),
-        boxH = boxHpx.coerceAtLeast(1f),
-        transform3D = liveLayer.transform3D
-    )
-    val tlX = originX + quadPts[0]; val tlY = originY + quadPts[1]
-    val trX = originX + quadPts[2]; val trY = originY + quadPts[3]
-    val brX = originX + quadPts[4]; val brY = originY + quadPts[5]
-    val blX = originX + quadPts[6]; val blY = originY + quadPts[7]
-
-    Box(modifier = Modifier.fillMaxSize().testTag("selection_bounding_box_${liveLayer.id}")) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val qPath = Path().apply {
-                moveTo(tlX, tlY)
-                lineTo(trX, trY)
-                lineTo(brX, brY)
-                lineTo(blX, blY)
-                close()
-            }
-            drawPath(
-                path = qPath,
-                color = Color.Black.copy(alpha = 0.26f),
-                style = Stroke(width = 1.9.dp.toPx() * strokeCompensation)
-            )
-            drawPath(
-                path = qPath,
-                color = Color.White.copy(alpha = 0.92f),
-                style = Stroke(width = 1.1.dp.toPx() * strokeCompensation)
-            )
-        }
-    }
+    Box(modifier = Modifier.fillMaxSize().testTag("selection_bounding_box_${liveLayer.id}"))
 }
 
 private enum class DragAxis {

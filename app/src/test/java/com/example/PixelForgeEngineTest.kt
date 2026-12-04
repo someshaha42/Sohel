@@ -2425,6 +2425,32 @@ class PixelForgeEngineTest {
         val paddedW = renderEngine.measureTextLayerBounds(wideLayer, 48f, 330f).widthPx
         assertTrue("Effect-padded width ($paddedW) must exceed tight width ($tightW) even past maxWidthPx", paddedW > tightW + 20f)
     }
+
+    @Test
+    fun letterSpacingExpandsBoundsSmoothlyWithoutClippingOrPrematureWrapping() {
+        val renderEngine = FontRenderEngine(context)
+        val repo = FontRepository(context, renderEngine)
+        val baseLayer = TextLayer(
+            text = "SPACING TEST",
+            fontId = repo.selectedFontId.value,
+            fontSizeSp = 36f,
+            letterSpacing = 0f,
+            spacingEnabled = true
+        )
+        val spacedLayer = baseLayer.copy(
+            letterSpacing = 0.6f
+        )
+
+        val tightBase = renderEngine.measureTightTextBounds(baseLayer, 36f, 300f).widthPx
+        val tightSpaced = renderEngine.measureTightTextBounds(spacedLayer, 36f, 300f).widthPx
+        assertTrue("Tight measured width of spaced layer ($tightSpaced) must be at least base ($tightBase)",
+            tightSpaced >= tightBase)
+
+        val paddedBase = renderEngine.measureTextLayerBounds(baseLayer, 36f, 300f).widthPx
+        val paddedSpaced = renderEngine.measureTextLayerBounds(spacedLayer, 36f, 300f).widthPx
+        assertTrue("Padded measured width of spaced layer ($paddedSpaced) must be at least base ($paddedBase)",
+            paddedSpaced >= paddedBase)
+    }
 }
 
 

@@ -344,9 +344,15 @@ class FontRenderEngine(private val context: Context) {
         )
 
         val minCharW = measureMaxSingleCharAdvance(rawText, textPaint)
-        val safeMaxW = maxWidthPx.coerceAtLeast(minCharW).coerceAtLeast(24f)
-        val clampedExactW = exactWrapWidthPx?.coerceIn(minCharW.coerceAtLeast(24f), safeMaxW)
-        val layoutWidth = (clampedExactW ?: safeMaxW).roundToInt().coerceAtLeast(24)
+        val naturalMaxLineAdv = rawText.split('\n').maxOfOrNull { line ->
+            if (line.isEmpty()) 0f else textPaint.measureText(line)
+        } ?: 0f
+        val effectiveMaxW = maxOf(maxWidthPx.coerceAtLeast(minCharW).coerceAtLeast(24f), naturalMaxLineAdv)
+        val layoutWidth = if (exactWrapWidthPx != null) {
+            exactWrapWidthPx.coerceAtLeast(minCharW.coerceAtLeast(24f)).roundToInt()
+        } else {
+            effectiveMaxW.roundToInt().coerceAtLeast(24)
+        }
         val alignment = when (layer.align) {
             TextAlignOption.LEFT -> Layout.Alignment.ALIGN_NORMAL
             TextAlignOption.CENTER -> Layout.Alignment.ALIGN_CENTER
@@ -407,27 +413,31 @@ class FontRenderEngine(private val context: Context) {
             val lineHasEmoji = segmentEmojiRuns(lineTrimmed).any { it.isEmoji }
             var inkL = visL
             var inkR = visR
-            if (!lineHasEmoji && !layer.isItalic) {
-                if (safeLetterSpacing == 0f && safeWordSpacing == 0f) {
-                    textPaint.getTextBounds(lineTrimmed, 0, lineTrimmed.length, tmpRect)
-                    val adv = textPaint.measureText(lineTrimmed)
-                    val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
-                    val rsb = (adv - tmpRect.right.toFloat()).coerceAtLeast(0f)
-                    if (visR - visL > lsb + rsb + 2f) {
-                        inkL = visL + lsb
-                        inkR = visR - rsb
+            if (!lineHasEmoji && !layer.isItalic && safeLetterSpacing == 0f && safeWordSpacing == 0f) {
+                textPaint.getTextBounds(lineTrimmed, 0, lineTrimmed.length, tmpRect)
+                val adv = textPaint.measureText(lineTrimmed)
+                val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
+                val rsb = (adv - tmpRect.right.toFloat()).coerceAtLeast(0f)
+                if (visR - visL > lsb + rsb + 2f) {
+                    inkL = visL + lsb
+                    inkR = visR - rsb
+                }
+            } else if (safeLetterSpacing != 0f || safeWordSpacing != 0f) {
+                val lineAdv = textPaint.measureText(lineTrimmed)
+                val effW = maxOf(contentW, lineAdv)
+                when (layer.align) {
+                    TextAlignOption.LEFT -> {
+                        inkL = rawL
+                        inkR = rawL + effW
                     }
-                } else {
-                    val firstCluster = firstGraphemeCluster(lineTrimmed)
-                    val lastCluster = lastGraphemeCluster(lineTrimmed)
-                    textPaint.getTextBounds(firstCluster, 0, firstCluster.length, tmpRect)
-                    val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
-                    textPaint.getTextBounds(lastCluster, 0, lastCluster.length, tmpRect)
-                    val lastAdv = textPaint.measureText(lastCluster)
-                    val rsb = (lastAdv - tmpRect.right.toFloat()).coerceAtLeast(0f)
-                    if (visR - visL > lsb + rsb + 2f) {
-                        inkL = visL + lsb
-                        inkR = visR - rsb
+                    TextAlignOption.RIGHT -> {
+                        inkR = rawR
+                        inkL = rawR - effW
+                    }
+                    TextAlignOption.CENTER -> {
+                        val mid = (rawL + rawR) * 0.5f
+                        inkL = mid - effW * 0.5f
+                        inkR = mid + effW * 0.5f
                     }
                 }
             }
@@ -576,8 +586,9 @@ class FontRenderEngine(private val context: Context) {
             exactWrapWidthPx = exactWrapWidthPx
         )
         val basePadH = if (layer.isItalic) effectiveFontSizePx * 0.14f else 0f
+        val maxAllowedW = exactWrapWidthPx ?: Float.POSITIVE_INFINITY
         return MeasuredTextBounds(
-            widthPx = (metrics.inkWidth + basePadH).coerceIn(24f, maxWidthPx.coerceAtLeast(24f)),
+            widthPx = (metrics.inkWidth + basePadH).coerceAtLeast(24f).coerceAtMost(maxAllowedW),
             heightPx = metrics.inkHeight.coerceAtLeast(24f)
         )
     }
@@ -1092,27 +1103,31 @@ class FontRenderEngine(private val context: Context) {
             val lineHasEmoji = segmentEmojiRuns(lineTrimmed).any { it.isEmoji }
             var inkL = visL
             var inkR = visR
-            if (!lineHasEmoji && !layer.isItalic) {
-                if (safeLetterSpacing == 0f && safeWordSpacing == 0f) {
-                    textPaint.getTextBounds(lineTrimmed, 0, lineTrimmed.length, tmpRect)
-                    val adv = textPaint.measureText(lineTrimmed)
-                    val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
-                    val rsb = (adv - tmpRect.right.toFloat()).coerceAtLeast(0f)
-                    if (visR - visL > lsb + rsb + 2f) {
-                        inkL = visL + lsb
-                        inkR = visR - rsb
+            if (!lineHasEmoji && !layer.isItalic && safeLetterSpacing == 0f && safeWordSpacing == 0f) {
+                textPaint.getTextBounds(lineTrimmed, 0, lineTrimmed.length, tmpRect)
+                val adv = textPaint.measureText(lineTrimmed)
+                val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
+                val rsb = (adv - tmpRect.right.toFloat()).coerceAtLeast(0f)
+                if (visR - visL > lsb + rsb + 2f) {
+                    inkL = visL + lsb
+                    inkR = visR - rsb
+                }
+            } else if (safeLetterSpacing != 0f || safeWordSpacing != 0f) {
+                val lineAdv = textPaint.measureText(lineTrimmed)
+                val effW = maxOf(contentW, lineAdv)
+                when (layer.align) {
+                    TextAlignOption.LEFT -> {
+                        inkL = rawL
+                        inkR = rawL + effW
                     }
-                } else {
-                    val firstCluster = firstGraphemeCluster(lineTrimmed)
-                    val lastCluster = lastGraphemeCluster(lineTrimmed)
-                    textPaint.getTextBounds(firstCluster, 0, firstCluster.length, tmpRect)
-                    val lsb = tmpRect.left.toFloat().coerceAtLeast(0f)
-                    textPaint.getTextBounds(lastCluster, 0, lastCluster.length, tmpRect)
-                    val lastAdv = textPaint.measureText(lastCluster)
-                    val rsb = (lastAdv - tmpRect.right.toFloat()).coerceAtLeast(0f)
-                    if (visR - visL > lsb + rsb + 2f) {
-                        inkL = visL + lsb
-                        inkR = visR - rsb
+                    TextAlignOption.RIGHT -> {
+                        inkR = rawR
+                        inkL = rawR - effW
+                    }
+                    TextAlignOption.CENTER -> {
+                        val mid = (rawL + rawR) * 0.5f
+                        inkL = mid - effW * 0.5f
+                        inkR = mid + effW * 0.5f
                     }
                 }
             }
