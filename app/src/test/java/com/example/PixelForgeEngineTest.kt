@@ -772,7 +772,9 @@ class PixelForgeEngineTest {
             val textId = vm.addTextLayer("Z")!!
 
             vm.updateCanvasViewportTransform(zoomDelta = 80f, panDx = 5000f, panDy = -5000f)
-            assertEquals("Finite canvas zoom must stay bounded at max 5x", 5f, vm.canvasZoom.value, 0.01f)
+            assertEquals("Canvas zoom must remain permanently locked at 1x", 1f, vm.canvasZoom.value, 0.001f)
+            assertEquals("Canvas pan X must remain locked at 0", 0f, vm.canvasPan.value.first, 0.001f)
+            assertEquals("Canvas pan Y must remain locked at 0", 0f, vm.canvasPan.value.second, 0.001f)
 
             vm.setSelectedLayerScale(60f)
             val scaledLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
@@ -1599,15 +1601,15 @@ class PixelForgeEngineTest {
         vm.transformLayerTransient(textId, deltaXNorm = 2.0f, deltaYNorm = -2.0f, scaleFactor = 1f, rotationDelta = 0f)
         vm.endTransformTransaction()
         val topRight = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Finite canvas must clamp X within right edge (got ${topRight.offsetXNorm})", topRight.offsetXNorm in 0.1f..0.495f)
-        assertTrue("Finite canvas must clamp Y within top edge (got ${topRight.offsetYNorm})", topRight.offsetYNorm in -0.495f..-0.1f)
+        assertTrue("Finite canvas must clamp X within right edge (got ${topRight.offsetXNorm})", topRight.offsetXNorm in 0.1f..0.499f)
+        assertTrue("Finite canvas must clamp Y within top edge (got ${topRight.offsetYNorm})", topRight.offsetYNorm in -0.499f..-0.1f)
 
         // Move far beyond bottom-left corner -> must stop cleanly flush inside canvas left & bottom edges
         vm.moveSelectedLayerXYTransient(deltaXNorm = -3.0f, deltaYNorm = 3.0f)
         vm.endTransformTransaction()
         val bottomLeft = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Finite canvas must clamp X within left edge (got ${bottomLeft.offsetXNorm})", bottomLeft.offsetXNorm in -0.495f..-0.1f)
-        assertTrue("Finite canvas must clamp Y within bottom edge (got ${bottomLeft.offsetYNorm})", bottomLeft.offsetYNorm in 0.1f..0.495f)
+        assertTrue("Finite canvas must clamp X within left edge (got ${bottomLeft.offsetXNorm})", bottomLeft.offsetXNorm in -0.499f..-0.1f)
+        assertTrue("Finite canvas must clamp Y within bottom edge (got ${bottomLeft.offsetYNorm})", bottomLeft.offsetYNorm in 0.1f..0.499f)
 
         // Photo layer also stops strictly inside finite canvas bounds
         val imgFile = File(context.cacheDir, "bounded_test_img_${System.nanoTime()}.png")
@@ -2535,6 +2537,76 @@ class PixelForgeEngineTest {
             assertTrue("Zoomed-out 1500x1000 photo must preserve full native ~1000px height (was $pOutH)", pOutH in 920..1080)
             if (!photoSession.sceneBitmap.isRecycled) photoSession.sceneBitmap.recycle()
             hiResFile.delete()
+        }
+    }
+
+    @Test
+    fun tinyShrunkObjectsScaleBelow5PercentAndMoveFlushToAllCanvasWallsAndCorners() {
+        runBlocking {
+            val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            vm.createNewProject()
+            val vpW = 400f
+            val vpH = 800f
+            vm.updateCanvasViewportSize(vpW, vpH)
+
+            // Canvas stays locked regardless of zoom/pan attempts
+            vm.updateCanvasViewportTransform(zoomDelta = 0.25f, panDx = 120f, panDy = -120f)
+            assertEquals(1f, vm.canvasZoom.value, 0.0001f)
+            assertEquals(0f, vm.canvasPan.value.first, 0.0001f)
+            assertEquals(0f, vm.canvasPan.value.second, 0.0001f)
+
+            val textId = vm.addTextLayer("Hi")!!
+            // Shrink object well below old 0.05f floor (down to 0.01f)
+            vm.transformLayerTransient(textId, 0f, 0f, scaleFactor = 0.01f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+            val tinyText = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertEquals(0.01f, tinyText.scale, 0.0005f)
+
+            // Drag to bottom-right corner -> must reach right & bottom canvas walls (~+0.49..+0.50), not stop early
+            vm.transformLayerTransient(textId, deltaXNorm = 2.0f, deltaYNorm = 2.0f, scaleFactor = 1f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+            val brText = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertTrue("Tiny text must reach flush near right wall (got ${brText.offsetXNorm})", brText.offsetXNorm > 0.485f && brText.offsetXNorm < 0.50f)
+            assertTrue("Tiny text must reach flush near bottom wall (got ${brText.offsetYNorm})", brText.offsetYNorm > 0.490f && brText.offsetYNorm < 0.50f)
+
+            // Drag to top-left corner -> must reach left & top canvas walls (~-0.49..-0.50)
+            vm.moveSelectedLayerXYTransient(deltaXNorm = -3.0f, deltaYNorm = -3.0f)
+            vm.endTransformTransaction()
+            val tlText = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            assertTrue("Tiny text must reach flush near left wall (got ${tlText.offsetXNorm})", tlText.offsetXNorm < -0.485f && tlText.offsetXNorm > -0.50f)
+            assertTrue("Tiny text must reach flush near top wall (got ${tlText.offsetYNorm})", tlText.offsetYNorm < -0.490f && tlText.offsetYNorm > -0.50f)
+
+            // Same flush wall/corner reach for tiny zoomed-out ImageLayer (scale = 0.005f)
+            val imgFile = File(context.cacheDir, "tiny_wall_img_${System.nanoTime()}.png")
+            android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.GREEN)
+                FileOutputStream(imgFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+            val imgLayer = ImageLayer(
+                uriString = imgFile.absolutePath,
+                originalWidth = 120,
+                originalHeight = 120,
+                scale = 0.005f
+            )
+            val docWithImg = vm.document.value.copy(
+                layers = listOf(imgLayer),
+                selectedLayerId = imgLayer.id,
+                selectionOrder = listOf(imgLayer.id)
+            )
+            val db = ProjectDatabase.getInstance(context)
+            val repo = ProjectRepository(context, db.projectDao())
+            repo.saveDocument(docWithImg, null)
+            assertTrue(vm.openProjectFromHistory(docWithImg.id))
+
+            vm.transformLayerTransient(imgLayer.id, deltaXNorm = 2.0f, deltaYNorm = -2.0f, scaleFactor = 1f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+            val trImg = StudioViewModel.findLayerRecursive(vm.document.value.layers, imgLayer.id) as ImageLayer
+            assertTrue("Tiny 0.005f image must reach flush near right wall (got ${trImg.offsetXNorm})", trImg.offsetXNorm > 0.493f && trImg.offsetXNorm < 0.50f)
+            assertTrue("Tiny 0.005f image must reach flush near top wall (got ${trImg.offsetYNorm})", trImg.offsetYNorm < -0.495f && trImg.offsetYNorm > -0.50f)
+
+            repo.deleteProject(docWithImg.id)
+            imgFile.delete()
         }
     }
 }

@@ -357,13 +357,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateCanvasViewportSize(widthPx: Float, heightPx: Float) {
         if (widthPx > 1f && heightPx > 1f) {
+            val prev = _canvasViewportSizePx.value
+            val sizeChanged = abs(prev.first - widthPx) > 0.5f || abs(prev.second - heightPx) > 0.5f
             _canvasViewportSizePx.value = widthPx to heightPx
-            val zoom = _canvasZoom.value.coerceIn(0.5f, 5f)
-            val maxPanX = ((widthPx * (zoom - 1f)) * 0.5f).coerceAtLeast(0f)
-            val maxPanY = ((heightPx * (zoom - 1f)) * 0.5f).coerceAtLeast(0f)
-            val (px, py) = _canvasPan.value
-            _canvasZoom.value = zoom
-            _canvasPan.value = px.coerceIn(-maxPanX, maxPanX) to py.coerceIn(-maxPanY, maxPanY)
+            _canvasZoom.value = 1f
+            _canvasPan.value = 0f to 0f
+            if (sizeChanged && _document.value.layers.isNotEmpty()) {
+                val currentLayers = _document.value.layers
+                var changedAny = false
+                val clamped = currentLayers.map { layer ->
+                    val next = clampLayerOffsetToCanvas(layer)
+                    if (next !== layer && (next.offsetXNorm != layer.offsetXNorm || next.offsetYNorm != layer.offsetYNorm)) {
+                        changedAny = true
+                    }
+                    next
+                }
+                if (changedAny) {
+                    _document.value = _document.value.copy(layers = clamped)
+                }
+            }
         }
     }
 
@@ -556,22 +568,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateCanvasViewportTransform(zoomDelta: Float, panDx: Float, panDy: Float) {
-        val (vpW, vpH) = _canvasViewportSizePx.value
-        val safeW = vpW.coerceAtLeast(1f)
-        val safeH = vpH.coerceAtLeast(1f)
-        val rawNextZoom = _canvasZoom.value * zoomDelta
-        val nextZoom = if (rawNextZoom.isFinite() && rawNextZoom > 1e-6f) {
-            rawNextZoom.coerceIn(0.5f, 5f)
-        } else {
-            _canvasZoom.value.coerceIn(0.5f, 5f)
-        }
-        _canvasZoom.value = nextZoom
-        val maxPanX = ((safeW * (nextZoom - 1f)) * 0.5f).coerceAtLeast(0f)
-        val maxPanY = ((safeH * (nextZoom - 1f)) * 0.5f).coerceAtLeast(0f)
-        val (px, py) = _canvasPan.value
-        val nextPx = (px + panDx).let { if (it.isFinite()) it else px }.coerceIn(-maxPanX, maxPanX)
-        val nextPy = (py + panDy).let { if (it.isFinite()) it else py }.coerceIn(-maxPanY, maxPanY)
-        _canvasPan.value = nextPx to nextPy
+        // Canvas position and zoom are permanently locked (1x, 0 pan); only objects transform inside the canvas.
+        _canvasZoom.value = 1f
+        _canvasPan.value = 0f to 0f
     }
 
     fun resetCanvasViewport() {
@@ -1767,12 +1766,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         layer.rotationDeg
                     }
 
+                    val safeScale = if (effScaleFactor.isFinite() && effScaleFactor > 0f) {
+                        (layer.scale * effScaleFactor).coerceIn(0.002f, 200f)
+                    } else {
+                        layer.scale.coerceIn(0.002f, 200f)
+                    }
                     val rawTransformed = layer.withBaseTransform(
                         offsetXNorm = nextX,
                         offsetYNorm = nextY,
-                        scale = (layer.scale * effScaleFactor).coerceAtLeast(0.05f),
-                        stretchX = (layer.stretchX * effStretchX).coerceAtLeast(0.25f),
-                        stretchY = (layer.stretchY * effStretchY).coerceAtLeast(0.25f),
+                        scale = safeScale,
+                        stretchX = (layer.stretchX * effStretchX).coerceAtLeast(0.15f),
+                        stretchY = (layer.stretchY * effStretchY).coerceAtLeast(0.15f),
                         rotationDeg = nextRot
                     ).withEffectToggles(fitSnapshot = null)
                     val transformed = if (isTopLevel) clampLayerOffsetToCanvas(rawTransformed) else rawTransformed
@@ -2353,7 +2357,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (layer.locked) layer else {
                     val updated = layer.withBaseTransform(
-                        scale = if (scaleFactor != null) (layer.scale * scaleFactor).coerceIn(0.05f, 100f) else layer.scale,
+                        scale = if (scaleFactor != null) (layer.scale * scaleFactor).coerceIn(0.002f, 200f) else layer.scale,
                         stretchX = if (stretchXFactor != null) (layer.stretchX * stretchXFactor).coerceIn(0.15f, 8f) else layer.stretchX,
                         stretchY = if (stretchYFactor != null) (layer.stretchY * stretchYFactor).coerceIn(0.15f, 8f) else layer.stretchY
                     )
@@ -2436,8 +2440,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     appEmojiFontId = doc.appEmojiFontId,
                     exactWrapWidthPx = exactWrapPx
                 )
-                val bw = measured.widthPx.coerceAtLeast(24f)
-                val bh = measured.heightPx.coerceAtLeast(24f)
+                val bw = measured.widthPx.coerceAtLeast(4f)
+                val bh = measured.heightPx.coerceAtLeast(4f)
                 val tight = fontRenderEngine.measureTightTextBounds(
                     layer = target,
                     effectiveFontSizePx = effPx,
@@ -2782,7 +2786,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             maxOf(safeW / unscaledW, safeH / unscaledH)
         } else {
             minOf(safeW / unscaledW, safeH / unscaledH)
-        }).coerceAtLeast(0.08f)
+        }).coerceIn(0.002f, 200f)
 
         val newOffsetX = -(minRx1 + maxRx1) * 0.5f * targetScale / safeW
         val newOffsetY = -(minRy1 + maxRy1) * 0.5f * targetScale / safeH
@@ -2869,7 +2873,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (!layer.locked) {
-                    val scaled = layer.withBaseTransform(scale = scale.coerceAtLeast(0.05f))
+                    val scaled = layer.withBaseTransform(scale = scale.coerceIn(0.002f, 200f))
                         .withEffectToggles(fitSnapshot = null)
                     if (isTopLevel) clampLayerOffsetToCanvas(scaled) else scaled
                 } else layer
@@ -3599,7 +3603,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 child.withBaseTransform(
                     offsetXNorm = group.offsetXNorm + child.offsetXNorm,
                     offsetYNorm = group.offsetYNorm + child.offsetYNorm,
-                    scale = (group.scale * child.scale).coerceIn(0.05f, 100f),
+                    scale = (group.scale * child.scale).coerceIn(0.002f, 200f),
                     rotationDeg = (group.rotationDeg + child.rotationDeg) % 360f,
                     opacity = (group.opacity * child.opacity).coerceIn(0f, 1f)
                 )

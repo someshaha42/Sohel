@@ -588,8 +588,8 @@ class FontRenderEngine(private val context: Context) {
         val basePadH = if (layer.isItalic) effectiveFontSizePx * 0.14f else 0f
         val maxAllowedW = exactWrapWidthPx ?: Float.POSITIVE_INFINITY
         return MeasuredTextBounds(
-            widthPx = (metrics.inkWidth + basePadH).coerceAtLeast(24f).coerceAtMost(maxAllowedW),
-            heightPx = metrics.inkHeight.coerceAtLeast(24f)
+            widthPx = (metrics.inkWidth + basePadH).coerceAtLeast(4f).coerceAtMost(maxAllowedW),
+            heightPx = metrics.inkHeight.coerceAtLeast(4f)
         )
     }
 

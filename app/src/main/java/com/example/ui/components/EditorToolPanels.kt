@@ -1960,8 +1960,8 @@ fun TransformToolPanel(
                     )
                     TransformDottedRuler(
                         value = scaleVal,
-                        minValue = 0.05f,
-                        maxValue = 25f,
+                        minValue = 0.002f,
+                        maxValue = 50f,
                         unitPerDot = 0.01f,
                         dotSpacing = 8.dp,
                         majorEveryDots = 5,
@@ -1971,7 +1971,7 @@ fun TransformToolPanel(
                         rulerHeight = 40.dp,
                         trackColor = trackBg,
                         formatTickLabel = { v -> String.format(Locale.US, "%.1f", v) },
-                        onValueChange = { next -> onSetScale(next.coerceIn(0.05f, 25f)) },
+                        onValueChange = { next -> onSetScale(next.coerceIn(0.002f, 50f)) },
                         onEndTransaction = onEndTransaction,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3222,8 +3222,8 @@ fun RotateTransformPanel(
             },
             onValueChangeFinished = onEndTransaction,
             label = "Scale",
-            minValue = 0.1f,
-            maxValue = 5f,
+            minValue = 0.002f,
+            maxValue = 50f,
             sensitivityPerFullSwipe = 2f,
             modifier = Modifier.testTag("scale_slider")
         )

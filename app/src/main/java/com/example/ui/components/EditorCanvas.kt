@@ -204,11 +204,6 @@ fun EditorCanvasViewport(
                 } else if (isZoomMode) {
                     Modifier
                         .pointerInput(isZoomMode) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                onCanvasViewportTransform(zoom, pan.x, pan.y)
-                            }
-                        }
-                        .pointerInput(isZoomMode) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
                                 var totalPan = Offset.Zero
@@ -243,7 +238,7 @@ fun EditorCanvasViewport(
                 } else if (!isEyedropperActive) {
                     val allowViewportTransform = !isCropMode
                     Modifier
-                        // Viewport-wide 2-finger pinch-zoom when a layer is selected, or unlimited empty-canvas zoom/pan when no layer is selected
+                        // Viewport-wide 2-finger pinch-zoom strictly for the selected object (canvas itself stays permanently locked at 1x)
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             if (!allowViewportTransform) return@pointerInput
                             awaitEachGesture {
@@ -290,11 +285,7 @@ fun EditorCanvasViewport(
                                             }
                                             event.changes.forEach { it.consume() }
                                         } else if (pressedCount >= 2 && targetId == null) {
-                                            val zoom = event.calculateZoom()
-                                            val pan = event.calculatePan()
-                                            if (zoom != 1f || pan != Offset.Zero) {
-                                                onCanvasViewportTransform(zoom, pan.x, pan.y)
-                                            }
+                                            // Canvas zoom & pan are permanently locked: consume 2-finger pinch on empty canvas without zooming/moving canvas
                                             event.changes.forEach { it.consume() }
                                         } else if (twoFingerLayerActive && pressedCount < 2) {
                                             event.changes.forEach { it.consume() }
@@ -307,10 +298,7 @@ fun EditorCanvasViewport(
                                 }
                             }
                         }
-                        // Unified Main-pass:
-                        // - Quick-tap empty canvas dismisses selection
-                        // - Single-finger drag on empty canvas (no layer selected) pans viewport
-                        // - Single-finger drag anywhere on canvas/screen moves the currently selected layer smoothly 1:1 along one locked cardinal axis
+                        // Main-pass: quick-tap empty canvas dismisses selection, or drags active fill-media texture (canvas position stays permanently locked)
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             val safeDensity = viewportDensity.coerceAtLeast(1f)
                             val initialDragSlopPx = (6f * safeDensity).coerceAtLeast(4f)
@@ -323,7 +311,6 @@ fun EditorCanvasViewport(
                                 var childConsumedOrMulti = down.isConsumed
                                 var releasedChange: PointerInputChange? = null
                                 var gestureStarted = false
-                                var viewportPanStarted = false
 
                                 try {
                                     while (true) {
@@ -333,7 +320,7 @@ fun EditorCanvasViewport(
                                             childConsumedOrMulti = true
                                             break
                                         }
-                                        if (!gestureStarted && !viewportPanStarted && event.changes.any { it.isConsumed }) {
+                                        if (!gestureStarted && event.changes.any { it.isConsumed }) {
                                             childConsumedOrMulti = true
                                             break
                                         }
@@ -362,7 +349,6 @@ fun EditorCanvasViewport(
                                             liveEditingFillMedia &&
                                             targetLayer.fillStyle.hasActiveTexture() &&
                                             !liveLocks.positionLocked
-                                        val canPanEmptyViewport = allowViewportTransform && targetId == null && liveCanvasZoom > 1.01f
 
                                         if (!pastDragSlop) {
                                             totalPan += delta
@@ -385,10 +371,6 @@ fun EditorCanvasViewport(
                                                         0f
                                                     )
                                                     active.consume()
-                                                } else if (canPanEmptyViewport) {
-                                                    viewportPanStarted = true
-                                                    onCanvasViewportTransform(1f, totalPan.x, totalPan.y)
-                                                    active.consume()
                                                 }
                                             }
                                         } else {
@@ -406,13 +388,10 @@ fun EditorCanvasViewport(
                                                     1f,
                                                     0f
                                                 )
-                                            } else if (viewportPanStarted && canPanEmptyViewport) {
-                                                active.consume()
-                                                onCanvasViewportTransform(1f, delta.x, delta.y)
                                             }
                                         }
                                     }
-                                    if (!gestureStarted && !viewportPanStarted && !childConsumedOrMulti && !pastTapSlop && releasedChange != null) {
+                                    if (!gestureStarted && !childConsumedOrMulti && !pastTapSlop && releasedChange != null) {
                                         releasedChange.consume()
                                         onEmptyCanvasTap()
                                     }
@@ -458,15 +437,15 @@ fun EditorCanvasViewport(
                     } else Modifier
                 )
         ) {
-            // Inner canvas scene: zooms/pans strictly inside the fixed canvas bounds without moving border or frame
+            // Inner canvas scene: permanently locked at 1x zoom and (0, 0) pan
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = canvasZoom
-                        scaleY = canvasZoom
-                        translationX = canvasPan.first
-                        translationY = canvasPan.second
+                        scaleX = 1f
+                        scaleY = 1f
+                        translationX = 0f
+                        translationY = 0f
                     }
                     .testTag("editor_canvas_inner_scene")
             ) {
@@ -828,6 +807,131 @@ private fun RenderCanvasLayerNode(
 
     // When blendMode != NORMAL, apply layer.opacity inside paint alpha so Compose won't force an implicit offscreen layer that breaks BlendMode
     val deferAlphaToPaint = layer.blendMode != LayerBlendMode.NORMAL
+
+    // Ergonomic unscaled 48dp touch-assist target when an object is zoomed out tiny (< 48dp on screen)
+    val minTouchPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val showTinyTouchAssist = !isPreviewMirror &&
+        !isZoomMode &&
+        !isEyedropperActive &&
+        !effectiveLocked &&
+        !isBeingCropped &&
+        !isFillMediaEditActive &&
+        parentGroup == null &&
+        !(layer is GroupLayer && layer.isExpanded)
+
+    val tinyTouchAssistRectPx: RectF? = if (showTinyTouchAssist) {
+        val sxEff = (layer.scale * layer.stretchX).coerceAtLeast(0.0005f)
+        val syEff = (layer.scale * layer.stretchY).coerceAtLeast(0.0005f)
+        val approxBaseSize: Pair<Float, Float> = when (layer) {
+            is ImageLayer -> {
+                val bmp = imageBitmaps[layer.uriString]
+                val cropNorm = layer.crop.normalized()
+                val rawW = bmp?.width ?: layer.originalWidth.coerceAtLeast(1)
+                val rawH = bmp?.height ?: layer.originalHeight.coerceAtLeast(1)
+                val srcW = ((cropNorm.right - cropNorm.left) * rawW).roundToInt().coerceAtLeast(1)
+                val srcH = ((cropNorm.bottom - cropNorm.top) * rawH).roundToInt().coerceAtLeast(1)
+                val ratio = srcW.toFloat() / srcH.toFloat()
+                val bw = if (ratio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * ratio
+                val bh = if (ratio >= 1f) baseUnitPx * 0.85f / ratio else baseUnitPx * 0.85f
+                bw to bh
+            }
+            is TextLayer -> {
+                val effPx = layer.fontSizeSp * density
+                val maxBoxW = (canvasWpx * 0.92f).coerceAtLeast(64f)
+                val exactWrapPx = layer.wrapWidthNorm?.let { (it * canvasWpx).coerceIn(24f, maxBoxW) }
+                val tight = fontRenderEngine.measureTightTextBounds(
+                    layer = layer,
+                    effectiveFontSizePx = effPx,
+                    maxWidthPx = maxBoxW,
+                    emojiSourceMode = document.emojiSourceMode,
+                    appEmojiFontId = document.appEmojiFontId,
+                    exactWrapWidthPx = exactWrapPx
+                )
+                tight.widthPx to tight.heightPx
+            }
+            is GroupLayer -> {
+                val bp = baseUnitPx * 0.64f
+                bp to bp
+            }
+        }
+        val visW = approxBaseSize.first * sxEff
+        val visH = approxBaseSize.second * syEff
+        if (visW < minTouchPx || visH < minTouchPx) {
+            val touchW = max(visW, minTouchPx).coerceAtMost(canvasWpx.coerceAtLeast(1f))
+            val touchH = max(visH, minTouchPx).coerceAtMost(canvasHpx.coerceAtLeast(1f))
+            val cx = canvasWpx * 0.5f + layer.offsetXNorm * canvasWpx
+            val cy = canvasHpx * 0.5f + layer.offsetYNorm * canvasHpx
+            val left = (cx - touchW * 0.5f).coerceIn(0f, (canvasWpx - touchW).coerceAtLeast(0f))
+            val top = (cy - touchH * 0.5f).coerceIn(0f, (canvasHpx - touchH).coerceAtLeast(0f))
+            RectF(left, top, left + touchW, top + touchH)
+        } else null
+    } else null
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (tinyTouchAssistRectPx != null) {
+            val densityLocal = LocalDensity.current
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            tinyTouchAssistRectPx.left.roundToInt(),
+                            tinyTouchAssistRectPx.top.roundToInt()
+                        )
+                    }
+                    .size(
+                        width = with(densityLocal) { tinyTouchAssistRectPx.width().toDp() },
+                        height = with(densityLocal) { tinyTouchAssistRectPx.height().toDp() }
+                    )
+                    .pointerInput(interactiveTargetId, isEyedropperActive, liveTargetLayer is TextLayer) {
+                        if (liveTargetLayer is TextLayer) {
+                            detectTapGestures(
+                                onTap = { onLayerTapped(interactiveTargetId) },
+                                onDoubleTap = { onLayerDoubleTapped(interactiveTargetId) }
+                            )
+                        } else {
+                            detectTapGestures(onTap = { onLayerTapped(interactiveTargetId) })
+                        }
+                    }
+                    .pointerInput(interactiveTargetId, effectiveLocked, canvasWpx, canvasHpx) {
+                        if (effectiveLocked) return@pointerInput
+                        detectSmoothAxisLockedMoveOrPinchZoom(
+                            density = density,
+                            screenDeltaConverter = { it },
+                            onGestureStart = {
+                                onSelectLayer(interactiveTargetId)
+                                onBeginTransformTransaction()
+                            },
+                            onGestureEnd = { onEndTransformTransaction() },
+                            onAxisMove = { screenDx, screenDy ->
+                                if (!liveLocks.positionLocked) {
+                                    onTransformLayer(
+                                        interactiveTargetId,
+                                        screenDx / canvasWpx.coerceAtLeast(1f),
+                                        screenDy / canvasHpx.coerceAtLeast(1f),
+                                        1f,
+                                        0f,
+                                        1f,
+                                        1f
+                                    )
+                                }
+                            },
+                            onTwoFingerZoom = { zoomFactor ->
+                                if (!liveLocks.zoomLocked) {
+                                    onTransformLayer(
+                                        interactiveTargetId,
+                                        0f,
+                                        0f,
+                                        zoomFactor,
+                                        0f,
+                                        1f,
+                                        1f
+                                    )
+                                }
+                            }
+                        )
+                    }
+            )
+        }
 
     Box(
         modifier = Modifier
@@ -1507,13 +1611,13 @@ private fun RenderCanvasLayerNode(
                         exactWrapWidthPx = exactWrapPx
                     )
                 }
-                val boxWpx = measured.widthPx.coerceAtLeast(24f)
-                val boxHpx = measured.heightPx.coerceAtLeast(24f)
+                val boxWpx = measured.widthPx.coerceAtLeast(4f)
+                val boxHpx = measured.heightPx.coerceAtLeast(4f)
                 val boxWdp = with(LocalDensity.current) { boxWpx.toDp() }
                 val boxHdp = with(LocalDensity.current) { boxHpx.toDp() }
 
-                val tightWpx = tightMeasured.widthPx.coerceIn(16f, boxWpx)
-                val tightHpx = tightMeasured.heightPx.coerceIn(16f, boxHpx)
+                val tightWpx = tightMeasured.widthPx.coerceIn(4f, boxWpx)
+                val tightHpx = tightMeasured.heightPx.coerceIn(4f, boxHpx)
                 val tightInsetX = ((boxWpx - tightWpx) * 0.5f / boxWpx).coerceIn(0f, 0.49f)
                 val tightInsetY = ((boxHpx - tightHpx) * 0.5f / boxHpx).coerceIn(0f, 0.49f)
                 val tightBaseNorm = remember(tightInsetX, tightInsetY) {
@@ -1857,6 +1961,7 @@ private fun RenderCanvasLayerNode(
                     .size(16.dp)
             )
         }
+    }
     }
 }
 
@@ -2400,8 +2505,8 @@ private fun SelectionDotHandlesOverlay(
         originY = originY,
         localRect = localRect,
         transform3D = liveLayer.transform3D,
-        effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.01f),
-        effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.01f),
+        effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.001f),
+        effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.001f),
         frameColor = dotColor
     )
 }
@@ -2434,8 +2539,8 @@ private fun TextSelectionHandlesOverlay(
         originY = originY,
         localRect = localRect,
         transform3D = liveLayer.transform3D,
-        effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.01f),
-        effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.01f),
+        effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.001f),
+        effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.001f),
         frameColor = dotColor
     )
 }
@@ -2459,8 +2564,8 @@ private fun VisualOnlySelectionFrameOverlay(
             .testTag("selection_bounding_box_$layerId")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val sx = effectiveScaleX.coerceAtLeast(0.01f)
-            val sy = effectiveScaleY.coerceAtLeast(0.01f)
+            val sx = effectiveScaleX.coerceAtLeast(0.001f)
+            val sy = effectiveScaleY.coerceAtLeast(0.001f)
             val padPx = 5.dp.toPx()
             val haloW = 3.dp.toPx()
             val strokeW = 1.6.dp.toPx()
@@ -2618,7 +2723,7 @@ private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
 ) {
     val safeDensity = density.coerceAtLeast(1f)
     val initialSlopScreenPx = (6f * safeDensity).coerceAtLeast(4f)
-    val axisSwitchThresholdPx = (20f * safeDensity).coerceAtLeast(14f)
+    val axisSwitchThresholdPx = (10f * safeDensity).coerceAtLeast(8f)
 
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -2697,7 +2802,7 @@ private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
                     change.consume()
                     when (lockedAxis) {
                         DragAxis.HORIZONTAL -> {
-                            if (abs(screenDelta.y) > abs(screenDelta.x) * 1.4f && abs(screenDelta.y) > 0.5f) {
+                            if (abs(screenDelta.y) > abs(screenDelta.x) * 1.15f && abs(screenDelta.y) > 0.35f) {
                                 switchAccumPerpPx += screenDelta.y
                                 if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
                                     lockedAxis = DragAxis.VERTICAL
@@ -2705,7 +2810,7 @@ private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
                                     switchAccumPerpPx = 0f
                                 }
                             } else {
-                                if (abs(screenDelta.x) >= abs(screenDelta.y)) {
+                                if (abs(screenDelta.x) > abs(screenDelta.y) * 1.15f) {
                                     switchAccumPerpPx = 0f
                                 }
                                 if (screenDelta.x != 0f) {
@@ -2714,7 +2819,7 @@ private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
                             }
                         }
                         DragAxis.VERTICAL -> {
-                            if (abs(screenDelta.x) > abs(screenDelta.y) * 1.4f && abs(screenDelta.x) > 0.5f) {
+                            if (abs(screenDelta.x) > abs(screenDelta.y) * 1.15f && abs(screenDelta.x) > 0.35f) {
                                 switchAccumPerpPx += screenDelta.x
                                 if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
                                     lockedAxis = DragAxis.HORIZONTAL
@@ -2722,7 +2827,7 @@ private suspend fun PointerInputScope.detectSmoothAxisLockedMoveOrPinchZoom(
                                     switchAccumPerpPx = 0f
                                 }
                             } else {
-                                if (abs(screenDelta.y) >= abs(screenDelta.x)) {
+                                if (abs(screenDelta.y) > abs(screenDelta.x) * 1.15f) {
                                     switchAccumPerpPx = 0f
                                 }
                                 if (screenDelta.y != 0f) {

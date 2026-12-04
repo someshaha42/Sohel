@@ -2229,21 +2229,41 @@ class ComposeRegressionTest {
         val borderBeforeZoom = composeRule.onNodeWithTag("canvas_boundary_border").getBoundsInRoot()
         assertTrue("Deselected canvas bottom (${viewportBeforeZoom.bottom}) stays out of bottom dock (${unselectedDockBounds.top})", viewportBeforeZoom.bottom <= unselectedDockBounds.top + 1.dp)
 
-        // Pinch-zoom canvas inner view out & in -> frame, border & pan at <=1x stay locked, NO zoom % badge
+        // Pinch-zoom canvas inner view out & in when deselected -> canvasZoom stays locked at 1x, pan stays 0, NO zoom % badge
         composeRule.runOnUiThread {
             vm.updateCanvasViewportTransform(zoomDelta = 0.6f, panDx = 200f, panDy = -200f)
         }
         composeRule.waitForIdle()
 
-        assertEquals("Canvas pan X must remain 0 when zoom <= 1f", 0f, vm.canvasPan.value.first, 0.01f)
-        assertEquals("Canvas pan Y must remain 0 when zoom <= 1f", 0f, vm.canvasPan.value.second, 0.01f)
+        assertEquals("Canvas zoom must remain locked at 1f on zoom-out", 1f, vm.canvasZoom.value, 0.001f)
+        assertEquals("Canvas pan X must remain locked at 0", 0f, vm.canvasPan.value.first, 0.001f)
+        assertEquals("Canvas pan Y must remain locked at 0", 0f, vm.canvasPan.value.second, 0.001f)
         assertEquals(0, composeRule.onAllNodesWithText("% ✕", substring = true).fetchSemanticsNodes().size)
 
         composeRule.runOnUiThread {
             vm.updateCanvasViewportTransform(zoomDelta = 3f, panDx = 20f, panDy = 20f)
         }
         composeRule.waitForIdle()
+        assertEquals("Canvas zoom must remain locked at 1f on zoom-in", 1f, vm.canvasZoom.value, 0.001f)
+        assertEquals("Canvas pan X must remain locked at 0", 0f, vm.canvasPan.value.first, 0.001f)
+        assertEquals("Canvas pan Y must remain locked at 0", 0f, vm.canvasPan.value.second, 0.001f)
         assertEquals(0, composeRule.onAllNodesWithText("% ✕", substring = true).fetchSemanticsNodes().size)
+
+        // Two-finger pinch on empty deselected canvas must also leave canvas completely locked
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            val c = center
+            down(0, c + Offset(-30f, 0f))
+            down(1, c + Offset(30f, 0f))
+            moveTo(0, c + Offset(-90f, 0f))
+            moveTo(1, c + Offset(90f, 0f))
+            move()
+            up(0)
+            up(1)
+        }
+        composeRule.waitForIdle()
+        assertEquals("Empty canvas pinch must keep canvasZoom locked at 1f", 1f, vm.canvasZoom.value, 0.001f)
+        assertEquals("Empty canvas pinch must keep canvasPan X locked at 0", 0f, vm.canvasPan.value.first, 0.001f)
+        assertEquals("Empty canvas pinch must keep canvasPan Y locked at 0", 0f, vm.canvasPan.value.second, 0.001f)
 
         val viewportAfter = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
         val borderAfter = composeRule.onNodeWithTag("canvas_boundary_border").getBoundsInRoot()
@@ -2253,6 +2273,75 @@ class ComposeRegressionTest {
         assertEquals("Canvas bottom must stay immovable", viewportBeforeZoom.bottom.value, viewportAfter.bottom.value, 0.5f)
         assertEquals("Canvas border must stay immovable on top", borderBeforeZoom.top.value, borderAfter.top.value, 0.5f)
         assertEquals("Canvas border must stay immovable on bottom", borderBeforeZoom.bottom.value, borderAfter.bottom.value, 0.5f)
+    }
+
+    @Test
+    fun tinyShrunkObjectRemainsDraggableToCanvasCornersWhileCanvasStaysLocked() {
+        val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+        var textId = ""
+        composeRule.runOnUiThread {
+            vm.createNewProject()
+            textId = vm.addTextLayer("Hi")!!
+            vm.setSelectedLayerScale(0.015f)
+            vm.endTransformTransaction()
+        }
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Pinch tiny object smaller -> object scales below 0.05f while canvas stays 1x
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            val c = center
+            down(0, c + Offset(-80f, 0f))
+            down(1, c + Offset(80f, 0f))
+            moveTo(0, c + Offset(-40f, 0f))
+            moveTo(1, c + Offset(40f, 0f))
+            move()
+            up(0)
+            up(1)
+        }
+        composeRule.waitForIdle()
+
+        val afterPinchOut = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Tiny text must pinch smaller below 0.05f (was ${afterPinchOut.scale})", afterPinchOut.scale < 0.02f)
+        assertEquals("Canvas zoom must stay locked at 1f during object pinch", 1f, vm.canvasZoom.value, 0.001f)
+
+        // Drag tiny object by touching near its center on viewport (48dp touch assist) far to the right and up
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            down(center + Offset(8f, 0f))
+            moveBy(Offset(140f, 0f))
+            moveBy(Offset(400f, 0f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
+            val tiny = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+            val startPt = Offset(width * (0.5f + tiny.offsetXNorm) - 6f, height * (0.5f + tiny.offsetYNorm))
+            down(startPt)
+            moveBy(Offset(0f, -140f))
+            moveBy(Offset(0f, -500f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val atTopRight = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Tiny object must move all the way flush to right edge (got ${atTopRight.offsetXNorm})", atTopRight.offsetXNorm > 0.47f && atTopRight.offsetXNorm < 0.50f)
+        assertTrue("Tiny object must move all the way flush to top edge (got ${atTopRight.offsetYNorm})", atTopRight.offsetYNorm < -0.47f && atTopRight.offsetYNorm > -0.50f)
+
+        // Ensure object did not cross into top tab bar
+        val topBar = composeRule.onNodeWithTag("top_tab_bar_container").getBoundsInRoot()
+        val hitBounds = composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("Tiny object at top-right corner (${hitBounds.top}) must not enter top bar (${topBar.bottom})", hitBounds.top >= topBar.bottom - 2.dp)
     }
 }
 
