@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -205,14 +206,14 @@ fun ExportCropOverlay(
                         val sceneImageBitmap = remember(session) { session.sceneBitmap.asImageBitmap() }
 
                         fun computeFinalCropRect(): ImageCropRect {
-                            val invScale = 1f / imgScale.coerceAtLeast(1f)
-                            val origLeft = (0.5f + (frame.left - 0.5f - panXNorm) * invScale).coerceIn(0f, 0.88f)
-                            val origTop = (0.5f + (frame.top - 0.5f - panYNorm) * invScale).coerceIn(0f, 0.88f)
+                            val invScale = 1f / imgScale.coerceIn(0.25f, 12f)
+                            val origLeft = (0.5f + (frame.left - 0.5f - panXNorm) * invScale).coerceIn(-4f, 4.99f)
+                            val origTop = (0.5f + (frame.top - 0.5f - panYNorm) * invScale).coerceIn(-4f, 4.99f)
                             val origRight = (0.5f + (frame.right - 0.5f - panXNorm) * invScale)
-                                .coerceIn((origLeft + 0.12f).coerceAtMost(1f), 1f)
+                                .coerceIn(origLeft + 0.005f, 5f)
                             val origBottom = (0.5f + (frame.bottom - 0.5f - panYNorm) * invScale)
-                                .coerceIn((origTop + 0.12f).coerceAtMost(1f), 1f)
-                            return ImageCropRect(origLeft, origTop, origRight, origBottom).normalized()
+                                .coerceIn(origTop + 0.005f, 5f)
+                            return ImageCropRect(origLeft, origTop, origRight, origBottom)
                         }
 
                         val finalCropRect = computeFinalCropRect()
@@ -315,39 +316,75 @@ fun ExportCropOverlay(
                                         .clip(RoundedCornerShape(4.dp))
                                         .clipToBounds()
                                         .pointerInput(session) {
+                                            val startSlopPx = (viewConfiguration.touchSlop * 0.65f).coerceAtLeast(5f)
                                             awaitEachGesture {
                                                 awaitFirstDown(requireUnconsumed = false)
                                                 var movingFrame = false
                                                 var decided = false
+                                                var wasMultiTouch = false
+                                                var accumPan = Offset.Zero
                                                 do {
                                                     val event = awaitPointerEvent()
                                                     val pressed = event.changes.count { it.pressed }
                                                     if (pressed >= 2) {
                                                         decided = true
                                                         movingFrame = false
+                                                        wasMultiTouch = true
                                                         val zoom = event.calculateZoom()
                                                         val pan = event.calculatePan()
+                                                        val centroid = event.calculateCentroid(useCurrent = true)
                                                         if (zoom != 1f || pan != Offset.Zero) {
-                                                            val nextScale = (imgScale * zoom).coerceIn(1f, 8f)
-                                                            val maxPan = ((nextScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                                            val w = size.width.coerceAtLeast(1).toFloat()
+                                                            val h = size.height.coerceAtLeast(1).toFloat()
+                                                            val prevScale = imgScale
+                                                            val nextScale = (prevScale * zoom).coerceIn(0.25f, 12f)
+                                                            val ratio = nextScale / prevScale.coerceAtLeast(0.01f)
+                                                            val cxN = if (centroid != Offset.Unspecified) (centroid.x / w) else 0.5f
+                                                            val cyN = if (centroid != Offset.Unspecified) (centroid.y / h) else 0.5f
+                                                            val dxN = pan.x / w
+                                                            val dyN = pan.y / h
+                                                            val maxPan = kotlin.math.max(0.5f, (nextScale - 1f).coerceAtLeast(0f) * 0.5f + 0.5f)
                                                             imgScale = nextScale
-                                                            panXNorm = (panXNorm + pan.x / size.width.coerceAtLeast(1)).coerceIn(-maxPan, maxPan)
-                                                            panYNorm = (panYNorm + pan.y / size.height.coerceAtLeast(1)).coerceIn(-maxPan, maxPan)
+                                                            panXNorm = (dxN + (cxN - 0.5f) * (1f - ratio) + panXNorm * ratio)
+                                                                .coerceIn(-maxPan, maxPan)
+                                                            panYNorm = (dyN + (cyN - 0.5f) * (1f - ratio) + panYNorm * ratio)
+                                                                .coerceIn(-maxPan, maxPan)
                                                             event.changes.forEach { it.consume() }
                                                         }
                                                     } else if (pressed == 1) {
-                                                        val pan = event.calculatePan()
-                                                        if (!decided && pan.getDistance() > 2f) {
-                                                            decided = true
-                                                            val p = event.changes.first().position
-                                                            val nx = p.x / size.width.coerceAtLeast(1)
-                                                            val ny = p.y / size.height.coerceAtLeast(1)
-                                                            val f = liveFrame
-                                                            val isFullFree = (f.right - f.left) >= 0.98f && (f.bottom - f.top) >= 0.98f
-                                                            val insideFrame = nx in f.left..f.right && ny in f.top..f.bottom
-                                                            movingFrame = !isFullFree && insideFrame
+                                                        if (wasMultiTouch) {
+                                                            continue
                                                         }
-                                                        if (decided && pan != Offset.Zero) {
+                                                        val pan = event.calculatePan()
+                                                        if (!decided) {
+                                                            accumPan += pan
+                                                            if (accumPan.getDistance() >= startSlopPx) {
+                                                                decided = true
+                                                                val p = event.changes.first().position
+                                                                val nx = p.x / size.width.coerceAtLeast(1)
+                                                                val ny = p.y / size.height.coerceAtLeast(1)
+                                                                val f = liveFrame
+                                                                val isFullFree = (f.right - f.left) >= 0.98f && (f.bottom - f.top) >= 0.98f
+                                                                val insideFrame = nx in f.left..f.right && ny in f.top..f.bottom
+                                                                movingFrame = !isFullFree && insideFrame
+                                                                val w = size.width.coerceAtLeast(1)
+                                                                val h = size.height.coerceAtLeast(1)
+                                                                val dxN = accumPan.x / w
+                                                                val dyN = accumPan.y / h
+                                                                if (movingFrame) {
+                                                                    val fw = f.right - f.left
+                                                                    val fh = f.bottom - f.top
+                                                                    val nl = (f.left + dxN).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
+                                                                    val nt = (f.top + dyN).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
+                                                                    frame = ImageCropRect(nl, nt, nl + fw, nt + fh)
+                                                                } else if (kotlin.math.abs(imgScale - 1f) > 0.01f) {
+                                                                    val maxPan = kotlin.math.max(0.5f, (imgScale - 1f).coerceAtLeast(0f) * 0.5f + 0.5f)
+                                                                    panXNorm = (panXNorm + dxN).coerceIn(-maxPan, maxPan)
+                                                                    panYNorm = (panYNorm + dyN).coerceIn(-maxPan, maxPan)
+                                                                }
+                                                                event.changes.forEach { it.consume() }
+                                                            }
+                                                        } else if (pan != Offset.Zero) {
                                                             val dxN = pan.x / size.width.coerceAtLeast(1)
                                                             val dyN = pan.y / size.height.coerceAtLeast(1)
                                                             if (movingFrame) {
@@ -357,8 +394,8 @@ fun ExportCropOverlay(
                                                                 val nl = (f.left + dxN).coerceIn(0f, (1f - fw).coerceAtLeast(0f))
                                                                 val nt = (f.top + dyN).coerceIn(0f, (1f - fh).coerceAtLeast(0f))
                                                                 frame = ImageCropRect(nl, nt, nl + fw, nt + fh)
-                                                            } else if (imgScale > 1.01f) {
-                                                                val maxPan = ((imgScale - 1f) * 0.5f).coerceAtLeast(0f)
+                                                            } else if (kotlin.math.abs(imgScale - 1f) > 0.01f) {
+                                                                val maxPan = kotlin.math.max(0.5f, (imgScale - 1f).coerceAtLeast(0f) * 0.5f + 0.5f)
                                                                 panXNorm = (panXNorm + dxN).coerceIn(-maxPan, maxPan)
                                                                 panYNorm = (panYNorm + dyN).coerceIn(-maxPan, maxPan)
                                                             }
@@ -449,47 +486,47 @@ fun ExportCropOverlay(
 
                                 ExportCropEdgeHandle(cxDp, tDp, isHorizontal = true, tag = "export_crop_edge_top") { _, dy ->
                                     val cur = liveFrame
-                                    frame = cur.copy(top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.12f))
+                                    frame = cur.copy(top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.03f))
                                 }
                                 ExportCropEdgeHandle(cxDp, bDp, isHorizontal = true, tag = "export_crop_edge_bottom") { _, dy ->
                                     val cur = liveFrame
-                                    frame = cur.copy(bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.12f, 1f))
+                                    frame = cur.copy(bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.03f, 1f))
                                 }
                                 ExportCropEdgeHandle(lDp, cyDp, isHorizontal = false, tag = "export_crop_edge_left") { dx, _ ->
                                     val cur = liveFrame
-                                    frame = cur.copy(left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.12f))
+                                    frame = cur.copy(left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.03f))
                                 }
                                 ExportCropEdgeHandle(rDp, cyDp, isHorizontal = false, tag = "export_crop_edge_right") { dx, _ ->
                                     val cur = liveFrame
-                                    frame = cur.copy(right = (cur.right + dx / boxW).coerceIn(cur.left + 0.12f, 1f))
+                                    frame = cur.copy(right = (cur.right + dx / boxW).coerceIn(cur.left + 0.03f, 1f))
                                 }
 
                                 ExportCropCornerHandle(lDp, tDp, "export_crop_corner_tl") { dx, dy ->
                                     val cur = liveFrame
                                     frame = cur.copy(
-                                        left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.12f),
-                                        top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.12f)
+                                        left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.03f),
+                                        top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.03f)
                                     )
                                 }
                                 ExportCropCornerHandle(rDp, tDp, "export_crop_corner_tr") { dx, dy ->
                                     val cur = liveFrame
                                     frame = cur.copy(
-                                        right = (cur.right + dx / boxW).coerceIn(cur.left + 0.12f, 1f),
-                                        top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.12f)
+                                        right = (cur.right + dx / boxW).coerceIn(cur.left + 0.03f, 1f),
+                                        top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.03f)
                                     )
                                 }
                                 ExportCropCornerHandle(lDp, bDp, "export_crop_corner_bl") { dx, dy ->
                                     val cur = liveFrame
                                     frame = cur.copy(
-                                        left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.12f),
-                                        bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.12f, 1f)
+                                        left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.03f),
+                                        bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.03f, 1f)
                                     )
                                 }
                                 ExportCropCornerHandle(rDp, bDp, "export_crop_corner_br") { dx, dy ->
                                     val cur = liveFrame
                                     frame = cur.copy(
-                                        right = (cur.right + dx / boxW).coerceIn(cur.left + 0.12f, 1f),
-                                        bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.12f, 1f)
+                                        right = (cur.right + dx / boxW).coerceIn(cur.left + 0.03f, 1f),
+                                        bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.03f, 1f)
                                     )
                                 }
                             }

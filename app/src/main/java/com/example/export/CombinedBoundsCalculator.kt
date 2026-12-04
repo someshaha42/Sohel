@@ -238,7 +238,13 @@ object CombinedBoundsCalculator {
                         )
                     } else nomRect
 
-                    val activeLocal = nomRect.union(clampedChild)
+                    val activeLocal = if (localChildren.isValid && layer.transform3D.isIdentity()) {
+                        clampedChild
+                    } else if (localChildren.isValid) {
+                        nomRect.union(clampedChild)
+                    } else {
+                        nomRect
+                    }
                     val bleed = computeRasterEffectPadding(layer.effectStyle, world.resolutionFactor)
                     val paddedLocal = if (layer.effectiveLiveCrop.isFull()) {
                         activeLocal.expand(bleed.left, bleed.top, bleed.right, bleed.bottom)
@@ -508,8 +514,10 @@ object CombinedBoundsCalculator {
                 }
                 is TextLayer -> {
                     if (layer.text.isNotBlank()) {
-                        val effWorldPt = (layer.fontSizeSp * boundsResult.worldSpace.resolutionFactor * cumulativeScale).coerceAtLeast(8f)
-                        val textD = max(7.0f, (112f / effWorldPt)).coerceAtMost(10.0f)
+                        val effWorldPt = (layer.fontSizeSp * boundsResult.worldSpace.resolutionFactor * cumulativeScale).coerceAtLeast(1f)
+                        val cropMaxWorld = max(cropWorldRect.width, cropWorldRect.height).coerceAtLeast(0.25f)
+                        val crispVectorDensity = 2048f / cropMaxWorld
+                        val textD = max(7.0f, max(112f / effWorldPt, crispVectorDensity)).coerceAtMost(2048f)
                         maxTextDensity = max(maxTextDensity, textD)
                     }
                 }
@@ -529,8 +537,13 @@ object CombinedBoundsCalculator {
             }
         }
 
-        val chosen = max(maxPhotoDensity, maxTextDensity)
-        return (if (chosen > 0.1f) chosen else 4.0f).coerceIn(1.5f, 32f)
+        val chosen = when {
+            maxPhotoDensity > 0.1f && maxTextDensity > 0.1f -> max(maxPhotoDensity, maxTextDensity)
+            maxPhotoDensity > 0.1f -> maxPhotoDensity
+            maxTextDensity > 0.1f -> maxTextDensity
+            else -> 4.0f
+        }
+        return chosen.coerceIn(1.5f, 2048f)
     }
 
     fun computeObjectNativeDimensions(

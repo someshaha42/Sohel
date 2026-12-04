@@ -240,6 +240,15 @@ data class ImageCropRect(
         val b = bottom.coerceIn((t + 0.15f).coerceAtMost(1f), 1f)
         return ImageCropRect(l, t, r, b)
     }
+
+    fun normalizedTight(minSpan: Float = 0.005f): ImageCropRect {
+        val span = minSpan.coerceIn(0.001f, 0.5f)
+        val l = left.coerceIn(0f, 1f - span)
+        val t = top.coerceIn(0f, 1f - span)
+        val r = right.coerceIn((l + span).coerceAtMost(1f), 1f)
+        val b = bottom.coerceIn((t + span).coerceAtMost(1f), 1f)
+        return ImageCropRect(l, t, r, b)
+    }
 }
 
 @Serializable

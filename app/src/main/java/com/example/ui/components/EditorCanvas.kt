@@ -100,10 +100,12 @@ import com.example.model.ProjectDocument
 import com.example.model.TextLayer
 import com.example.ui.StudioViewModel
 import com.example.ui.TransformLockState
+import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -312,10 +314,9 @@ fun EditorCanvasViewport(
                         .pointerInput(isZoomMode, isEyedropperActive, isCropMode) {
                             val safeDensity = viewportDensity.coerceAtLeast(1f)
                             val initialDragSlopPx = (6f * safeDensity).coerceAtLeast(4f)
-                            val axisSwitchThresholdPx = (20f * safeDensity).coerceAtLeast(14f)
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                                var activeId = down.id
+                                val activeId = down.id
                                 var totalPan = Offset.Zero
                                 var pastDragSlop = false
                                 var pastTapSlop = false
@@ -323,8 +324,6 @@ fun EditorCanvasViewport(
                                 var releasedChange: PointerInputChange? = null
                                 var gestureStarted = false
                                 var viewportPanStarted = false
-                                var lockedAxis = DragAxis.NONE
-                                var switchAccumPerpPx = 0f
 
                                 try {
                                     while (true) {
@@ -363,12 +362,6 @@ fun EditorCanvasViewport(
                                             liveEditingFillMedia &&
                                             targetLayer.fillStyle.hasActiveTexture() &&
                                             !liveLocks.positionLocked
-                                        val canDragSelectedFromViewport = allowViewportTransform &&
-                                            targetId != null &&
-                                            targetLayer != null &&
-                                            !targetLayer.locked &&
-                                            !liveEditingFillMedia &&
-                                            !liveLocks.positionLocked
                                         val canPanEmptyViewport = allowViewportTransform && targetId == null
 
                                         if (!pastDragSlop) {
@@ -392,23 +385,6 @@ fun EditorCanvasViewport(
                                                         0f
                                                     )
                                                     active.consume()
-                                                } else if (canDragSelectedFromViewport) {
-                                                    gestureStarted = true
-                                                    onBeginTransformTransaction()
-                                                    val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
-                                                    val safeW = canvasBoxWpx.coerceAtLeast(1f)
-                                                    val safeH = canvasBoxHpx.coerceAtLeast(1f)
-                                                    if (abs(totalPan.x) >= abs(totalPan.y)) {
-                                                        lockedAxis = DragAxis.HORIZONTAL
-                                                        val dxCanvasPx = totalPan.x / safeCanvasZ
-                                                        onTransformLayer(targetId, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
-                                                    } else {
-                                                        lockedAxis = DragAxis.VERTICAL
-                                                        val dyCanvasPx = totalPan.y / safeCanvasZ
-                                                        onTransformLayer(targetId, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
-                                                    }
-                                                    switchAccumPerpPx = 0f
-                                                    active.consume()
                                                 } else if (canPanEmptyViewport) {
                                                     viewportPanStarted = true
                                                     onCanvasViewportTransform(1f, totalPan.x, totalPan.y)
@@ -430,52 +406,6 @@ fun EditorCanvasViewport(
                                                     1f,
                                                     0f
                                                 )
-                                            } else if (gestureStarted && canDragSelectedFromViewport) {
-                                                active.consume()
-                                                val safeCanvasZ = liveCanvasZoom.coerceAtLeast(1e-5f)
-                                                val safeW = canvasBoxWpx.coerceAtLeast(1f)
-                                                val safeH = canvasBoxHpx.coerceAtLeast(1f)
-                                                when (lockedAxis) {
-                                                    DragAxis.HORIZONTAL -> {
-                                                        if (abs(delta.y) > abs(delta.x) * 1.4f && abs(delta.y) > 0.5f) {
-                                                            switchAccumPerpPx += delta.y
-                                                            if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
-                                                                lockedAxis = DragAxis.VERTICAL
-                                                                val dyCanvasPx = switchAccumPerpPx / safeCanvasZ
-                                                                onTransformLayer(targetId, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
-                                                                switchAccumPerpPx = 0f
-                                                            }
-                                                        } else {
-                                                            if (abs(delta.x) >= abs(delta.y)) {
-                                                                switchAccumPerpPx = 0f
-                                                            }
-                                                            if (delta.x != 0f) {
-                                                                val dxCanvasPx = delta.x / safeCanvasZ
-                                                                onTransformLayer(targetId, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
-                                                            }
-                                                        }
-                                                    }
-                                                    DragAxis.VERTICAL -> {
-                                                        if (abs(delta.x) > abs(delta.y) * 1.4f && abs(delta.x) > 0.5f) {
-                                                            switchAccumPerpPx += delta.x
-                                                            if (abs(switchAccumPerpPx) >= axisSwitchThresholdPx) {
-                                                                lockedAxis = DragAxis.HORIZONTAL
-                                                                val dxCanvasPx = switchAccumPerpPx / safeCanvasZ
-                                                                onTransformLayer(targetId, dxCanvasPx / safeW, 0f, 1f, 0f, 1f, 1f)
-                                                                switchAccumPerpPx = 0f
-                                                            }
-                                                        } else {
-                                                            if (abs(delta.y) >= abs(delta.x)) {
-                                                                switchAccumPerpPx = 0f
-                                                            }
-                                                            if (delta.y != 0f) {
-                                                                val dyCanvasPx = delta.y / safeCanvasZ
-                                                                onTransformLayer(targetId, 0f, dyCanvasPx / safeH, 1f, 0f, 1f, 1f)
-                                                            }
-                                                        }
-                                                    }
-                                                    DragAxis.NONE -> Unit
-                                                }
                                             } else if (viewportPanStarted && canPanEmptyViewport) {
                                                 active.consume()
                                                 onCanvasViewportTransform(1f, delta.x, delta.y)
@@ -520,11 +450,6 @@ fun EditorCanvasViewport(
                     translationX = canvasPan.first
                     translationY = canvasPan.second
                 }
-                .then(
-                    if ((!isCreatorViewActive || isPreviewMirror) && highlightBorderColor != null) {
-                        Modifier.border(width = 1.5.dp, color = highlightBorderColor)
-                    } else Modifier
-                )
                 .testTag("editor_canvas_viewport")
                 .then(
                     if (!isPreviewMirror && isEyedropperActive) {
@@ -690,6 +615,21 @@ fun EditorCanvasViewport(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
+            }
+
+            // Visual-only theme-aware canvas boundary border (never exported)
+            if (!isPreviewMirror && !isCreatorViewActive) {
+                val canvasBoundaryColor = highlightBorderColor ?: if (StudioStyleTheme.colors.isDark) {
+                    Color.White
+                } else {
+                    Color(0xFF141824)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(width = 2.5.dp, color = canvasBoundaryColor)
+                        .testTag("canvas_boundary_border")
+                )
             }
         }
     }
@@ -1101,6 +1041,8 @@ private fun RenderCanvasLayerNode(
                                 localRect = groupEffLocalRect,
                                 dotColor = dotAccent,
                                 targetLayer = layer,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
                                 hideVisuals = hideSelectionVisuals
                             )
                         }
@@ -1169,6 +1111,8 @@ private fun RenderCanvasLayerNode(
                                 originY = groupOriginY,
                                 dotColor = dotAccent,
                                 targetLayer = layer,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
                                 hideVisuals = hideSelectionVisuals
                             )
                         }
@@ -1360,6 +1304,8 @@ private fun RenderCanvasLayerNode(
                                     localRect = imgEffLocalRect,
                                     dotColor = dotAccent,
                                     targetLayer = layer,
+                                    parentScale = parentScale,
+                                    canvasZoom = canvasZoom,
                                     hideVisuals = hideSelectionVisuals
                                 )
                             }
@@ -1482,6 +1428,8 @@ private fun RenderCanvasLayerNode(
                                     localRect = imgEffLocalRect,
                                     dotColor = dotAccent,
                                     targetLayer = layer,
+                                    parentScale = parentScale,
+                                    canvasZoom = canvasZoom,
                                     hideVisuals = hideSelectionVisuals
                                 )
                             }
@@ -1598,7 +1546,7 @@ private fun RenderCanvasLayerNode(
                 if (useOffscreenText) {
                     val texScale = quantizedZoom
                         .coerceAtMost(960f / maxOf(boxWpx, boxHpx).coerceAtLeast(1f))
-                        .coerceAtLeast(1f)
+                        .coerceAtLeast(0.25f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
                     val preparedTextPair = remember(
                         layer.text,
@@ -1802,7 +1750,10 @@ private fun RenderCanvasLayerNode(
                                 originX = textOriginX,
                                 originY = textOriginY,
                                 localRect = textEffLocalRect,
+                                dotColor = dotAccent,
                                 targetLayer = layer,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
                                 hideVisuals = hideSelectionVisuals
                             )
                         }
@@ -1874,7 +1825,10 @@ private fun RenderCanvasLayerNode(
                                 originX = textOriginX,
                                 originY = textOriginY,
                                 localRect = textEffLocalRect,
+                                dotColor = dotAccent,
                                 targetLayer = layer,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
                                 hideVisuals = hideSelectionVisuals
                             )
                         }
@@ -2411,9 +2365,9 @@ private fun buildPreparedImageBitmap(
 }
 
 /**
- * Clean Selection Bounding Box Overlay (Image / Group):
- * Draws ONLY the selection frame around the selected layer with zero handle icons or options.
- * Interaction is gesture-only (1-finger touch on object to step-move, 2-finger pinch to zoom).
+ * Visual-Only Selection Bounding Box Overlay (Image / Group):
+ * Draws a crisp, scale-compensated indicator frame strictly to show which object is touched/selected.
+ * Has zero pointerInput, zero interactive handles, and never restricts/clips effects or object motion.
  */
 @Composable
 private fun SelectionDotHandlesOverlay(
@@ -2424,16 +2378,30 @@ private fun SelectionDotHandlesOverlay(
     localRect: RectF = RectF(0f, 0f, boxWpx, boxHpx),
     dotColor: Color,
     targetLayer: EditorLayer,
+    parentScale: Float = 1f,
+    canvasZoom: Float = 1f,
     hideVisuals: Boolean = false
 ) {
     if (hideVisuals) return
     val liveLayer by rememberUpdatedState(targetLayer)
-    Box(modifier = Modifier.fillMaxSize().testTag("selection_bounding_box_${liveLayer.id}"))
+    VisualOnlySelectionFrameOverlay(
+        layerId = liveLayer.id,
+        boxWpx = boxWpx,
+        boxHpx = boxHpx,
+        originX = originX,
+        originY = originY,
+        localRect = localRect,
+        transform3D = liveLayer.transform3D,
+        effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.01f),
+        effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.01f),
+        frameColor = dotColor
+    )
 }
 
 /**
- * Clean Selection Bounding Box Overlay (Text):
- * Completely borderless selection: no visible frame/border drawn, preserving testTag & accessibility.
+ * Visual-Only Selection Bounding Box Overlay (Text):
+ * Draws a crisp, scale-compensated indicator frame strictly to show which text object is touched/selected.
+ * Has zero pointerInput, zero interactive handles, and never restricts/clips effects or text bounds.
  */
 @Composable
 private fun TextSelectionHandlesOverlay(
@@ -2442,12 +2410,137 @@ private fun TextSelectionHandlesOverlay(
     originX: Float,
     originY: Float,
     localRect: RectF = RectF(0f, 0f, boxWpx, boxHpx),
+    dotColor: Color = MinimalistRoyalBlue,
     targetLayer: TextLayer,
+    parentScale: Float = 1f,
+    canvasZoom: Float = 1f,
     hideVisuals: Boolean = false
 ) {
     if (hideVisuals) return
     val liveLayer by rememberUpdatedState(targetLayer)
-    Box(modifier = Modifier.fillMaxSize().testTag("selection_bounding_box_${liveLayer.id}"))
+    VisualOnlySelectionFrameOverlay(
+        layerId = liveLayer.id,
+        boxWpx = boxWpx,
+        boxHpx = boxHpx,
+        originX = originX,
+        originY = originY,
+        localRect = localRect,
+        transform3D = liveLayer.transform3D,
+        effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.01f),
+        effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.01f),
+        frameColor = dotColor
+    )
+}
+
+@Composable
+private fun VisualOnlySelectionFrameOverlay(
+    layerId: String,
+    boxWpx: Float,
+    boxHpx: Float,
+    originX: Float,
+    originY: Float,
+    localRect: RectF,
+    transform3D: com.example.model.Layer3DTransform,
+    effectiveScaleX: Float,
+    effectiveScaleY: Float,
+    frameColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("selection_bounding_box_$layerId")
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val sx = effectiveScaleX.coerceAtLeast(0.01f)
+            val sy = effectiveScaleY.coerceAtLeast(0.01f)
+            val padPx = 5.dp.toPx()
+            val haloW = 3.dp.toPx()
+            val strokeW = 1.6.dp.toPx()
+            val cornerLen = 8.dp.toPx()
+            val cornerW = 2.6.dp.toPx()
+
+            val corners: List<Offset> = if (transform3D.isIdentity()) {
+                val sl = (originX + localRect.left) * sx - padPx
+                val st = (originY + localRect.top) * sy - padPx
+                val sr = (originX + localRect.right) * sx + padPx
+                val sb = (originY + localRect.bottom) * sy + padPx
+                listOf(
+                    Offset(sl, st),
+                    Offset(sr, st),
+                    Offset(sr, sb),
+                    Offset(sl, sb)
+                )
+            } else {
+                val quad = LayerTransformMatrix.mapQuadForRect(
+                    left = localRect.left,
+                    top = localRect.top,
+                    right = localRect.right,
+                    bottom = localRect.bottom,
+                    boxW = boxWpx.coerceAtLeast(1f),
+                    boxH = boxHpx.coerceAtLeast(1f),
+                    transform3D = transform3D
+                )
+                val raw = (0 until 4).map { i ->
+                    Offset((originX + quad[i * 2]) * sx, (originY + quad[i * 2 + 1]) * sy)
+                }
+                val cx = raw.sumOf { it.x.toDouble() }.toFloat() * 0.25f
+                val cy = raw.sumOf { it.y.toDouble() }.toFloat() * 0.25f
+                raw.map { pt ->
+                    val vx = pt.x - cx
+                    val vy = pt.y - cy
+                    val len = hypot(vx, vy).coerceAtLeast(1f)
+                    Offset(pt.x + (vx / len) * (padPx * 1.4f), pt.y + (vy / len) * (padPx * 1.4f))
+                }
+            }
+
+            val outlinePath = Path().apply {
+                moveTo(corners[0].x, corners[0].y)
+                lineTo(corners[1].x, corners[1].y)
+                lineTo(corners[2].x, corners[2].y)
+                lineTo(corners[3].x, corners[3].y)
+                close()
+            }
+
+            drawContext.canvas.save()
+            drawContext.canvas.scale(1f / sx, 1f / sy)
+            drawPath(
+                path = outlinePath,
+                color = Color.Black.copy(alpha = 0.45f),
+                style = Stroke(width = haloW)
+            )
+            drawPath(
+                path = outlinePath,
+                color = frameColor.copy(alpha = 0.95f),
+                style = Stroke(width = strokeW)
+            )
+            for (i in 0 until 4) {
+                val p = corners[i]
+                val prev = corners[(i + 3) % 4]
+                val next = corners[(i + 1) % 4]
+                val dPrev = Offset(prev.x - p.x, prev.y - p.y)
+                val dNext = Offset(next.x - p.x, next.y - p.y)
+                val lenPrev = hypot(dPrev.x, dPrev.y).coerceAtLeast(1f)
+                val lenNext = hypot(dNext.x, dNext.y).coerceAtLeast(1f)
+                val armPrev = min(cornerLen, lenPrev * 0.35f)
+                val armNext = min(cornerLen, lenNext * 0.35f)
+                val tickEndPrev = Offset(p.x + (dPrev.x / lenPrev) * armPrev, p.y + (dPrev.y / lenPrev) * armPrev)
+                val tickEndNext = Offset(p.x + (dNext.x / lenNext) * armNext, p.y + (dNext.y / lenNext) * armNext)
+                drawLine(
+                    color = frameColor,
+                    start = tickEndPrev,
+                    end = p,
+                    strokeWidth = cornerW
+                )
+                drawLine(
+                    color = frameColor,
+                    start = p,
+                    end = tickEndNext,
+                    strokeWidth = cornerW
+                )
+            }
+            drawContext.canvas.restore()
+        }
+    }
 }
 
 private enum class DragAxis {

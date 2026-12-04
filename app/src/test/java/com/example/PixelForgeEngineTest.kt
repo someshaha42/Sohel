@@ -771,8 +771,8 @@ class PixelForgeEngineTest {
             vm.createNewProject()
             val textId = vm.addTextLayer("Z")!!
 
-            vm.updateCanvasViewportTransform(zoomDelta = 80f, panDx = 0f, panDy = 0f)
-            assertEquals(80f, vm.canvasZoom.value, 0.01f)
+            vm.updateCanvasViewportTransform(zoomDelta = 80f, panDx = 5000f, panDy = -5000f)
+            assertEquals("Finite canvas zoom must stay bounded at max 5x", 5f, vm.canvasZoom.value, 0.01f)
 
             vm.setSelectedLayerScale(60f)
             val scaledLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
@@ -1588,29 +1588,29 @@ class PixelForgeEngineTest {
     }
 
     @Test
-    fun unboundedCanvasAllowsFreeObjectMovementWithoutWallClamping() {
+    fun finiteCanvasClampsObjectsAtAllFourCanvasEdgesAndCorners() {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
         vm.updateCanvasViewportSize(400f, 800f)
 
         val textId = vm.addTextLayer("Ok")!!
 
-        // Drag far beyond top-right corner -> must move freely past old walls without clamping
+        // Drag far beyond top-right corner -> must stop cleanly flush inside canvas right & top edges
         vm.transformLayerTransient(textId, deltaXNorm = 2.0f, deltaYNorm = -2.0f, scaleFactor = 1f, rotationDelta = 0f)
         vm.endTransformTransaction()
         val topRight = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals("Unbounded canvas must allow X movement past right edge", 2.0f, topRight.offsetXNorm, 0.01f)
-        assertEquals("Unbounded canvas must allow Y movement past top edge", -2.0f, topRight.offsetYNorm, 0.01f)
+        assertTrue("Finite canvas must clamp X within right edge (got ${topRight.offsetXNorm})", topRight.offsetXNorm in 0.1f..0.495f)
+        assertTrue("Finite canvas must clamp Y within top edge (got ${topRight.offsetYNorm})", topRight.offsetYNorm in -0.495f..-0.1f)
 
-        // Nudge far beyond bottom-left corner -> must move freely past old walls without clamping
+        // Move far beyond bottom-left corner -> must stop cleanly flush inside canvas left & bottom edges
         vm.moveSelectedLayerXYTransient(deltaXNorm = -3.0f, deltaYNorm = 3.0f)
         vm.endTransformTransaction()
         val bottomLeft = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertEquals("Unbounded canvas must allow X movement past left edge", -1.0f, bottomLeft.offsetXNorm, 0.01f)
-        assertEquals("Unbounded canvas must allow Y movement past bottom edge", 1.0f, bottomLeft.offsetYNorm, 0.01f)
+        assertTrue("Finite canvas must clamp X within left edge (got ${bottomLeft.offsetXNorm})", bottomLeft.offsetXNorm in -0.495f..-0.1f)
+        assertTrue("Finite canvas must clamp Y within bottom edge (got ${bottomLeft.offsetYNorm})", bottomLeft.offsetYNorm in 0.1f..0.495f)
 
-        // Photo layer also moves freely across unbounded canvas without clamping
-        val imgFile = File(context.cacheDir, "unbounded_test_img_${System.nanoTime()}.png")
+        // Photo layer also stops strictly inside finite canvas bounds
+        val imgFile = File(context.cacheDir, "bounded_test_img_${System.nanoTime()}.png")
         android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
             bmp.eraseColor(Color.RED)
             FileOutputStream(imgFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
@@ -1636,8 +1636,8 @@ class PixelForgeEngineTest {
             vm.transformLayerTransient(imgLayer.id, deltaXNorm = 1.5f, deltaYNorm = 1.5f, scaleFactor = 1f, rotationDelta = 0f)
             vm.endTransformTransaction()
             val movedImg = StudioViewModel.findLayerRecursive(vm.document.value.layers, imgLayer.id) as ImageLayer
-            assertEquals("Image X moves freely without wall clamping", 1.5f, movedImg.offsetXNorm, 0.01f)
-            assertEquals("Image Y moves freely without wall clamping", 1.5f, movedImg.offsetYNorm, 0.01f)
+            assertTrue("Image X must stay clamped inside right edge (got ${movedImg.offsetXNorm})", movedImg.offsetXNorm in 0.05f..0.495f)
+            assertTrue("Image Y must stay clamped inside bottom edge (got ${movedImg.offsetYNorm})", movedImg.offsetYNorm in 0.05f..0.495f)
             repo.deleteProject(docWithImg.id)
         }
         imgFile.delete()
@@ -2450,6 +2450,92 @@ class PixelForgeEngineTest {
         val paddedSpaced = renderEngine.measureTextLayerBounds(spacedLayer, 36f, 300f).widthPx
         assertTrue("Padded measured width of spaced layer ($paddedSpaced) must be at least base ($paddedBase)",
             paddedSpaced >= paddedBase)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun zoomedOutTinyTextAndHighResPhotoDetectTightBoundsAndExportLosslessly() {
+        runBlocking {
+            val ctx = ApplicationProvider.getApplicationContext<Application>()
+            val renderEngine = FontRenderEngine(ctx)
+            val repo = FontRepository(ctx, renderEngine)
+            repo.initialize()
+            val mediaManager = MediaStorageManager(ctx)
+
+            // 1. Text zoomed all the way down to scale=0.05f must tightly frame auto crop & export high-res lossless vector (>1500px)
+            val tinyTextDoc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    TextLayer(
+                        text = "TINY",
+                        fontId = repo.selectedFontId.value,
+                        fontSizeSp = 38f,
+                        scale = 0.05f,
+                        colorArgb = 0xFFFFFFFFL
+                    )
+                )
+            )
+            val textSession = mediaManager.prepareExportCropSession(tinyTextDoc, renderEngine, viewportAspectRatio = 0.5625f)
+            val cropSpanW = textSession.initialAutoCropNorm.right - textSession.initialAutoCropNorm.left
+            val cropSpanH = textSession.initialAutoCropNorm.bottom - textSession.initialAutoCropNorm.top
+            assertTrue("Zoomed-out text crop span W ($cropSpanW) must tightly frame object (~0.55..0.68)", cropSpanW in 0.45f..0.75f)
+            assertTrue("Zoomed-out text crop span H ($cropSpanH) must tightly frame object (~0.55..0.68)", cropSpanH in 0.45f..0.75f)
+
+            val (textOutW, textOutH) = textSession.computeOutputDimensions(textSession.initialAutoCropNorm)
+            assertTrue("Zoomed-out tiny text must export high-resolution >= 1500px (was ${textOutW}x$textOutH)", maxOf(textOutW, textOutH) >= 1500)
+
+            val exportedText = mediaManager.exportAutoCroppedImageToAppAndGallery(
+                document = tinyTextDoc,
+                fontRenderEngine = renderEngine,
+                format = ExportImageFormat.PNG,
+                viewportAspectRatio = 0.5625f,
+                targetLongEdge = maxOf(textOutW, textOutH),
+                customWorldBounds = textSession.cropWorldRectFor(textSession.initialAutoCropNorm)
+            ).getOrThrow()
+            assertTrue("Exported text bitmap must preserve full resolution (${exportedText.width}x${exportedText.height})",
+                maxOf(exportedText.width, exportedText.height) >= 1500)
+            val decodedText = android.graphics.BitmapFactory.decodeFile(exportedText.file.absolutePath)
+            assertNotNull(decodedText)
+            var opaquePixels = 0
+            for (y in 0 until decodedText.height step 4) {
+                for (x in 0 until decodedText.width step 4) {
+                    if (Color.alpha(decodedText.getPixel(x, y)) > 200) opaquePixels++
+                }
+            }
+            decodedText.recycle()
+            exportedText.file.delete()
+            if (!textSession.sceneBitmap.isRecycled) textSession.sceneBitmap.recycle()
+            assertTrue("Exported tiny zoomed-out text must contain sharp crisp glyph pixels ($opaquePixels)", opaquePixels > 500)
+
+            // 2. High-res 1500x1000 photo zoomed down to scale=0.05f must tightly detect bounds and preserve full 1500x1000 native pixels
+            val hiResFile = File(ctx.cacheDir, "tiny_hires_photo_${System.nanoTime()}.png")
+            Bitmap.createBitmap(1500, 1000, Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.rgb(30, 160, 220))
+                FileOutputStream(hiResFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+            val tinyPhotoDoc = ProjectDocument(
+                canvas = CanvasDimensions.SQUARE_1_1,
+                background = BackgroundConfig(checkerboardPreviewEnabled = false),
+                layers = listOf(
+                    ImageLayer(
+                        uriString = hiResFile.absolutePath,
+                        originalWidth = 1500,
+                        originalHeight = 1000,
+                        scale = 0.05f
+                    )
+                )
+            )
+            val photoSession = mediaManager.prepareExportCropSession(tinyPhotoDoc, renderEngine, viewportAspectRatio = 1f)
+            val pSpanW = photoSession.initialAutoCropNorm.right - photoSession.initialAutoCropNorm.left
+            assertTrue("Zoomed-out photo crop span W ($pSpanW) must tightly match object (~0.55..0.68)", pSpanW in 0.45f..0.75f)
+            val (pOutW, pOutH) = photoSession.computeOutputDimensions(photoSession.initialAutoCropNorm)
+            assertTrue("Zoomed-out 1500x1000 photo must preserve full native ~1500px width (was $pOutW)", pOutW in 1400..1600)
+            assertTrue("Zoomed-out 1500x1000 photo must preserve full native ~1000px height (was $pOutH)", pOutH in 920..1080)
+            if (!photoSession.sceneBitmap.isRecycled) photoSession.sceneBitmap.recycle()
+            hiResFile.delete()
+        }
     }
 }
 

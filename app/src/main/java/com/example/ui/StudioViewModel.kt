@@ -358,6 +358,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun updateCanvasViewportSize(widthPx: Float, heightPx: Float) {
         if (widthPx > 1f && heightPx > 1f) {
             _canvasViewportSizePx.value = widthPx to heightPx
+            val zoom = _canvasZoom.value.coerceIn(0.5f, 5f)
+            val maxPanX = abs(widthPx * (zoom - 1f)) * 0.5f
+            val maxPanY = abs(heightPx * (zoom - 1f)) * 0.5f
+            val (px, py) = _canvasPan.value
+            _canvasZoom.value = zoom
+            _canvasPan.value = px.coerceIn(-maxPanX, maxPanX) to py.coerceIn(-maxPanY, maxPanY)
         }
     }
 
@@ -550,16 +556,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateCanvasViewportTransform(zoomDelta: Float, panDx: Float, panDy: Float) {
-        val nextZoom = _canvasZoom.value * zoomDelta
-        if (nextZoom.isFinite() && nextZoom > 1e-6f) {
-            _canvasZoom.value = nextZoom
+        val (vpW, vpH) = _canvasViewportSizePx.value
+        val safeW = vpW.coerceAtLeast(1f)
+        val safeH = vpH.coerceAtLeast(1f)
+        val rawNextZoom = _canvasZoom.value * zoomDelta
+        val nextZoom = if (rawNextZoom.isFinite() && rawNextZoom > 1e-6f) {
+            rawNextZoom.coerceIn(0.5f, 5f)
+        } else {
+            _canvasZoom.value.coerceIn(0.5f, 5f)
         }
+        _canvasZoom.value = nextZoom
+        val maxPanX = abs(safeW * (nextZoom - 1f)) * 0.5f
+        val maxPanY = abs(safeH * (nextZoom - 1f)) * 0.5f
         val (px, py) = _canvasPan.value
-        val nextPx = px + panDx
-        val nextPy = py + panDy
-        if (nextPx.isFinite() && nextPy.isFinite()) {
-            _canvasPan.value = nextPx to nextPy
-        }
+        val nextPx = (px + panDx).let { if (it.isFinite()) it else px }.coerceIn(-maxPanX, maxPanX)
+        val nextPy = (py + panDy).let { if (it.isFinite()) it else py }.coerceIn(-maxPanY, maxPanY)
+        _canvasPan.value = nextPx to nextPy
     }
 
     fun resetCanvasViewport() {
@@ -1755,7 +1767,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         layer.rotationDeg
                     }
 
-                    val transformed = layer.withBaseTransform(
+                    val rawTransformed = layer.withBaseTransform(
                         offsetXNorm = nextX,
                         offsetYNorm = nextY,
                         scale = (layer.scale * effScaleFactor).coerceAtLeast(0.05f),
@@ -1763,6 +1775,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         stretchY = (layer.stretchY * effStretchY).coerceAtLeast(0.25f),
                         rotationDeg = nextRot
                     ).withEffectToggles(fitSnapshot = null)
+                    val transformed = if (isTopLevel) clampLayerOffsetToCanvas(rawTransformed) else rawTransformed
                     updatedLayerOffsetX = transformed.offsetXNorm
                     updatedLayerOffsetY = transformed.offsetYNorm
                     updatedLayerRot = transformed.rotationDeg
@@ -1811,11 +1824,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (_transformLocks.value.stretchLocked) return
         val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
         if (targetLayer.locked) return
+        val isTopLevel = _document.value.layers.any { it.id == layerId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (layer.locked) return@mapLayerRecursive layer
-                computeAnchoredStretchTransform(
+                val stretched = computeAnchoredStretchTransform(
                     layer = layer,
                     signX = signX,
                     signY = signY,
@@ -1826,6 +1840,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     canvasWpx = canvasWpx,
                     canvasHpx = canvasHpx
                 )
+                if (isTopLevel) clampLayerOffsetToCanvas(stretched) else stretched
             }
         )
     }
@@ -1897,14 +1912,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             dxCanvasPx = (shiftLocalX * cos(rad)).toFloat()
             dyCanvasPx = (shiftLocalX * sin(rad)).toFloat()
         }
+        val isTopLevel = _document.value.layers.any { it.id == layerId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, layerId) { layer ->
                 if (layer is TextLayer && !layer.locked) {
-                    layer.withTextWrapWidth(nextWrapNorm).withBaseTransform(
+                    val updated = layer.withTextWrapWidth(nextWrapNorm).withBaseTransform(
                         offsetXNorm = layer.offsetXNorm + dxCanvasPx / safeCanvasW,
                         offsetYNorm = layer.offsetYNorm + dyCanvasPx / safeCanvasH
                     )
+                    if (isTopLevel) clampLayerOffsetToCanvas(updated) else updated
                 } else layer
             }
         )
@@ -2291,10 +2308,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                if (layer.locked) layer else layer.withExtraTransforms(transform3D = transform(layer.transform3D))
+                if (layer.locked) layer else {
+                    val updated = layer.withExtraTransforms(transform3D = transform(layer.transform3D))
+                    if (isTopLevel) clampLayerOffsetToCanvas(updated) else updated
+                }
             }
         )
     }
@@ -2303,14 +2324,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (layer.locked) layer else {
-                    layer.withBaseTransform(
+                    val moved = layer.withBaseTransform(
                         offsetXNorm = layer.offsetXNorm + deltaXNorm,
                         offsetYNorm = layer.offsetYNorm + deltaYNorm
                     )
+                    if (isTopLevel) clampLayerOffsetToCanvas(moved) else moved
                 }
             }
         )
@@ -2324,25 +2347,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                if (layer.locked) layer else layer.withBaseTransform(
-                    scale = if (scaleFactor != null) (layer.scale * scaleFactor).coerceIn(0.05f, 100f) else layer.scale,
-                    stretchX = if (stretchXFactor != null) (layer.stretchX * stretchXFactor).coerceIn(0.15f, 8f) else layer.stretchX,
-                    stretchY = if (stretchYFactor != null) (layer.stretchY * stretchYFactor).coerceIn(0.15f, 8f) else layer.stretchY
-                )
+                if (layer.locked) layer else {
+                    val updated = layer.withBaseTransform(
+                        scale = if (scaleFactor != null) (layer.scale * scaleFactor).coerceIn(0.05f, 100f) else layer.scale,
+                        stretchX = if (stretchXFactor != null) (layer.stretchX * stretchXFactor).coerceIn(0.15f, 8f) else layer.stretchX,
+                        stretchY = if (stretchYFactor != null) (layer.stretchY * stretchYFactor).coerceIn(0.15f, 8f) else layer.stretchY
+                    )
+                    if (isTopLevel) clampLayerOffsetToCanvas(updated) else updated
+                }
             }
         )
     }
 
     fun resetSelectedLayer3DMode(modeIndex: Int) {
         val selId = _document.value.selectedLayerId ?: return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         commitChange { doc ->
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, selId) { layer ->
                     if (layer.locked) return@mapLayerRecursive layer
-                    when (modeIndex) {
+                    val reset = when (modeIndex) {
                         0 -> layer.withBaseTransform(offsetXNorm = 0f, offsetYNorm = 0f)
                             .withExtraTransforms(transform3D = layer.transform3D.copy(positionZ = 0f))
                         1 -> layer.withBaseTransform(rotationDeg = 0f)
@@ -2351,6 +2379,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         3 -> layer.withExtraTransforms(transform3D = layer.transform3D.copy(skewXDeg = 0f, skewYDeg = 0f))
                         else -> layer
                     }
+                    if (isTopLevel) clampLayerOffsetToCanvas(reset) else reset
                 }
             )
         }
@@ -2423,6 +2452,50 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 bw to bh
             }
             is GroupLayer -> {
+                val requiresOffscreen = !target.transform3D.isIdentity() ||
+                    !target.liveCrop.isFull() ||
+                    target.blendMode != LayerBlendMode.NORMAL ||
+                    target.fillStyle.hasFill() ||
+                    target.effectStyle.hasEffects()
+                if (!requiresOffscreen && target.children.any { it.visible }) {
+                    var uL = Float.POSITIVE_INFINITY
+                    var uT = Float.POSITIVE_INFINITY
+                    var uR = Float.NEGATIVE_INFINITY
+                    var uB = Float.NEGATIVE_INFINITY
+                    for (child in target.children) {
+                        if (!child.visible) continue
+                        val cb = computeLayerRotatedLocalBounds(child, safeW, safeH, density)
+                        val cx = child.offsetXNorm * safeW
+                        val cy = child.offsetYNorm * safeH
+                        uL = minOf(uL, cx + cb.left)
+                        uT = minOf(uT, cy + cb.top)
+                        uR = maxOf(uR, cx + cb.right)
+                        uB = maxOf(uB, cy + cb.bottom)
+                    }
+                    if (uL.isFinite() && uR > uL && uT.isFinite() && uB > uT) {
+                        val sx = target.scale * target.stretchX
+                        val sy = target.scale * target.stretchY
+                        val rad = Math.toRadians(target.rotationDeg.toDouble())
+                        val cosR = cos(rad).toFloat()
+                        val sinR = sin(rad).toFloat()
+                        val corners = floatArrayOf(uL, uT, uR, uT, uR, uB, uL, uB)
+                        var minRx = Float.POSITIVE_INFINITY
+                        var maxRx = Float.NEGATIVE_INFINITY
+                        var minRy = Float.POSITIVE_INFINITY
+                        var maxRy = Float.NEGATIVE_INFINITY
+                        for (i in 0 until 4) {
+                            val lx = corners[i * 2] * sx
+                            val ly = corners[i * 2 + 1] * sy
+                            val rx = lx * cosR - ly * sinR
+                            val ry = lx * sinR + ly * cosR
+                            if (rx < minRx) minRx = rx
+                            if (rx > maxRx) maxRx = rx
+                            if (ry < minRy) minRy = ry
+                            if (ry > maxRy) maxRy = ry
+                        }
+                        return RectF(minRx, minRy, maxRx, maxRy)
+                    }
+                }
                 val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
                 bp to bp
             }
@@ -2484,6 +2557,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (ry > maxRy) maxRy = ry
         }
         return RectF(minRx, minRy, maxRx, maxRy)
+    }
+
+    private fun clampLayerOffsetToCanvas(layer: EditorLayer): EditorLayer {
+        val (vpW, vpH) = _canvasViewportSizePx.value
+        val safeW = vpW.coerceAtLeast(1f)
+        val safeH = vpH.coerceAtLeast(1f)
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val bounds = computeLayerRotatedLocalBounds(layer, safeW, safeH, density)
+        if (!bounds.left.isFinite() || !bounds.right.isFinite() || !bounds.top.isFinite() || !bounds.bottom.isFinite()) {
+            return layer
+        }
+        val leftFlushX = (-safeW * 0.5f - bounds.left) / safeW
+        val rightFlushX = (safeW * 0.5f - bounds.right) / safeW
+        val lowX = minOf(leftFlushX, rightFlushX)
+        val highX = maxOf(leftFlushX, rightFlushX)
+        val clampedX = layer.offsetXNorm.coerceIn(lowX, highX)
+
+        val topFlushY = (-safeH * 0.5f - bounds.top) / safeH
+        val bottomFlushY = (safeH * 0.5f - bounds.bottom) / safeH
+        val lowY = minOf(topFlushY, bottomFlushY)
+        val highY = maxOf(topFlushY, bottomFlushY)
+        val clampedY = layer.offsetYNorm.coerceIn(lowY, highY)
+
+        return if (clampedX != layer.offsetXNorm || clampedY != layer.offsetYNorm) {
+            layer.withBaseTransform(offsetXNorm = clampedX, offsetYNorm = clampedY)
+        } else {
+            layer
+        }
     }
 
     fun alignSelectedLayerToCanvas(
@@ -2732,21 +2833,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
-                if (!layer.locked) layer.withBaseTransform(rotationDeg = deg) else layer
+                if (!layer.locked) {
+                    val rotated = layer.withBaseTransform(rotationDeg = deg)
+                    if (isTopLevel) clampLayerOffsetToCanvas(rotated) else rotated
+                } else layer
             }
         )
     }
 
     fun rotateSelectedLayerBy(deltaDeg: Float) {
         val selId = _document.value.selectedLayerId ?: return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         commitChange { doc ->
             doc.copy(
                 layers = mapLayerRecursive(doc.layers, selId) { layer ->
                     if (!layer.locked) {
-                        layer.withBaseTransform(rotationDeg = (layer.rotationDeg + deltaDeg) % 360f)
+                        val rotated = layer.withBaseTransform(rotationDeg = (layer.rotationDeg + deltaDeg) % 360f)
+                        if (isTopLevel) clampLayerOffsetToCanvas(rotated) else rotated
                     } else layer
                 }
             )
@@ -2757,12 +2864,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val selId = _document.value.selectedLayerId ?: return
         val existing = findLayerRecursive(_document.value.layers, selId) ?: return
         if (existing.locked) return
+        val isTopLevel = _document.value.layers.any { it.id == selId }
         beginTransformTransaction()
         _document.value = _document.value.copy(
             layers = mapLayerRecursive(_document.value.layers, selId) { layer ->
                 if (!layer.locked) {
-                    layer.withBaseTransform(scale = scale.coerceAtLeast(0.05f))
+                    val scaled = layer.withBaseTransform(scale = scale.coerceAtLeast(0.05f))
                         .withEffectToggles(fitSnapshot = null)
+                    if (isTopLevel) clampLayerOffsetToCanvas(scaled) else scaled
                 } else layer
             }
         )

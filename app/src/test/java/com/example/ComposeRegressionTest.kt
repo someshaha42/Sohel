@@ -1018,68 +1018,73 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("vertical_stretch_handle_1").assertDoesNotExist()
         composeRule.onNodeWithTag("corner_zoom_dot_0").assertDoesNotExist()
 
-        // 2. Single-finger horizontal drag anywhere on canvas (away from object center) moves smoothly 1:1 locked to X axis
+        // 2. Single-finger drag OUTSIDE the object hit box (on selection border padding / empty canvas) must NOT move the object
         val canvasBounds = composeRule.onNodeWithTag("editor_canvas_viewport").getBoundsInRoot()
         val emptyTopLeft = Offset(
             x = (canvasBounds.left.value + 24f),
             y = (canvasBounds.top.value + 24f)
         )
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            down(Offset(width * 0.15f, height * 0.35f))
-            moveBy(Offset(25f, 6f))
-            moveBy(Offset(35f, 7f))
-            moveBy(Offset(30f, 5f))
+            down(Offset(width * 0.12f, height * 0.30f))
+            moveBy(Offset(40f, 8f))
+            moveBy(Offset(40f, 8f))
             up()
         }
         composeRule.waitForIdle()
 
-        val afterHoriz = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Horizontal drag from empty canvas must move positively on X (was ${afterHoriz.offsetXNorm})", afterHoriz.offsetXNorm > 0.05f)
-        assertEquals("Horizontal drag must keep Y strictly unchanged", 0f, afterHoriz.offsetYNorm, 0.0001f)
-        assertEquals("Single-finger drag must not rotate", 0f, afterHoriz.rotationDeg, 0.0001f)
+        val afterOutsideDrag = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals("Touching/dragging outside object hit box must NOT move X", 0f, afterOutsideDrag.offsetXNorm, 0.0001f)
+        assertEquals("Touching/dragging outside object hit box must NOT move Y", 0f, afterOutsideDrag.offsetYNorm, 0.0001f)
 
-        // 3. Single-finger vertical drag anywhere on canvas stays strictly locked to Y axis
-        val xBeforeVert = afterHoriz.offsetXNorm
-        composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
-            down(Offset(width * 0.85f, height * 0.65f))
-            moveBy(Offset(6f, 28f))
-            moveBy(Offset(5f, 34f))
-            moveBy(Offset(4f, 32f))
-            up()
-        }
-        composeRule.waitForIdle()
-
-        val afterVert = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Vertical drag from empty canvas must move positively on Y (was ${afterVert.offsetYNorm})", afterVert.offsetYNorm > 0.05f)
-        assertEquals("Vertical drag must keep X strictly unchanged", xBeforeVert, afterVert.offsetXNorm, 0.0001f)
-
-        // 3b. Single-finger drag directly on layer_hit_box also moves smoothly locked to one axis
-        val xBeforeDirect = afterVert.offsetXNorm
-        val yBeforeDirect = afterVert.offsetYNorm
+        // 3. Direct single-finger horizontal drag on object hit box moves smoothly locked to X axis
         composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
             down(center)
-            moveBy(Offset(-30f, -4f))
-            moveBy(Offset(-30f, -3f))
+            moveBy(Offset(35f, 4f))
+            moveBy(Offset(35f, 4f))
             up()
         }
         composeRule.waitForIdle()
-        val afterDirect = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
-        assertTrue("Direct horizontal drag on object must move negatively on X", afterDirect.offsetXNorm < xBeforeDirect)
-        assertEquals("Direct horizontal drag must keep Y strictly unchanged", yBeforeDirect, afterDirect.offsetYNorm, 0.0001f)
+        val afterHoriz = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Direct horizontal drag on object must move positively on X (was ${afterHoriz.offsetXNorm})", afterHoriz.offsetXNorm > 0.03f)
+        assertEquals("Direct horizontal drag must keep Y strictly unchanged", 0f, afterHoriz.offsetYNorm, 0.0001f)
+        assertEquals("Single-finger drag must not rotate", 0f, afterHoriz.rotationDeg, 0.0001f)
+
+        // 3b. Direct single-finger vertical drag on object hit box moves smoothly locked to Y axis
+        val xBeforeVert = afterHoriz.offsetXNorm
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(4f, 35f))
+            moveBy(Offset(4f, 35f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val afterVert = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertTrue("Direct vertical drag on object must move positively on Y (was ${afterVert.offsetYNorm})", afterVert.offsetYNorm > 0.03f)
+        assertEquals("Direct vertical drag must keep X strictly unchanged", xBeforeVert, afterVert.offsetXNorm, 0.0001f)
+
+        // 3c. Drag back horizontally toward center before pinching so a large zoom-up doesn't hit the right canvas wall
+        composeRule.onNodeWithTag("layer_hit_box_$textId", useUnmergedTree = true).performTouchInput {
+            down(center)
+            moveBy(Offset(-35f, -4f))
+            moveBy(Offset(-35f, -4f))
+            up()
+        }
+        composeRule.waitForIdle()
+        val centeredAgain = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
 
         // 4. Two-finger pinch + twist scales/zooms ONLY without rotating or moving the layer
-        val xBeforePinch = afterDirect.offsetXNorm
-        val yBeforePinch = afterDirect.offsetYNorm
-        val scaleBeforePinch = afterDirect.scale
+        val xBeforePinch = centeredAgain.offsetXNorm
+        val yBeforePinch = centeredAgain.offsetYNorm
+        val scaleBeforePinch = centeredAgain.scale
         composeRule.onNodeWithTag("editor_canvas_viewport").performTouchInput {
             val c = center
-            down(0, c + Offset(-30f, 0f))
-            down(1, c + Offset(30f, 0f))
-            moveTo(0, c + Offset(-70f, -15f))
-            moveTo(1, c + Offset(70f, 15f))
+            down(0, c + Offset(-40f, 0f))
+            down(1, c + Offset(40f, 0f))
+            moveTo(0, c + Offset(-46f, -5f))
+            moveTo(1, c + Offset(46f, 5f))
             move()
-            moveTo(0, c + Offset(-110f, -30f))
-            moveTo(1, c + Offset(110f, 30f))
+            moveTo(0, c + Offset(-52f, -10f))
+            moveTo(1, c + Offset(52f, 10f))
             move()
             up(0)
             up(1)
@@ -2043,6 +2048,117 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertFalse("Single outside tap must exit Layer Mode", vm.showLayersDrawer.value)
         assertEquals("Layer selected inside Layer Mode must remain selected", secondId, vm.document.value.selectedLayerId)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun exportCropOverlaySupportsTwoFingerPinchZoomInAndOutInMiddle() {
+        val sceneBmp = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        val session = com.example.export.KotlinExportEngine.PreparedExportCrop(
+            sceneBitmap = sceneBmp,
+            sceneWorldRect = com.example.export.WorldRect(0f, 0f, 200f, 200f),
+            initialAutoCropNorm = ImageCropRect(0.2f, 0.2f, 0.8f, 0.8f),
+            pixelsPerWorldUnit = 10f,
+            hasObjects = true,
+            hasPhoto = true
+        )
+        var committedRect: ImageCropRect? = null
+
+        composeRule.setContent {
+            PixelForgeTheme(darkTheme = true) {
+                com.example.ui.components.ExportCropOverlay(
+                    cropSessionState = com.example.ui.ExportCropSessionState.Ready(session),
+                    exportFeedback = ExportFeedbackState.Idle,
+                    onCancel = {},
+                    onSaveCropped = { committedRect = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. 2-finger pinch OUT in middle expands the exported scene region cleanly (> 0.6 initial span)
+        composeRule.onNodeWithTag("export_crop_scene_image").performTouchInput {
+            val c = center
+            down(0, c + Offset(-120f, 0f))
+            down(1, c + Offset(120f, 0f))
+            moveTo(0, c + Offset(-60f, 0f))
+            moveTo(1, c + Offset(60f, 0f))
+            move()
+            up(0)
+            up(1)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_crop_save_button").performClick()
+        composeRule.waitForIdle()
+
+        val zoomedOutRect = committedRect!!
+        assertTrue(
+            "Pinching out (shrinking scene inside fixed frame) must capture larger world span (>0.8, was ${zoomedOutRect.right - zoomedOutRect.left})",
+            (zoomedOutRect.right - zoomedOutRect.left) > 0.85f
+        )
+
+        // 2. 2-finger pinch IN in middle zooms in to crop tighter (< 0.5 span)
+        committedRect = null
+        composeRule.onNodeWithTag("export_crop_scene_image").performTouchInput {
+            val c = center
+            down(0, c + Offset(-30f, 0f))
+            down(1, c + Offset(30f, 0f))
+            moveTo(0, c + Offset(-160f, 0f))
+            moveTo(1, c + Offset(160f, 0f))
+            move()
+            up(0)
+            up(1)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_crop_save_button").performClick()
+        composeRule.waitForIdle()
+
+        val zoomedInRect = committedRect!!
+        assertTrue(
+            "Pinching in in middle must tighten final crop span (<0.6, was ${zoomedInRect.right - zoomedInRect.left})",
+            (zoomedInRect.right - zoomedInRect.left) < 0.55f
+        )
+        sceneBmp.recycle()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun canvasBoundaryBorderRendersInDarkAndLightThemesWithoutExporting() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        vm.addTextLayer("Border")
+
+        var darkMode by mutableStateOf(true)
+        composeRule.setContent {
+            PixelForgeTheme(darkTheme = darkMode) {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("canvas_boundary_border").assertIsDisplayed()
+
+        darkMode = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("canvas_boundary_border").assertIsDisplayed()
+
+        // Ensure exported bitmap ignores UI canvas border and remains transparent at canvas edges
+        val exported = runBlocking {
+            vm.mediaManager.renderProjectToBitmap(
+                document = vm.document.value,
+                fontRenderEngine = vm.fontRenderEngine,
+                targetWidth = 200,
+                targetHeight = 200
+            )
+        }
+        assertEquals("Canvas UI border must NOT be rendered in export", 0, android.graphics.Color.alpha(exported.getPixel(0, 0)))
+        assertEquals("Canvas UI border must NOT be rendered in export", 0, android.graphics.Color.alpha(exported.getPixel(199, 199)))
+        exported.recycle()
     }
 }
 

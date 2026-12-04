@@ -62,24 +62,39 @@ class KotlinExportEngine(private val context: Context) {
         val sceneWorldRect: WorldRect,
         val initialAutoCropNorm: ImageCropRect,
         val pixelsPerWorldUnit: Float,
-        val hasObjects: Boolean
+        val hasObjects: Boolean,
+        val hasPhoto: Boolean = false
     ) {
         fun cropWorldRectFor(cropNorm: ImageCropRect): WorldRect {
-            val n = cropNorm.normalized()
+            val l = if (cropNorm.left.isFinite()) cropNorm.left.coerceIn(-4f, 4.99f) else 0f
+            val t = if (cropNorm.top.isFinite()) cropNorm.top.coerceIn(-4f, 4.99f) else 0f
+            val r = (if (cropNorm.right.isFinite()) cropNorm.right else 1f).coerceIn(l + 0.005f, 5f)
+            val b = (if (cropNorm.bottom.isFinite()) cropNorm.bottom else 1f).coerceIn(t + 0.005f, 5f)
             return WorldRect(
-                minX = sceneWorldRect.minX + n.left * sceneWorldRect.width,
-                minY = sceneWorldRect.minY + n.top * sceneWorldRect.height,
-                maxX = sceneWorldRect.minX + n.right * sceneWorldRect.width,
-                maxY = sceneWorldRect.minY + n.bottom * sceneWorldRect.height
+                minX = sceneWorldRect.minX + l * sceneWorldRect.width,
+                minY = sceneWorldRect.minY + t * sceneWorldRect.height,
+                maxX = sceneWorldRect.minX + r * sceneWorldRect.width,
+                maxY = sceneWorldRect.minY + b * sceneWorldRect.height
             )
         }
 
         fun computeOutputDimensions(cropNorm: ImageCropRect): Pair<Int, Int> {
-            return CombinedBoundsCalculator.computeObjectNativeDimensions(
-                cropWorldRect = cropWorldRectFor(cropNorm),
+            val rect = cropWorldRectFor(cropNorm)
+            val (rawW, rawH) = CombinedBoundsCalculator.computeObjectNativeDimensions(
+                cropWorldRect = rect,
                 pixelsPerWorldUnit = pixelsPerWorldUnit,
                 maxLongEdge = 5120
             )
+            if (hasPhoto) {
+                return rawW to rawH
+            }
+            val currentMax = max(rawW, rawH)
+            return if (currentMax >= 1024) {
+                rawW to rawH
+            } else {
+                val aspect = (rect.width / rect.height.coerceAtLeast(0.001f)).coerceIn(0.05f, 20f)
+                MediaStorageManager.scaleToLongEdge(aspect, 2048)
+            }
         }
     }
 
@@ -443,27 +458,27 @@ class KotlinExportEngine(private val context: Context) {
             } else {
                 WorldRect(0f, 0f, worldW, worldH)
             }
-            val margin = max(
-                max(autoBounds.width, autoBounds.height) * 0.24f,
-                min(worldW, worldH) * 0.14f
-            )
+            val minObjAxis = min(autoBounds.width, autoBounds.height).coerceAtLeast(0.5f)
+            val marginX = max(autoBounds.width * 0.32f, minObjAxis * 0.16f).coerceAtLeast(0.5f)
+            val marginY = max(autoBounds.height * 0.32f, minObjAxis * 0.16f).coerceAtLeast(0.5f)
             val sceneWorldRect = WorldRect(
-                minX = autoBounds.minX - margin,
-                minY = autoBounds.minY - margin,
-                maxX = autoBounds.maxX + margin,
-                maxY = autoBounds.maxY + margin
+                minX = autoBounds.minX - marginX,
+                minY = autoBounds.minY - marginY,
+                maxX = autoBounds.maxX + marginX,
+                maxY = autoBounds.maxY + marginY
             )
 
-            val initialLeft = ((autoBounds.minX - sceneWorldRect.minX) / sceneWorldRect.width.coerceAtLeast(1f))
-                .coerceIn(0.02f, 0.84f)
-            val initialTop = ((autoBounds.minY - sceneWorldRect.minY) / sceneWorldRect.height.coerceAtLeast(1f))
-                .coerceIn(0.02f, 0.84f)
-            val initialRight = ((autoBounds.maxX - sceneWorldRect.minX) / sceneWorldRect.width.coerceAtLeast(1f))
-                .coerceIn((initialLeft + 0.12f).coerceAtMost(0.98f), 0.98f)
-            val initialBottom = ((autoBounds.maxY - sceneWorldRect.minY) / sceneWorldRect.height.coerceAtLeast(1f))
-                .coerceIn((initialTop + 0.12f).coerceAtMost(0.98f), 0.98f)
-            val initialAutoCropNorm = ImageCropRect(initialLeft, initialTop, initialRight, initialBottom).normalized()
+            val initialLeft = ((autoBounds.minX - sceneWorldRect.minX) / sceneWorldRect.width.coerceAtLeast(0.001f))
+                .coerceIn(0.01f, 0.985f)
+            val initialTop = ((autoBounds.minY - sceneWorldRect.minY) / sceneWorldRect.height.coerceAtLeast(0.001f))
+                .coerceIn(0.01f, 0.985f)
+            val initialRight = ((autoBounds.maxX - sceneWorldRect.minX) / sceneWorldRect.width.coerceAtLeast(0.001f))
+                .coerceIn((initialLeft + 0.005f).coerceAtMost(0.99f), 0.99f)
+            val initialBottom = ((autoBounds.maxY - sceneWorldRect.minY) / sceneWorldRect.height.coerceAtLeast(0.001f))
+                .coerceIn((initialTop + 0.005f).coerceAtMost(0.99f), 0.99f)
+            val initialAutoCropNorm = ImageCropRect(initialLeft, initialTop, initialRight, initialBottom).normalizedTight(0.005f)
 
+            val hasPhotoLayer = containsPhotoLayer(document.layers)
             val densityPxPerWorldUnit = CombinedBoundsCalculator.computeObjectNativePixelDensity(
                 document = document,
                 boundsResult = boundsResult,
@@ -497,11 +512,24 @@ class KotlinExportEngine(private val context: Context) {
                 sceneWorldRect = sceneWorldRect,
                 initialAutoCropNorm = initialAutoCropNorm,
                 pixelsPerWorldUnit = densityPxPerWorldUnit,
-                hasObjects = hasObjects
+                hasObjects = hasObjects,
+                hasPhoto = hasPhotoLayer
             )
         } finally {
             assetCache.releaseAll()
         }
+    }
+
+    private fun containsPhotoLayer(layers: List<EditorLayer>): Boolean {
+        for (layer in layers) {
+            if (!layer.visible) continue
+            when (layer) {
+                is ImageLayer -> return true
+                is GroupLayer -> if (containsPhotoLayer(layer.children)) return true
+                is TextLayer -> Unit
+            }
+        }
+        return false
     }
 
     private fun buildExportPlan(
@@ -978,7 +1006,7 @@ class KotlinExportEngine(private val context: Context) {
                                 fillMediaBmp = fillMediaBmp,
                                 effectStyle = layer.effectStyle,
                                 applyOuterStrokeAndShadow = true,
-                                effectScale = resolutionFactor.coerceIn(0.8f, 8f),
+                                effectScale = (resolutionFactor * prepScale).coerceIn(0.5f, 12f),
                                 maxOutputDim = MAX_EFFECT_TEX_DIM
                             )
                             if (eff.bitmap !== prepared) prepared.recycle()
@@ -1049,9 +1077,9 @@ class KotlinExportEngine(private val context: Context) {
                     val maxTextRenderPx = 3600f
                     val desiredTextPx = cumulativeScale * effPx
                     val renderScale = if (desiredTextPx > maxTextRenderPx && effPx > 1f) {
-                        (maxTextRenderPx / effPx).coerceAtLeast(0.05f)
+                        (maxTextRenderPx / effPx).coerceAtLeast(0.01f)
                     } else {
-                        cumulativeScale.coerceAtLeast(1f)
+                        cumulativeScale.coerceIn(0.01f, 64f)
                     }
                     if (kotlin.math.abs(renderScale - 1f) > 0.01f) {
                         canvas.scale(1f / renderScale, 1f / renderScale)
@@ -1072,9 +1100,8 @@ class KotlinExportEngine(private val context: Context) {
                     val boxH = measured.heightPx.coerceAtLeast(24f)
                     val textCacheKey = "txt|$layerCachePrefix|${boxW.roundToInt()}x${boxH.roundToInt()}|$cumulativeScale"
                     val (effBmp, ratios) = assetCache.getOrBuildPreparedOffscreen(textCacheKey) {
-                        val texScale = cumulativeScale.coerceIn(1f, 8f)
-                            .coerceAtMost(MAX_EFFECT_PREP_DIM.toFloat() / max(boxW, boxH).coerceAtLeast(1f))
-                            .coerceAtLeast(1f)
+                        val maxSafeTexScale = MAX_EFFECT_PREP_DIM.toFloat() / max(boxW, boxH).coerceAtLeast(1f)
+                        val texScale = min(cumulativeScale.coerceIn(0.01f, 8f), maxSafeTexScale).coerceAtLeast(0.005f)
                         val texW = (boxW * texScale).roundToInt().coerceIn(24, MAX_EFFECT_PREP_DIM)
                         val texH = (boxH * texScale).roundToInt().coerceIn(24, MAX_EFFECT_PREP_DIM)
                         val glowBleed = if (layer.glowEnabled) {
