@@ -37,6 +37,16 @@ interface BackgroundRemover {
 
 object MatteCompositor {
 
+    fun computeModNetDimensions(width: Int, height: Int, maxEdge: Int = 512): Pair<Int, Int> {
+        val maxSide = maxOf(width, height).coerceAtLeast(1)
+        val scale = maxEdge.toFloat() / maxSide
+        val scaledW = (width * scale).roundToInt()
+        val scaledH = (height * scale).roundToInt()
+        val targetW = ((scaledW + 16) / 32).coerceAtLeast(1) * 32
+        val targetH = ((scaledH + 16) / 32).coerceAtLeast(1) * 32
+        return Pair(targetW, targetH)
+    }
+
     fun preprocessModNet(sourceBitmap: Bitmap): Triple<FloatBuffer, Int, Int> {
         val (targetW, targetH) = computeModNetDimensions(sourceBitmap.width, sourceBitmap.height, maxEdge = 512)
         val resized = if (sourceBitmap.width == targetW && sourceBitmap.height == targetH) {
