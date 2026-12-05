@@ -149,6 +149,7 @@ import com.example.ui.EyedropperTarget
 import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
 import com.example.ui.components.AdjustToolPanel
+import com.example.ui.components.BgRemoveToolPanel
 import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CropToolPanel
 import com.example.ui.components.DrawerDragCloseHandle
@@ -194,7 +195,8 @@ fun EditorScreen(
     onPickBackgroundImageDirect: () -> Unit = {},
     onOpenFontLibrary: () -> Unit,
     onImportFontsClick: () -> Unit = onOpenFontLibrary,
-    onImportArchiveClick: () -> Unit = onOpenFontLibrary
+    onImportArchiveClick: () -> Unit = onOpenFontLibrary,
+    onImportBgModelsClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -233,6 +235,14 @@ fun EditorScreen(
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
 
     val isRemovingBackground by viewModel.isRemovingBackground.collectAsStateWithLifecycle()
+    val bgModels by viewModel.bgModels.collectAsStateWithLifecycle()
+    val selectedBgModelId by viewModel.selectedBgModelId.collectAsStateWithLifecycle()
+    val runningBgModelId by viewModel.runningBgModelId.collectAsStateWithLifecycle()
+    val appliedBgModelId by viewModel.appliedBgModelId.collectAsStateWithLifecycle()
+    val bgDetectionResult by viewModel.bgDetectionResult.collectAsStateWithLifecycle()
+    val bgRemovalStatusText by viewModel.bgRemovalStatusText.collectAsStateWithLifecycle()
+    val isImportingBgModels by viewModel.isImportingBgModels.collectAsStateWithLifecycle()
+    val lastBgQualityScore by viewModel.lastBgQualityScore.collectAsStateWithLifecycle()
 
     var showTopAddMenu by remember { mutableStateOf(false) }
     var inspectingSavedItem by remember { mutableStateOf<SavedMediaItem?>(null) }
@@ -398,6 +408,7 @@ fun EditorScreen(
                     ToolDrawerTab.POSITION -> (availH * 0.34f).coerceIn(206.dp, 252.dp)
                     ToolDrawerTab.FORMAT -> (availH * 0.24f).coerceIn(148.dp, 180.dp)
                     ToolDrawerTab.OUTLINE -> (availH * 0.39f).coerceIn(232.dp, 300.dp)
+                    ToolDrawerTab.REMOVE -> (availH * 0.38f).coerceIn(220.dp, 310.dp)
                     else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
                 }.coerceAtMost(maxSafeDrawerHeight)
 
@@ -511,10 +522,10 @@ fun EditorScreen(
                                         icon = Icons.Rounded.AutoFixHigh,
                                         label = "REMOVE",
                                         enabled = !isRemovingBackground,
-                                        highlighted = isRemovingBackground,
+                                        highlighted = isRemovingBackground || activeToolDrawer == ToolDrawerTab.REMOVE,
                                         highlightColor = StudioAmber,
                                         tag = "top_tool_remove",
-                                        onClick = { viewModel.removeBackgroundFromSelectedObject() }
+                                        onClick = { viewModel.onTopRemoveTabClicked() }
                                     )
                                 )
                                 add(
@@ -741,12 +752,67 @@ fun EditorScreen(
                         }
                     }
 
+                    if (activeToolDrawer == ToolDrawerTab.REMOVE) {
+                        val removeShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                        val closeThresholdPx = with(density) { 14.dp.toPx() }
+                        var removeDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
+                        Surface(
+                            shape = removeShape,
+                            color = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(dockedPanelHeight)
+                                .offset { IntOffset(0, removeDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
+                                .glassSurface(shape = removeShape, strong = true)
+                                .pointerInput(Unit) { detectTapGestures { } }
+                                .testTag("tool_drawer_container")
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                DrawerDragCloseHandle(
+                                    onDragDeltaY = { dy ->
+                                        removeDrawerDragOffsetY = (removeDrawerDragOffsetY + dy).coerceAtLeast(0f)
+                                    },
+                                    onDragFinish = {
+                                        if (removeDrawerDragOffsetY >= closeThresholdPx) {
+                                            viewModel.closeToolDrawer()
+                                        }
+                                        removeDrawerDragOffsetY = 0f
+                                    }
+                                )
+                                BgRemoveToolPanel(
+                                    models = bgModels,
+                                    selectedModelId = selectedBgModelId,
+                                    runningModelId = runningBgModelId,
+                                    appliedModelId = appliedBgModelId,
+                                    isRemoving = isRemovingBackground,
+                                    isImporting = isImportingBgModels,
+                                    hasSelectedImage = selectedLayer is ImageLayer,
+                                    detectionResult = bgDetectionResult,
+                                    statusText = bgRemovalStatusText,
+                                    qualityScore = lastBgQualityScore,
+                                    onImportClick = onImportBgModelsClick,
+                                    onProcessOrApplyClick = { viewModel.applyOrProcessSelectedBgModel() },
+                                    onSelectModel = { viewModel.selectBgRemovalModel(it) },
+                                    onCycleNormalization = { viewModel.cycleBgModelNormalization(it) },
+                                    onDeleteModel = { viewModel.deleteImportedBgModel(it) },
+                                    onClose = { viewModel.closeToolDrawer() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
                     // Docked Tool Option Panel floating at the bottom edge of the middle canvas Box
                     if (activeToolDrawer != ToolDrawerTab.NONE &&
                         activeToolDrawer != ToolDrawerTab.TEXT &&
                         activeToolDrawer != ToolDrawerTab.FONT &&
                         activeToolDrawer != ToolDrawerTab.THREE_D &&
-                        activeToolDrawer != ToolDrawerTab.LINE_SPACING
+                        activeToolDrawer != ToolDrawerTab.LINE_SPACING &&
+                        activeToolDrawer != ToolDrawerTab.REMOVE
                     ) {
                             val dockedShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                             val closeThresholdPx = with(density) { 14.dp.toPx() }
@@ -953,6 +1019,7 @@ fun EditorScreen(
                                         }
                                         ToolDrawerTab.LINE_SPACING,
                                         ToolDrawerTab.THREE_D,
+                                        ToolDrawerTab.REMOVE,
                                         ToolDrawerTab.NONE -> Unit
                                     }
                                 }

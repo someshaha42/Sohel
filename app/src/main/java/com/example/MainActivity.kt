@@ -121,6 +121,13 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
         if (uri != null) viewModel.importAnyFontsOrArchives(listOf(uri))
     }
 
+    // Unified SAF Picker for ONNX Models (.onnx) and ZIP Archives (.zip) containing ONNX models
+    val bgModelFilesLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importBgRemovalModelsOrZips(uris)
+    }
+
     PixelForgeTheme(darkTheme = isSystemInDarkTheme()) {
         NavHost(
             navController = navController,
@@ -199,6 +206,9 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
                     },
                     onImportArchiveClick = {
                         fontArchiveLauncher.launch(arrayOf("*/*"))
+                    },
+                    onImportBgModelsClick = {
+                        bgModelFilesLauncher.launch(arrayOf("*/*"))
                     }
                 )
             }

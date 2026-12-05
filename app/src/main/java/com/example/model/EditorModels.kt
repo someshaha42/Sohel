@@ -750,7 +750,8 @@ data class ImageLayer(
     override val fillStyle: LayerFillStyle = LayerFillStyle(),
     override val effectStyle: LayerEffectStyle = LayerEffectStyle(),
     override val cropEnabled: Boolean = true,
-    override val fitSnapshot: CanvasFitSnapshot? = null
+    override val fitSnapshot: CanvasFitSnapshot? = null,
+    val originalBeforeBgRemoveUri: String? = null
 ) : EditorLayer {
     override fun withBaseTransform(
         offsetXNorm: Float,

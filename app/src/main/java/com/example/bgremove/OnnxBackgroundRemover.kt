@@ -16,31 +16,69 @@ import java.nio.FloatBuffer
 class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
 
     private val sessionMutex = Mutex()
-    private var cachedModel: BgRemovalModel? = null
+    private var cachedModelKey: String? = null
     private var cachedSession: OrtSession? = null
+    private var cachedDetectorKey: String? = null
+    private var cachedDetectorSession: OrtSession? = null
 
     private fun getOrCreateSession(env: OrtEnvironment, model: BgRemovalModel): OrtSession {
+        val key = "builtin:${model.id}"
         val existing = cachedSession
-        if (cachedModel == model && existing != null) {
+        if (cachedModelKey == key && existing != null) {
             return existing
         }
         cachedSession?.let { runCatching { it.close() } }
         cachedSession = null
-        cachedModel = null
+        cachedModelKey = null
 
         val modelFile = ensureModelFileOnDisk(model)
+        val session = createOptimizedSession(env, modelFile)
+        cachedModelKey = key
+        cachedSession = session
+        return session
+    }
+
+    private fun getOrCreateCustomSession(env: OrtEnvironment, model: OnnxModelMetadata): OrtSession {
+        val file = File(model.filePath)
+        if (!file.exists()) {
+            error("ONNX model file '${model.displayName}' could not be found on device.")
+        }
+        val key = "file:${file.absolutePath}:${file.lastModified()}"
+        if (model.role == BgModelRole.DETECTOR) {
+            val existingDet = cachedDetectorSession
+            if (cachedDetectorKey == key && existingDet != null) return existingDet
+            cachedDetectorSession?.let { runCatching { it.close() } }
+            cachedDetectorSession = null
+            cachedDetectorKey = null
+            val session = createOptimizedSession(env, file)
+            cachedDetectorKey = key
+            cachedDetectorSession = session
+            return session
+        }
+
+        val existing = cachedSession
+        if (cachedModelKey == key && existing != null) {
+            return existing
+        }
+        cachedSession?.let { runCatching { it.close() } }
+        cachedSession = null
+        cachedModelKey = null
+        val session = createOptimizedSession(env, file)
+        cachedModelKey = key
+        cachedSession = session
+        return session
+    }
+
+    private fun createOptimizedSession(env: OrtEnvironment, modelFile: File): OrtSession {
         val opts = OrtSession.SessionOptions().apply {
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
         }
-        val session = try {
+        return try {
             env.createSession(modelFile.absolutePath, opts)
         } finally {
             opts.close()
         }
-        cachedModel = model
-        cachedSession = session
-        return session
     }
 
     private fun ensureModelFileOnDisk(model: BgRemovalModel): File {
@@ -67,6 +105,93 @@ class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
             tmpFile.delete()
         }
         return destFile
+    }
+
+    private fun ensureBuiltInDetectorOnDisk(): Pair<File, OnnxModelMetadata>? {
+        val assetPath = "models/yolov8n.onnx"
+        val hasAsset = runCatching {
+            val list = context.assets.list("models").orEmpty()
+            "yolov8n.onnx" in list
+        }.getOrDefault(false)
+        if (!hasAsset) return null
+
+        val dir = File(context.filesDir, "models")
+        if (!dir.exists()) dir.mkdirs()
+        val destFile = File(dir, "yolov8n.onnx")
+        if (!destFile.exists() || destFile.length() <= 1024L * 100L) {
+            val tmpFile = File(dir, "yolov8n.onnx.tmp")
+            context.assets.open(assetPath).use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+            if (tmpFile.length() > 1024L * 100L) {
+                if (destFile.exists()) destFile.delete()
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } else {
+                tmpFile.delete()
+                return null
+            }
+        }
+        val meta = OnnxModelMetadata(
+            id = "internal:yolov8n",
+            displayName = "Auto Detector",
+            fileName = "yolov8n.onnx",
+            filePath = destFile.absolutePath,
+            isBuiltIn = true,
+            fileSizeBytes = destFile.length(),
+            role = BgModelRole.DETECTOR,
+            targetCategory = DetectedSubjectCategory.GENERAL,
+            inputSpecSummary = "640×640 Detector",
+            inputWidth = 640,
+            inputHeight = 640,
+            isNhwc = false,
+            normalization = OnnxNormalizationMode.ZERO_TO_ONE
+        )
+        return destFile to meta
+    }
+
+    suspend fun detectSubject(
+        sourceBitmap: Bitmap,
+        detectorModel: OnnxModelMetadata?
+    ): SubjectDetectionResult = withContext(Dispatchers.Default) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+            return@withContext DynamicOnnxEngine.detectSubjectHeuristic(sourceBitmap)
+        }
+        sessionMutex.withLock {
+            val env = runCatching { OrtEnvironment.getEnvironment() }.getOrNull()
+            val effectiveDetector = if (detectorModel != null && !detectorModel.isBuiltIn && File(detectorModel.filePath).exists()) {
+                detectorModel
+            } else {
+                ensureBuiltInDetectorOnDisk()?.second
+            }
+            val detSession = if (env != null && effectiveDetector != null) {
+                runCatching { getOrCreateCustomSession(env, effectiveDetector) }.getOrNull()
+            } else null
+            DynamicOnnxEngine.detectSubject(sourceBitmap, env, detSession, effectiveDetector)
+        }
+    }
+
+    suspend fun predictForegroundMatteWithQuality(
+        sourceBitmap: Bitmap,
+        model: OnnxModelMetadata
+    ): Pair<MattePrediction, Float> = withContext(Dispatchers.Default) {
+        if (model.isBuiltIn) {
+            val matte = predictForegroundMatte(sourceBitmap, BgRemovalModel.fromId(model.id.removePrefix("builtin:")))
+            val q = DynamicOnnxEngine.computeMatteQualityScore(matte.alpha, matte.width, matte.height)
+            return@withContext matte to q
+        }
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+            error("Offline ONNX background removal requires Android 7.0 (API 24) or higher.")
+        }
+        sessionMutex.withLock {
+            val env = OrtEnvironment.getEnvironment()
+            val session = getOrCreateCustomSession(env, model)
+            DynamicOnnxEngine.runSegmentationModel(sourceBitmap, env, session, model)
+        }
     }
 
     override suspend fun predictForegroundMatte(
@@ -116,6 +241,9 @@ class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
     fun close() {
         cachedSession?.let { runCatching { it.close() } }
         cachedSession = null
-        cachedModel = null
+        cachedModelKey = null
+        cachedDetectorSession?.let { runCatching { it.close() } }
+        cachedDetectorSession = null
+        cachedDetectorKey = null
     }
 }
