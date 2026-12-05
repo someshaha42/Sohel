@@ -21,8 +21,14 @@ class FontRepository(
     private val importedDir = File(context.filesDir, "imported_fonts")
     private val unwrappedDir = File(context.filesDir, "imported_fonts/unwrapped")
     private val registryFile = File(importedDir, "registry.json")
-    private val bundledRegistryFile = File(importedDir, "bundled_registry_v2.json")
+    private val bundledRegistryFile = File(importedDir, "bundled_registry_v3.json")
     private val emojiClassifierMarkerFile = File(importedDir, "emoji_classifier_v2.flag")
+
+    companion object {
+        const val DEFAULT_APP_EMOJI_FONT_ID = "bundled:iOS 26.4 EMOJIS.ttf"
+        const val DEFAULT_APP_EMOJI_FILE_NAME = "iOS 26.4 EMOJIS.ttf"
+        const val DEFAULT_APP_EMOJI_DISPLAY_NAME = "iOS 26.4 EMOJIS"
+    }
     private val historyFile = File(importedDir, "import_history.json")
     private val archiveExtractor = FontArchiveExtractor(context)
 
@@ -126,17 +132,23 @@ class FontRepository(
             val inspection = TrueTypeTableParser.inspectBytes(bytes, fileName)
             val isDefault = fileName.equals("Roboto.ttf", ignoreCase = true) ||
                 inspection.displayName.equals("Roboto", ignoreCase = true)
-
-            val summary = if (isDefault) {
-                "Built-in default font • Works offline • ${inspection.glyphCount} glyphs"
+            val isBundledIosEmoji = fileName.equals(DEFAULT_APP_EMOJI_FILE_NAME, ignoreCase = true)
+            val resolvedDisplayName = if (isBundledIosEmoji) {
+                DEFAULT_APP_EMOJI_DISPLAY_NAME
             } else {
-                "Bundled in Fonts/ • ${inspection.format.label} • ${inspection.glyphCount} glyphs"
+                inspection.displayName
+            }
+
+            val summary = when {
+                isDefault -> "Built-in default font • Works offline • ${inspection.glyphCount} glyphs"
+                isBundledIosEmoji -> "Built-in iOS 26.4 Emoji • ${inspection.colorTableType.label} • ${inspection.glyphCount} glyphs"
+                else -> "Bundled in Fonts/ • ${inspection.format.label} • ${inspection.glyphCount} glyphs"
             }
 
             results.add(
                 FontMetadata(
                     id = "bundled:$fileName",
-                    displayName = inspection.displayName,
+                    displayName = resolvedDisplayName,
                     fileName = fileName,
                     source = FontSource.BUNDLED,
                     format = inspection.format,

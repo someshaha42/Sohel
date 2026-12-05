@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.InvertColors
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,10 +61,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -75,11 +77,9 @@ import com.example.eraser.EraserToolState
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private val EraserDarkBg = Color(0xFF101114)
 private val EraserCheckerDark = Color(0xFF1A1B1F)
 private val EraserCheckerLight = Color(0xFF282A30)
 private val EraserAccentPink = Color(0xFFE03FE8)
-private val EraserCardSelected = Color(0xFF2E3038)
 
 @Composable
 fun EraserWorkspaceOverlay(
@@ -98,17 +98,19 @@ fun EraserWorkspaceOverlay(
     onStrokeStart: (maskX: Float, maskY: Float, maskRadiusPx: Float) -> Unit,
     onStrokeMove: (maskX: Float, maskY: Float, maskRadiusPx: Float) -> Unit,
     onStrokeEnd: () -> Unit,
+    onStrokeCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var lastTouchCanvasPos by remember(state.layerId) { mutableStateOf<Offset?>(null) }
     var isAdjustingSlider by remember { mutableStateOf(false) }
+    var viewZoom by remember(state.layerId) { mutableFloatStateOf(1f) }
+    var viewPan by remember(state.layerId) { mutableStateOf(Offset.Zero) }
 
     val liveState by rememberUpdatedState(state)
-    val liveTargetBmp by rememberUpdatedState(targetBitmap)
     val liveMaskBmp by rememberUpdatedState(maskBitmap)
     val liveOnStart by rememberUpdatedState(onStrokeStart)
     val liveOnMove by rememberUpdatedState(onStrokeMove)
     val liveOnEnd by rememberUpdatedState(onStrokeEnd)
+    val liveOnCancelStroke by rememberUpdatedState(onStrokeCancel)
 
     // Reusable masked preview buffer updated whenever mask revision changes
     val maskedPreviewBuffer = remember(targetBitmap?.width, targetBitmap?.height) {
@@ -141,24 +143,181 @@ fun EraserWorkspaceOverlay(
         }
     }
 
-    Column(
+    // Full-screen checkerboard backdrop with completely transparent floating option bars on top
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(EraserDarkBg)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                }
-            }
+            .background(EraserCheckerDark)
+            .clipToBounds()
             .testTag("eraser_workspace_overlay")
     ) {
-        // Top Action Bar: X | Undo Redo | Checkmark
+        val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val canvasMinDim = min(canvasW, canvasH)
+
+        val bmpW = (targetBitmap?.width ?: 400).coerceAtLeast(1).toFloat()
+        val bmpH = (targetBitmap?.height ?: 400).coerceAtLeast(1).toFloat()
+        val nomBmpW = bmpW / EraserEngine.MASK_PAD_RATIO
+        val nomBmpH = bmpH / EraserEngine.MASK_PAD_RATIO
+        // Fit nominal un-padded object comfortably in the middle while letting zoomed/panned content show cleanly everywhere
+        val displayScale = min(
+            (canvasW * 0.72f) / nomBmpW.coerceAtLeast(1f),
+            (canvasH * 0.54f) / nomBmpH.coerceAtLeast(1f)
+        ).coerceAtLeast(0.05f)
+        val dispW = bmpW * displayScale
+        val dispH = bmpH * displayScale
+
+        fun mapScreenToMask(pos: Offset): Pair<Float, Float> {
+            val msk = liveMaskBmp
+            val mw = (msk?.width ?: bmpW.toInt()).toFloat()
+            val mh = (msk?.height ?: bmpH.toInt()).toFloat()
+            val currentZoom = viewZoom.coerceAtLeast(0.1f)
+            val dx = (pos.x - (canvasW * 0.5f + viewPan.x)) / currentZoom
+            val dy = (pos.y - (canvasH * 0.5f + viewPan.y)) / currentZoom
+            val signedDx = if (liveState.flipHorizontal) -dx else dx
+            val signedDy = if (liveState.flipVertical) -dy else dy
+            val mx = (signedDx / dispW + 0.5f) * mw
+            val my = (signedDy / dispH + 0.5f) * mh
+            return mx to my
+        }
+
+        fun maskRadiusPx(): Float {
+            val msk = liveMaskBmp
+            val mw = (msk?.width ?: bmpW.toInt()).toFloat()
+            val screenDiameter = EraserEngine.computeScreenBrushDiameterPx(liveState.sizePx, canvasMinDim)
+            val zoomedDispW = (dispW * viewZoom).coerceAtLeast(1f)
+            return ((screenDiameter * 0.5f) / zoomedDispW) * mw
+        }
+
+        // Layer 0: Full-screen Transparency Checkerboard + Object + 1-finger Erase / 2-finger Zoom & Pan
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(state.layerId, canvasW, canvasH, dispW, dispH) {
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        isAdjustingSlider = false
+                        var hadMultiTouch = false
+                        var strokeStarted = false
+                        var prevTwoCentroid: Offset? = null
+                        var prevTwoSpan: Float? = null
+
+                        val (mx0, my0) = mapScreenToMask(firstDown.position)
+                        liveOnStart(mx0, my0, maskRadiusPx())
+                        strokeStarted = true
+                        firstDown.consume()
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) {
+                                    if (strokeStarted && !hadMultiTouch) {
+                                        liveOnEnd()
+                                    }
+                                    break
+                                }
+
+                                if (pressed.size >= 2) {
+                                    // 2-finger pinch zoom & free pan (never erases while >=2 fingers touch)
+                                    if (!hadMultiTouch) {
+                                        hadMultiTouch = true
+                                        if (strokeStarted) {
+                                            liveOnCancelStroke()
+                                            strokeStarted = false
+                                        }
+                                    }
+                                    val p1 = pressed[0].position
+                                    val p2 = pressed[1].position
+                                    val centroid = (p1 + p2) * 0.5f
+                                    val span = (p1 - p2).getDistance()
+                                    val oldC = prevTwoCentroid
+                                    val oldS = prevTwoSpan
+                                    if (oldC != null && oldS != null) {
+                                        val panDelta = centroid - oldC
+                                        val zoomDelta = if (oldS > 8f && span > 8f) span / oldS else 1f
+                                        val oldZoom = viewZoom
+                                        val newZoom = (oldZoom * zoomDelta).coerceIn(0.25f, 12f)
+                                        val actualScale = if (oldZoom > 0f) newZoom / oldZoom else 1f
+                                        val canvasCenter = Offset(canvasW * 0.5f, canvasH * 0.5f)
+                                        val focalRel = centroid - canvasCenter
+                                        viewPan = (viewPan - focalRel) * actualScale + focalRel + panDelta
+                                        viewZoom = newZoom
+                                    }
+                                    prevTwoCentroid = centroid
+                                    prevTwoSpan = span
+                                    pressed.forEach { it.consume() }
+                                } else {
+                                    prevTwoCentroid = null
+                                    prevTwoSpan = null
+                                    if (!hadMultiTouch && strokeStarted) {
+                                        val pt = pressed.first()
+                                        val (mx, my) = mapScreenToMask(pt.position)
+                                        liveOnMove(mx, my, maskRadiusPx())
+                                        pt.consume()
+                                    }
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            if (strokeStarted && !hadMultiTouch) {
+                                liveOnEnd()
+                            } else if (hadMultiTouch && strokeStarted) {
+                                liveOnCancelStroke()
+                            }
+                            throw t
+                        }
+                    }
+                }
+                .testTag("eraser_canvas_area")
+        ) {
+            // 1. Full-Screen Dark Transparency Checkerboard
+            val tilePx = 15.dp.toPx()
+            val cols = (size.width / tilePx).toInt() + 1
+            val rows = (size.height / tilePx).toInt() + 1
+            for (r in 0..rows) {
+                for (c in 0..cols) {
+                    if ((r + c) % 2 == 1) {
+                        drawRect(
+                            color = EraserCheckerLight,
+                            topLeft = Offset(c * tilePx, r * tilePx),
+                            size = Size(tilePx, tilePx)
+                        )
+                    }
+                }
+            }
+
+            // 2. Masked Target Layer Snapshot with unconstrained 2-finger zoom, pan, and flips
+            val rev = state.previewRevision
+            if (rev >= 0 && compositedReady && !maskedPreviewBuffer.isRecycled) {
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    nc.save()
+                    nc.translate(size.width * 0.5f + viewPan.x, size.height * 0.5f + viewPan.y)
+                    nc.scale(
+                        viewZoom * (if (state.flipHorizontal) -1f else 1f),
+                        viewZoom * (if (state.flipVertical) -1f else 1f)
+                    )
+                    val dst = android.graphics.RectF(
+                        -dispW * 0.5f,
+                        -dispH * 0.5f,
+                        dispW * 0.5f,
+                        dispH * 0.5f
+                    )
+                    nc.drawBitmap(maskedPreviewBuffer, null, dst, null)
+                    nc.restore()
+                }
+            }
+        }
+
+        // Layer 1: Floating Transparent Top Action Bar (NO opaque background bar)
         Row(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .background(EraserDarkBg)
+                .background(Color.Transparent)
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("eraser_floating_top_bar"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -225,182 +384,15 @@ fun EraserWorkspaceOverlay(
             }
         }
 
-        // Center Dark Checkerboard Canvas — completely unrestricted touch area (NO area/dimension lock)
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds()
-                .background(EraserCheckerDark)
-                .testTag("eraser_canvas_area")
-        ) {
-            val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-            val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val canvasMinDim = min(canvasW, canvasH)
-
-            val bmpW = (targetBitmap?.width ?: 400).coerceAtLeast(1).toFloat()
-            val bmpH = (targetBitmap?.height ?: 400).coerceAtLeast(1).toFloat()
-            val nomBmpW = bmpW / EraserEngine.MASK_PAD_RATIO
-            val nomBmpH = bmpH / EraserEngine.MASK_PAD_RATIO
-            // Fit nominal un-padded object cleanly (~72% of canvas), letting 2.4x padded edges reach across screen
-            val displayScale = min(
-                (canvasW * 0.72f) / nomBmpW.coerceAtLeast(1f),
-                (canvasH * 0.72f) / nomBmpH.coerceAtLeast(1f)
-            ).coerceAtLeast(0.05f)
-            val dispW = bmpW * displayScale
-            val dispH = bmpH * displayScale
-            val dispLeft = (canvasW - dispW) * 0.5f
-            val dispTop = (canvasH - dispH) * 0.5f
-
-            fun mapScreenToMask(pos: Offset): Pair<Float, Float> {
-                val msk = liveMaskBmp
-                val mw = (msk?.width ?: bmpW.toInt()).toFloat()
-                val mh = (msk?.height ?: bmpH.toInt()).toFloat()
-                val centerX = canvasW * 0.5f
-                val centerY = canvasH * 0.5f
-                var dx = pos.x - centerX
-                var dy = pos.y - centerY
-                if (liveState.flipHorizontal) dx = -dx
-                if (liveState.flipVertical) dy = -dy
-                val mx = (dx / dispW + 0.5f) * mw
-                val my = (dy / dispH + 0.5f) * mh
-                return mx to my
-            }
-
-            fun maskRadiusPx(): Float {
-                val msk = liveMaskBmp
-                val mw = (msk?.width ?: bmpW.toInt()).toFloat()
-                val screenDiameter = EraserEngine.computeScreenBrushDiameterPx(liveState.sizePx, canvasMinDim)
-                return ((screenDiameter * 0.5f) / dispW.coerceAtLeast(1f)) * mw
-            }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(state.layerId, canvasW, canvasH, dispW, dispH) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            isAdjustingSlider = false
-                            lastTouchCanvasPos = down.position
-                            val radiusMask = maskRadiusPx()
-                            val (mx0, my0) = mapScreenToMask(down.position)
-                            liveOnStart(mx0, my0, radiusMask)
-                            down.consume()
-
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                                    val active = event.changes.firstOrNull { it.id == down.id }
-                                        ?: event.changes.firstOrNull()
-                                    if (active == null || !active.pressed) {
-                                        liveOnEnd()
-                                        break
-                                    }
-                                    lastTouchCanvasPos = active.position
-                                    val (mx, my) = mapScreenToMask(active.position)
-                                    liveOnMove(mx, my, maskRadiusPx())
-                                    active.consume()
-                                }
-                            } catch (t: Throwable) {
-                                liveOnEnd()
-                                throw t
-                            }
-                        }
-                    }
-            ) {
-                // 1. Dark Transparency Checkerboard
-                val tilePx = 15.dp.toPx()
-                val cols = (size.width / tilePx).toInt() + 1
-                val rows = (size.height / tilePx).toInt() + 1
-                for (r in 0..rows) {
-                    for (c in 0..cols) {
-                        if ((r + c) % 2 == 1) {
-                            drawRect(
-                                color = EraserCheckerLight,
-                                topLeft = Offset(c * tilePx, r * tilePx),
-                                size = Size(tilePx, tilePx)
-                            )
-                        }
-                    }
-                }
-
-                // 2. Masked Target Layer Snapshot (respecting horizontal/vertical flips)
-                val rev = state.previewRevision
-                if (rev >= 0 && compositedReady && !maskedPreviewBuffer.isRecycled) {
-                    drawIntoCanvas { canvas ->
-                        val nc = canvas.nativeCanvas
-                        nc.save()
-                        nc.translate(size.width * 0.5f, size.height * 0.5f)
-                        nc.scale(
-                            if (state.flipHorizontal) -1f else 1f,
-                            if (state.flipVertical) -1f else 1f
-                        )
-                        val dst = android.graphics.RectF(
-                            -dispW * 0.5f,
-                            -dispH * 0.5f,
-                            dispW * 0.5f,
-                            dispH * 0.5f
-                        )
-                        nc.drawBitmap(maskedPreviewBuffer, null, dst, null)
-                        nc.restore()
-                    }
-                }
-            }
-
-            // 3. Dynamic Brush Size/Opacity/Hardness Preview Circle:
-            // Shown ONLY while adjusting sliders (never permanently visible during erasing)
-            if (isAdjustingSlider) {
-                val previewCenter = lastTouchCanvasPos ?: Offset(canvasW * 0.5f, canvasH * 0.5f)
-                val previewDiameterPx = EraserEngine.computeScreenBrushDiameterPx(state.sizePx, canvasMinDim)
-                val previewRadiusPx = (previewDiameterPx * 0.5f).coerceAtLeast(3f)
-                val opacityNorm = (state.opacityPct.coerceIn(1f, 100f) / 100f)
-                val hardnessNorm = (state.hardnessPct.coerceIn(0f, 100f) / 100f * 0.94f).coerceIn(0.02f, 0.94f)
-                val fillTint = if (state.mode == EraserMode.RESTORE) {
-                    Color(0xFF38BDF8)
-                } else {
-                    Color.White
-                }
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("eraser_brush_preview_circle")
-                ) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to fillTint.copy(alpha = (opacityNorm * 0.55f).coerceIn(0.08f, 0.65f)),
-                            hardnessNorm to fillTint.copy(alpha = (opacityNorm * 0.48f).coerceIn(0.06f, 0.58f)),
-                            1.0f to Color.Transparent,
-                            center = previewCenter,
-                            radius = previewRadiusPx
-                        ),
-                        radius = previewRadiusPx,
-                        center = previewCenter
-                    )
-                    // Outer dual-contrast circle ring so size is crisp on dark OR white pixels
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        radius = previewRadiusPx,
-                        center = previewCenter,
-                        style = Stroke(width = 3.dp.toPx())
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.95f),
-                        radius = previewRadiusPx,
-                        center = previewCenter,
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
-                }
-            }
-        }
-
-        // Bottom Controls Area: Size / Opacity / Hardness sliders + Restore / Erase / Invert bar
+        // Layer 2: Floating Transparent Bottom Controls (NO dark/opaque background bar so object underneath shows clearly)
         Column(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(EraserDarkBg)
+                .background(Color.Transparent)
                 .navigationBarsPadding()
-                .padding(top = 10.dp, bottom = 8.dp)
+                .padding(top = 8.dp, bottom = 8.dp)
+                .testTag("eraser_floating_bottom_bar")
         ) {
             EraserSliderRow(
                 label = "Size",
@@ -451,7 +443,7 @@ fun EraserWorkspaceOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Brush,
                         contentDescription = "Restore Mode",
-                        tint = Color.White,
+                        tint = if (state.mode == EraserMode.RESTORE) EraserAccentPink else Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -466,7 +458,7 @@ fun EraserWorkspaceOverlay(
                     }
                 ) {
                     EraserCleanGlyph(
-                        tint = Color.White,
+                        tint = if (state.mode == EraserMode.ERASE) EraserAccentPink else Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -487,6 +479,52 @@ fun EraserWorkspaceOverlay(
                         modifier = Modifier.size(22.dp)
                     )
                 }
+            }
+        }
+
+        // Layer 3: Dynamic Brush Size/Opacity/Hardness Preview Circle:
+        // Shown ONLY while adjusting sliders, and ALWAYS centered in the middle of the entire screen
+        if (isAdjustingSlider) {
+            val previewDiameterPx = EraserEngine.computeScreenBrushDiameterPx(state.sizePx, canvasMinDim)
+            val previewRadiusPx = (previewDiameterPx * 0.5f).coerceAtLeast(3f)
+            val opacityNorm = (state.opacityPct.coerceIn(1f, 100f) / 100f)
+            val hardnessNorm = (state.hardnessPct.coerceIn(0f, 100f) / 100f * 0.94f).coerceIn(0.02f, 0.94f)
+            val fillTint = if (state.mode == EraserMode.RESTORE) {
+                Color(0xFF38BDF8)
+            } else {
+                Color.White
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("eraser_brush_preview_circle")
+            ) {
+                val screenCenter = Offset(size.width * 0.5f, size.height * 0.5f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to fillTint.copy(alpha = (opacityNorm * 0.55f).coerceIn(0.08f, 0.65f)),
+                        hardnessNorm to fillTint.copy(alpha = (opacityNorm * 0.48f).coerceIn(0.06f, 0.58f)),
+                        1.0f to Color.Transparent,
+                        center = screenCenter,
+                        radius = previewRadiusPx
+                    ),
+                    radius = previewRadiusPx,
+                    center = screenCenter
+                )
+                // Outer dual-contrast circle ring so size is crisp over dark OR light objects
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.6f),
+                    radius = previewRadiusPx,
+                    center = screenCenter,
+                    style = Stroke(width = 3.dp.toPx())
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.95f),
+                    radius = previewRadiusPx,
+                    center = screenCenter,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
             }
         }
     }
@@ -514,6 +552,12 @@ private fun EraserSliderRow(
         }
     }
 
+    val textShadow = Shadow(
+        color = Color.Black.copy(alpha = 0.85f),
+        offset = Offset(0f, 1f),
+        blurRadius = 4f
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -523,7 +567,8 @@ private fun EraserSliderRow(
             text = label,
             color = Color.White,
             fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            style = LocalTextStyle.current.copy(shadow = textShadow)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -543,7 +588,7 @@ private fun EraserSliderRow(
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = EraserAccentPink,
-                    inactiveTrackColor = Color(0xFF4A4B52)
+                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -557,6 +602,7 @@ private fun EraserSliderRow(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.End,
+                style = LocalTextStyle.current.copy(shadow = textShadow),
                 modifier = Modifier
                     .width(34.dp)
                     .testTag(valueTag)
@@ -573,12 +619,24 @@ private fun EraserBottomActionItem(
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
+    val textShadow = Shadow(
+        color = Color.Black.copy(alpha = 0.85f),
+        offset = Offset(0f, 1f),
+        blurRadius = 4f
+    )
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) EraserCardSelected else Color.Transparent,
+        color = Color.Transparent,
         modifier = Modifier
             .defaultMinSize(minWidth = 76.dp, minHeight = 52.dp)
             .clip(RoundedCornerShape(10.dp))
+            .then(
+                if (selected) {
+                    Modifier.border(1.5.dp, EraserAccentPink, RoundedCornerShape(10.dp))
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
             .testTag(tag)
     ) {
@@ -591,9 +649,10 @@ private fun EraserBottomActionItem(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = label,
-                color = Color.White,
+                color = if (selected) EraserAccentPink else Color.White,
                 fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                style = LocalTextStyle.current.copy(shadow = textShadow)
             )
         }
     }

@@ -453,7 +453,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             fontRepository.initialize()
             bgModelRepository.initialize()
-            val savedModelId = settingsRepository.settingsFlow.first().selectedBgRemovalModelId
+            val savedSettings = settingsRepository.settingsFlow.first()
+            val savedModelId = savedSettings.selectedBgRemovalModelId
             val normalizedSavedId = if (savedModelId == "MODNET") "builtin:MODNET" else savedModelId
             val available = bgModelRepository.models.value
             val segModels = available.filter { it.role == BgModelRole.SEGMENTATION }
@@ -461,6 +462,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 ?: segModels.firstOrNull { it.id == "builtin:MODNET" }?.id
                 ?: segModels.firstOrNull()?.id
             _draftTextStyle.value = _draftTextStyle.value.copy(fontId = fontRepository.selectedFontId.value)
+            val resolvedAppEmojiId = savedSettings.appEmojiFontId
+                ?.takeIf { fid -> fontRepository.fonts.value.any { it.id == fid } }
+                ?: fontRepository.fonts.value.firstOrNull { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }?.id
+                ?: fontRepository.fonts.value.firstOrNull { it.isEmojiCapableFont() }?.id
+            if (_document.value.layers.isEmpty()) {
+                _document.value = _document.value.copy(
+                    emojiSourceMode = savedSettings.emojiSourceMode,
+                    appEmojiFontId = resolvedAppEmojiId
+                )
+            }
             syncPinnedFonts()
             refreshDiagnostics(includeDetails = false)
             refreshSavedMedia()
@@ -1867,6 +1878,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setEmojiSourceMode(mode: EmojiSourceMode) {
         val appFontId = _document.value.appEmojiFontId
             ?: settings.value.appEmojiFontId
+            ?: fontsRecentToOld.value.firstOrNull { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }?.id
+            ?: fontsRecentToOld.value.firstOrNull { it.isEmojiCapableFont() }?.id
             ?: fontsRecentToOld.value.firstOrNull()?.id
         commitChange { doc ->
             doc.copy(
@@ -4462,6 +4475,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 previewRevision = _eraserState.value.previewRevision + 1
             )
         }
+    }
+
+    fun cancelActiveEraserStroke() {
+        val pre = eraserPreStrokeMask
+        val cov = eraserStrokeCoverage
+        val mask = _eraserMaskBitmap.value
+        if (pre != null && !pre.isRecycled && mask != null && !mask.isRecycled) {
+            val c = Canvas(mask)
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            c.drawBitmap(pre, 0f, 0f, null)
+        }
+        eraserPreStrokeMask = null
+        eraserStrokeCoverage = null
+        eraserStrokeCoverageCanvas = null
+        eraserLastPt = null
+        pre?.recycle()
+        cov?.recycle()
+        _eraserState.value = _eraserState.value.copy(
+            previewRevision = _eraserState.value.previewRevision + 1
+        )
     }
 
     fun invertEraserMask() {

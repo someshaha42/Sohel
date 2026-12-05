@@ -1704,7 +1704,8 @@ fun EditorScreen(
                 onDone = { viewModel.commitEraserWorkspace() },
                 onStrokeStart = { mx, my, r -> viewModel.onEraserStrokeStart(mx, my, r) },
                 onStrokeMove = { mx, my, r -> viewModel.onEraserStrokeMove(mx, my, r) },
-                onStrokeEnd = { viewModel.onEraserStrokeEnd() }
+                onStrokeEnd = { viewModel.onEraserStrokeEnd() },
+                onStrokeCancel = { viewModel.cancelActiveEraserStroke() }
             )
         }
     }

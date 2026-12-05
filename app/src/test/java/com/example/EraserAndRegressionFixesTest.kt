@@ -18,6 +18,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.draw.DrawEngine
 import com.example.eraser.EraserEngine
 import com.example.eraser.EraserMode
+import com.example.fonts.FontRepository
+import com.example.model.EmojiSourceMode
 import com.example.model.ImageLayer
 import com.example.model.TextLayer
 import com.example.ui.StudioViewModel
@@ -377,5 +379,130 @@ class EraserAndRegressionFixesTest {
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
         val layer = vm.document.value.layers.first() as TextLayer
         assertNull(layer.eraseMaskUri)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun ios264EmojiFontBundledListedAndDefaultSelectedInApplicationTab() {
+        val vm = StudioViewModel(context as android.app.Application)
+        vm.createNewProject()
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            vm.fonts.value.any { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }
+        }
+        composeRule.waitForIdle()
+
+        val iosFont = vm.fonts.value.firstOrNull { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }
+        assertNotNull("iOS 26.4 EMOJIS.ttf must appear in Font list", iosFont)
+        assertTrue("iOS 26.4 EMOJIS must be detected as emoji capable", iosFont!!.isEmojiCapableFont())
+        assertEquals("iOS 26.4 EMOJIS", iosFont.displayName)
+        assertEquals(EmojiSourceMode.APPLICATION, vm.document.value.emojiSourceMode)
+        assertEquals(FontRepository.DEFAULT_APP_EMOJI_FONT_ID, vm.document.value.appEmojiFontId)
+
+        // Add text layer and switch normal text font freely -> Emoji Application iOS 26.4 selection stays active
+        composeRule.runOnUiThread {
+            vm.addTextLayer("Hello 😀 World")
+            vm.applyFontGloballyAndToSelection("bundled:Lobster.ttf")
+            vm.openToolDrawer(ToolDrawerTab.FONT)
+        }
+        composeRule.waitForIdle()
+
+        val textLayer = vm.document.value.layers.first() as TextLayer
+        assertEquals("bundled:Lobster.ttf", textLayer.fontId)
+        assertEquals(EmojiSourceMode.APPLICATION, vm.document.value.emojiSourceMode)
+        assertEquals(FontRepository.DEFAULT_APP_EMOJI_FONT_ID, vm.document.value.appEmojiFontId)
+
+        // Check Emoji tab shows Application selected and iOS 26.4 EMOJIS listed in Fonts & Emoji Application
+        composeRule.onNodeWithTag("editor_font_item_${FontRepository.DEFAULT_APP_EMOJI_FILE_NAME}").assertExists()
+        composeRule.onNodeWithTag("font_header_emoji_tab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("emoji_mode_application").assertIsDisplayed()
+        composeRule.onNodeWithTag("emoji_app_font_${FontRepository.DEFAULT_APP_EMOJI_FILE_NAME}").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun eraserFloatingBarsOverlayFullScreenAndTwoFingerZoomPanDoesNotErase() {
+        val vm = StudioViewModel(context as android.app.Application)
+        vm.createNewProject()
+        vm.addTextLayer("ZOOM")
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("top_tool_eraser").performClick()
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onNodeWithTag("eraser_workspace_overlay").getBoundsInRoot()
+        val canvasBounds = composeRule.onNodeWithTag("eraser_canvas_area").getBoundsInRoot()
+        val topBarBounds = composeRule.onNodeWithTag("eraser_floating_top_bar").getBoundsInRoot()
+        val bottomBarBounds = composeRule.onNodeWithTag("eraser_floating_bottom_bar").getBoundsInRoot()
+
+        // Canvas must fill the entire overlay behind floating top & bottom option bars
+        assertEquals(rootBounds.top.value, canvasBounds.top.value, 1f)
+        assertEquals(rootBounds.bottom.value, canvasBounds.bottom.value, 1f)
+        assertEquals(rootBounds.top.value, topBarBounds.top.value, 1f)
+        assertEquals(rootBounds.bottom.value, bottomBarBounds.bottom.value, 1f)
+
+        // Two-finger pinch zoom & pan must NOT erase any mask pixels
+        val maskBmp = vm.eraserMaskBitmap.value!!
+        assertTrue(EraserEngine.isMaskAllOpaque(maskBmp))
+
+        composeRule.onNodeWithTag("eraser_canvas_area").performTouchInput {
+            down(0, Offset(width * 0.40f, height * 0.48f))
+            down(1, Offset(width * 0.60f, height * 0.48f))
+            moveTo(0, Offset(width * 0.30f, height * 0.42f))
+            moveTo(1, Offset(width * 0.72f, height * 0.42f))
+            up(0)
+            up(1)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Two-finger zoom/pan gesture must leave eraser mask untouched",
+            EraserEngine.isMaskAllOpaque(maskBmp)
+        )
+        assertFalse("Two-finger zoom/pan must not push an undo stroke", vm.eraserState.value.canUndo)
+
+        // Single-finger drag still erases after 2-finger zoom/pan, and preview stays centered on screen
+        composeRule.onNodeWithTag("eraser_canvas_area").performTouchInput {
+            swipe(
+                start = Offset(width * 0.45f, height * 0.42f),
+                end = Offset(width * 0.55f, height * 0.42f),
+                durationMillis = 80
+            )
+        }
+        composeRule.waitForIdle()
+        assertFalse("Single-finger stroke after zoom/pan must erase", EraserEngine.isMaskAllOpaque(maskBmp))
+
+        composeRule.onNodeWithTag("eraser_size_slider").performTouchInput {
+            down(center)
+            moveBy(Offset(width * 0.1f, 0f))
+        }
+        composeRule.waitForIdle()
+        val previewBounds = composeRule.onNodeWithTag("eraser_brush_preview_circle").assertIsDisplayed().getBoundsInRoot()
+        assertEquals(rootBounds.top.value, previewBounds.top.value, 1f)
+        assertEquals(rootBounds.bottom.value, previewBounds.bottom.value, 1f)
+        composeRule.onNodeWithTag("eraser_size_slider").performTouchInput { up() }
+        composeRule.waitForIdle()
     }
 }

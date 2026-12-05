@@ -1059,8 +1059,8 @@ data class ProjectDocument(
     val layers: List<EditorLayer> = emptyList(),
     val selectedLayerId: String? = null,
     val selectionOrder: List<String> = emptyList(),
-    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
-    val appEmojiFontId: String? = null
+    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.APPLICATION,
+    val appEmojiFontId: String? = "bundled:iOS 26.4 EMOJIS.ttf"
 ) {
     val effectiveSelectionOrder: List<String>
         get() = if (selectionOrder.isNotEmpty()) selectionOrder else listOfNotNull(selectedLayerId)

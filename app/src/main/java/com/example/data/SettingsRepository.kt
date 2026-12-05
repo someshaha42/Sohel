@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.fonts.FontRepository
 import com.example.model.EmojiSourceMode
 import com.example.model.ExportImageFormat
 import com.example.model.ExportResolutionPreset
@@ -21,8 +22,8 @@ data class AppSettings(
     val isDarkTheme: Boolean = true,
     val keepLocalMediaCopy: Boolean = true,
     val unlimitedLayers: Boolean = true,
-    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
-    val appEmojiFontId: String? = null,
+    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.APPLICATION,
+    val appEmojiFontId: String? = FontRepository.DEFAULT_APP_EMOJI_FONT_ID,
     val exportFormat: ExportImageFormat = ExportImageFormat.PNG,
     val exportResolutionPreset: ExportResolutionPreset = ExportResolutionPreset.RES_5K,
     val exportCustomWidth: Int = 1080,
@@ -60,8 +61,8 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val mode = runCatching {
-            EmojiSourceMode.valueOf(prefs[Keys.EMOJI_SOURCE_MODE] ?: EmojiSourceMode.SYSTEM.name)
-        }.getOrDefault(EmojiSourceMode.SYSTEM)
+            EmojiSourceMode.valueOf(prefs[Keys.EMOJI_SOURCE_MODE] ?: EmojiSourceMode.APPLICATION.name)
+        }.getOrDefault(EmojiSourceMode.APPLICATION)
         val expFormat = runCatching {
             ExportImageFormat.valueOf(prefs[Keys.EXPORT_FORMAT] ?: ExportImageFormat.PNG.name)
         }.getOrDefault(ExportImageFormat.PNG)
@@ -87,7 +88,7 @@ class SettingsRepository(private val context: Context) {
             keepLocalMediaCopy = prefs[Keys.KEEP_LOCAL_MEDIA_COPY] ?: true,
             unlimitedLayers = prefs[Keys.UNLIMITED_LAYERS] ?: true,
             emojiSourceMode = mode,
-            appEmojiFontId = prefs[Keys.APP_EMOJI_FONT_ID],
+            appEmojiFontId = prefs[Keys.APP_EMOJI_FONT_ID] ?: FontRepository.DEFAULT_APP_EMOJI_FONT_ID,
             exportFormat = expFormat,
             exportResolutionPreset = expPreset,
             exportCustomWidth = (prefs[Keys.EXPORT_CUSTOM_WIDTH] ?: 1080).coerceIn(64, 8192),
