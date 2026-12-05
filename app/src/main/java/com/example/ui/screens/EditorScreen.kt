@@ -466,9 +466,10 @@ fun EditorScreen(
                 // Main Vertical Layout: Fixed Top Tab Bar -> Bounded Middle Canvas (+ Floating Drawers) -> Fixed Bottom Tab Bar
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Slot 1: Top Tab Bar
+                    val topBarInk = if (styleColors.isDark) Color.White else Color.Black
                     Surface(
                         color = Color.Transparent,
-                        contentColor = Color.White,
+                        contentColor = topBarInk,
                         modifier = Modifier
                             .fillMaxWidth()
                             .onSizeChanged { topBarHeightPx = it.height.toFloat() }
@@ -476,7 +477,11 @@ fun EditorScreen(
                             .glassSurface(
                                 shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
                                 strong = true,
-                                tintOverride = MinimalistRoyalBlue.copy(alpha = if (styleColors.isDark) 0.66f else 0.84f),
+                                tintOverride = if (styleColors.isDark) {
+                                    MinimalistRoyalBlue.copy(alpha = 0.66f)
+                                } else {
+                                    styleColors.glassFillStrong
+                                },
                                 borderWidth = 1.dp
                             )
                             .testTag("top_tab_bar_container")
@@ -1803,16 +1808,20 @@ private fun FloatingCanvasCornerButton(
 ) {
     val styleColors = StudioStyleTheme.colors
     val btnShape = RoundedCornerShape(14.dp)
-    val contentColor = if (highlighted) Color.Black else Color.White
+    val contentColor = when {
+        highlighted -> Color.Black
+        styleColors.isDark -> Color.White
+        else -> Color.Black
+    }
     Box(
         modifier = modifier
             .glassSurface(
                 shape = btnShape,
                 strong = true,
-                tintOverride = if (highlighted) {
-                    StudioAmber.copy(alpha = 0.92f)
-                } else {
-                    Color(0xFF121B3A).copy(alpha = if (styleColors.isDark) 0.78f else 0.84f)
+                tintOverride = when {
+                    highlighted -> StudioAmber.copy(alpha = 0.92f)
+                    styleColors.isDark -> Color(0xFF121B3A).copy(alpha = 0.82f)
+                    else -> styleColors.glassFillStrong
                 }
             )
             .clickable(onClick = onClick)
@@ -1951,6 +1960,7 @@ internal fun TopUnifiedToolPager(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val pagerDotInk = if (StudioStyleTheme.colors.isDark) Color.White else Color.Black
                     repeat(realPageCount) { dotIdx ->
                         val isCur = currentRealPage == dotIdx
                         Box(
@@ -1958,7 +1968,7 @@ internal fun TopUnifiedToolPager(
                                 .size(if (isCur) 7.dp else 5.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isCur) Color.White else Color.White.copy(alpha = 0.38f)
+                                    if (isCur) pagerDotInk else pagerDotInk.copy(alpha = 0.38f)
                                 )
                                 .clickable {
                                     val delta = dotIdx - currentRealPage
@@ -2189,20 +2199,22 @@ private fun TopActionItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val style = StudioStyleTheme.colors
+    val barInk = if (style.isDark) Color.White else Color.Black
     val tint = when {
-        !enabled -> Color.White.copy(alpha = 0.38f)
+        !enabled -> barInk.copy(alpha = 0.38f)
         highlighted -> highlightColor
-        else -> Color.White
+        else -> barInk
     }
     val containerColor = when {
         highlighted -> highlightColor.copy(alpha = 0.22f)
-        enabled -> Color.White.copy(alpha = 0.12f)
-        else -> Color.White.copy(alpha = 0.05f)
+        enabled -> barInk.copy(alpha = if (style.isDark) 0.12f else 0.08f)
+        else -> barInk.copy(alpha = 0.04f)
     }
     val borderColor = when {
         highlighted -> highlightColor.copy(alpha = 0.72f)
-        enabled -> Color.White.copy(alpha = 0.18f)
-        else -> Color.White.copy(alpha = 0.08f)
+        enabled -> barInk.copy(alpha = if (style.isDark) 0.18f else 0.16f)
+        else -> barInk.copy(alpha = 0.08f)
     }
     val tileShape = RoundedCornerShape(12.dp)
     Column(

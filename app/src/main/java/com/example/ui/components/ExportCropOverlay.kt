@@ -127,7 +127,7 @@ fun ExportCropOverlay(
 
     Surface(
         color = Color.Transparent,
-        contentColor = Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxSize()
             .testTag("export_crop_overlay")
@@ -157,7 +157,7 @@ fun ExportCropOverlay(
                                 Text(
                                     text = "Detecting export area...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
                                 )
                             }
                         }
@@ -186,7 +186,7 @@ fun ExportCropOverlay(
                                 text = "Crop Area",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.width(84.dp))
                         }
@@ -220,7 +220,7 @@ fun ExportCropOverlay(
                             ) {
                                 Text("Cancel", fontWeight = FontWeight.Bold)
                             }
-                            Text("Crop Error", fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Crop Error", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             Spacer(Modifier.width(64.dp))
                         }
                     }
@@ -544,7 +544,7 @@ fun ExportCropOverlay(
                                 },
                                 enabled = !isExporting,
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("export_crop_view_button")
                             ) {

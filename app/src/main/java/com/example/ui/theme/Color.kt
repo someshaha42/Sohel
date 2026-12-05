@@ -7,9 +7,9 @@ val DarkBackground = Color(0xFF0E132B)
 val DarkSurface = Color(0xFF161E3A)
 val DarkSurfaceVariant = Color(0xFF1F294D)
 val DarkSurfaceElevated = Color(0xFF28345E)
-val DarkOnBackground = Color(0xFFF4F7FF)
-val DarkOnSurface = Color(0xFFECF1FC)
-val DarkOnSurfaceVariant = Color(0xFFA9B7D6)
+val DarkOnBackground = Color.White
+val DarkOnSurface = Color.White
+val DarkOnSurfaceVariant = Color.White
 val DarkOutline = Color(0xFF3E4D78)
 
 // Studio Light Porcelain-Neumorphic Palette
@@ -17,9 +17,9 @@ val LightBackground = Color(0xFFEEF3FB)
 val LightSurface = Color(0xFFF6F9FF)
 val LightSurfaceVariant = Color(0xFFE4ECF8)
 val LightSurfaceElevated = Color(0xFFD9E4F5)
-val LightOnBackground = Color(0xFF11182C)
-val LightOnSurface = Color(0xFF171F36)
-val LightOnSurfaceVariant = Color(0xFF556380)
+val LightOnBackground = Color.Black
+val LightOnSurface = Color.Black
+val LightOnSurfaceVariant = Color.Black
 val LightOutline = Color(0xFFC2CEE4)
 
 // Atmospheric Glassmorphism Gradient & Glow Tokens

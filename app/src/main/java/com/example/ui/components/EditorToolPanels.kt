@@ -209,17 +209,17 @@ private fun LayerMiniThumbnail(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(4.dp)
+                    modifier = Modifier.padding(2.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.FolderCopy,
                         contentDescription = layer.name,
                         tint = StudioPurple,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Grp ${layer.children.size}",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "${layer.children.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
                         fontWeight = FontWeight.Bold,
                         color = StudioPurple,
                         maxLines = 1
@@ -232,21 +232,23 @@ private fun LayerMiniThumbnail(
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = layer.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(2.dp)
                     )
                 } else {
-                    Text("Photo", style = MaterialTheme.typography.labelSmall)
+                    Text("Img", style = MaterialTheme.typography.labelSmall)
                 }
             }
             is TextLayer -> {
                 Text(
                     text = layer.text.ifBlank { "T" },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 12.sp),
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(4.dp)
+                    modifier = Modifier.padding(3.dp)
                 )
             }
         }
@@ -805,56 +807,50 @@ private fun DrawerLayerRow(
                     } else Modifier
                 )
                 .clickable(onClick = onTapRow)
-                .padding(horizontal = 5.dp, vertical = 5.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
                 .testTag("drawer_layer_row_${layer.id}")
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
 
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surface),
                     contentAlignment = Alignment.Center
                 ) {
                     LayerMiniThumbnail(layer = layer, imageBitmaps = imageBitmaps)
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = layer.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     if (!isMergeCheckMode && (onToggleGroupExpand != null || onUngroup != null)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (onToggleGroupExpand != null) {
-                                Icon(
-                                    imageVector = if ((layer as GroupLayer).isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = "Expand/Collapse",
-                                    tint = StudioPurple,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable(onClick = onToggleGroupExpand)
-                                )
-                            }
-                            if (onUngroup != null) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LayersClear,
-                                    contentDescription = "Ungroup",
-                                    tint = StudioPurple,
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .clickable(onClick = onUngroup)
-                                )
-                            }
+                        if (onToggleGroupExpand != null) {
+                            Icon(
+                                imageVector = if ((layer as GroupLayer).isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = "Expand/Collapse",
+                                tint = StudioPurple,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clickable(onClick = onToggleGroupExpand)
+                            )
+                        }
+                        if (onUngroup != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.LayersClear,
+                                contentDescription = "Ungroup",
+                                tint = StudioPurple,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable(onClick = onUngroup)
+                            )
                         }
                     }
                 }
@@ -864,13 +860,13 @@ private fun DrawerLayerRow(
                     Box(
                         modifier = Modifier
                             .padding(end = 4.dp)
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(7.dp))
                             .background(if (isMergeChecked) Color(0xFF00A896) else Color.Transparent)
                             .border(
                                 width = 2.dp,
                                 color = if (isMergeChecked) Color(0xFF00A896) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(7.dp)
                             )
                             .testTag("drawer_merge_check_${layer.id}"),
                         contentAlignment = Alignment.Center
@@ -880,12 +876,12 @@ private fun DrawerLayerRow(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected for Merge",
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 } else {
-                    // Default layer controls: Hide, Lock, Delete with exact bounds so 48dp touch spillover cannot steal row-center clicks
+                    // Enlarged Hide, Lock, Delete buttons with exact bounds so touch spillover cannot steal row-center clicks
                     val baseViewConfig = LocalViewConfiguration.current
                     val compactViewConfig = remember(baseViewConfig) {
                         object : ViewConfiguration by baseViewConfig {
@@ -900,7 +896,7 @@ private fun DrawerLayerRow(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) { onToggleVisibility(layer.id) }
                                     .testTag("drawer_hide_${layer.id}"),
@@ -909,13 +905,13 @@ private fun DrawerLayerRow(
                                 Icon(
                                     imageVector = if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                                     contentDescription = "Hide",
-                                    tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) { onToggleLock(layer.id) }
                                     .testTag("drawer_lock_${layer.id}"),
@@ -924,13 +920,13 @@ private fun DrawerLayerRow(
                                 Icon(
                                     imageVector = if (layer.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                     contentDescription = "Lock",
-                                    tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button, onClick = onDeleteLayer)
                                     .testTag("drawer_delete_${layer.id}"),
@@ -940,7 +936,7 @@ private fun DrawerLayerRow(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "Delete Layer",
                                     tint = StudioCoral,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -988,6 +984,8 @@ private fun DrawerLayerRow(
                     dismissOnClickOutside = false
                 )
             ) {
+                val popupStyle = StudioStyleTheme.colors
+                val popupInk = if (popupStyle.isDark) Color.White else Color.Black
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color.Transparent,
@@ -997,7 +995,11 @@ private fun DrawerLayerRow(
                         .glassSurface(
                             shape = RoundedCornerShape(14.dp),
                             strong = true,
-                            tintOverride = Color(0xFF141C3A).copy(alpha = 0.92f)
+                            tintOverride = if (popupStyle.isDark) {
+                                Color(0xFF141C3A).copy(alpha = 0.94f)
+                            } else {
+                                popupStyle.glassFillStrong
+                            }
                         )
                         .testTag("drawer_layer_options_popup_${layer.id}")
                 ) {
@@ -1005,26 +1007,26 @@ private fun DrawerLayerRow(
                         DrawerPopupActionItem(
                             icon = Icons.Rounded.ContentCopy,
                             label = "Duplicate",
-                            tint = Color.White,
+                            tint = popupInk,
                             testTag = "drawer_popup_duplicate_${layer.id}",
                             onClick = onDuplicateLayer
                         )
                         DrawerPopupActionItem(
                             icon = Icons.Rounded.SwapHoriz,
                             label = "Flip Horizontal",
-                            tint = Color.White,
+                            tint = popupInk,
                             testTag = "drawer_popup_flip_h_${layer.id}",
                             onClick = onFlipHorizontal
                         )
                         DrawerPopupActionItem(
                             icon = Icons.Rounded.SwapVert,
                             label = "Flip Vertical",
-                            tint = Color.White,
+                            tint = popupInk,
                             testTag = "drawer_popup_flip_v_${layer.id}",
                             onClick = onFlipVertical
                         )
                         HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.1f),
+                            color = popupInk.copy(alpha = 0.14f),
                             modifier = Modifier.padding(vertical = 2.dp)
                         )
                         DrawerPopupActionItem(
