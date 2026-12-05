@@ -164,11 +164,9 @@ import com.example.ui.components.MyProjectsSideDrawer
 import com.example.ui.components.OutlineToolPanel
 import com.example.ui.components.PendingPhotoCropOverlay
 import com.example.ui.components.PositionToolPanel
-import com.example.ui.components.RemoveToolPanel
 import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SpacingToolPanel
 import com.example.ui.components.TextureToolPanel
-import com.example.ui.components.WebSearchToolPanel
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioAzure
@@ -196,11 +194,7 @@ fun EditorScreen(
     onPickBackgroundImageDirect: () -> Unit = {},
     onOpenFontLibrary: () -> Unit,
     onImportFontsClick: () -> Unit = onOpenFontLibrary,
-    onImportArchiveClick: () -> Unit = onOpenFontLibrary,
-    onPickRemoveAllMedia: () -> Unit = {},
-    onPickRemovePhoto: () -> Unit = {},
-    onPickRemoveVideo: () -> Unit = {},
-    onImportRemoveFromFile: () -> Unit = {}
+    onImportArchiveClick: () -> Unit = onOpenFontLibrary
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -238,13 +232,7 @@ fun EditorScreen(
     val activeOutlineDetailMode by viewModel.activeOutlineDetailMode.collectAsStateWithLifecycle()
     val isCreatorViewActive by viewModel.isCreatorViewActive.collectAsStateWithLifecycle()
 
-    val selectedRemoveMedia by viewModel.selectedRemoveMedia.collectAsStateWithLifecycle()
-    val removePreviewBitmap by viewModel.removePreviewBitmap.collectAsStateWithLifecycle()
-    val selectedBgRemovalModel by viewModel.selectedBgRemovalModel.collectAsStateWithLifecycle()
     val isRemovingBackground by viewModel.isRemovingBackground.collectAsStateWithLifecycle()
-    val removeErrorMessage by viewModel.removeErrorMessage.collectAsStateWithLifecycle()
-    val webSessions by viewModel.webSessions.collectAsStateWithLifecycle()
-    val activeWebSessionId by viewModel.activeWebSessionId.collectAsStateWithLifecycle()
 
     var showTopAddMenu by remember { mutableStateOf(false) }
     var inspectingSavedItem by remember { mutableStateOf<SavedMediaItem?>(null) }
@@ -296,19 +284,6 @@ fun EditorScreen(
             }
             showLayersDrawer -> {
                 viewModel.setShowLayersDrawer(false)
-            }
-            activeToolDrawer == ToolDrawerTab.WEB -> {
-                val activeWebSession = webSessions.firstOrNull { it.id == activeWebSessionId }
-                if (activeWebSession?.previewItem != null) {
-                    viewModel.closeWebImagePreview()
-                } else {
-                    viewModel.closeToolDrawer()
-                }
-            }
-            activeToolDrawer == ToolDrawerTab.REMOVE -> {
-                if (!isRemovingBackground) {
-                    viewModel.closeToolDrawer()
-                }
             }
             activeToolDrawer == ToolDrawerTab.OUTLINE && activeOutlineDetailMode != null -> {
                 viewModel.closeOutlineEffectDetail()
@@ -535,21 +510,11 @@ fun EditorScreen(
                                         id = "top_remove",
                                         icon = Icons.Rounded.AutoFixHigh,
                                         label = "REMOVE",
-                                        highlighted = activeToolDrawer == ToolDrawerTab.REMOVE,
+                                        enabled = !isRemovingBackground,
+                                        highlighted = isRemovingBackground,
                                         highlightColor = StudioAmber,
                                         tag = "top_tool_remove",
-                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.REMOVE) }
-                                    )
-                                )
-                                add(
-                                    TopBarControlSpec(
-                                        id = "top_web",
-                                        icon = Icons.Rounded.ImageSearch,
-                                        label = "WEB",
-                                        highlighted = activeToolDrawer == ToolDrawerTab.WEB,
-                                        highlightColor = StudioAmber,
-                                        tag = "top_tool_web",
-                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.WEB) }
+                                        onClick = { viewModel.removeBackgroundFromSelectedObject() }
                                     )
                                 )
                                 add(
@@ -988,8 +953,6 @@ fun EditorScreen(
                                         }
                                         ToolDrawerTab.LINE_SPACING,
                                         ToolDrawerTab.THREE_D,
-                                        ToolDrawerTab.REMOVE,
-                                        ToolDrawerTab.WEB,
                                         ToolDrawerTab.NONE -> Unit
                                     }
                                 }
@@ -1243,57 +1206,6 @@ fun EditorScreen(
                     }
                     } // End inner Canvas + Bottom Dock Column
 
-                    if (activeToolDrawer == ToolDrawerTab.REMOVE) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .imePadding()
-                                .navigationBarsPadding()
-                                .pointerInput(Unit) { detectTapGestures { } }
-                        ) {
-                            RemoveToolPanel(
-                                selectedMedia = selectedRemoveMedia,
-                                previewBitmap = removePreviewBitmap,
-                                selectedModel = selectedBgRemovalModel,
-                                isProcessing = isRemovingBackground,
-                                errorMessage = removeErrorMessage,
-                                onPickAll = onPickRemoveAllMedia,
-                                onPickPhoto = onPickRemovePhoto,
-                                onPickVideo = onPickRemoveVideo,
-                                onImportFromFile = onImportRemoveFromFile,
-                                onSelectModel = { viewModel.selectBgRemovalModel(it) },
-                                onRemoveBackgroundClick = { viewModel.runBackgroundRemovalAndAddLayer() },
-                                onClearSelection = { viewModel.clearSelectedRemoveMedia() },
-                                onClose = { viewModel.closeToolDrawer() }
-                            )
-                        }
-                    } else if (activeToolDrawer == ToolDrawerTab.WEB) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .imePadding()
-                                .navigationBarsPadding()
-                                .pointerInput(Unit) { detectTapGestures { } }
-                        ) {
-                            WebSearchToolPanel(
-                                sessions = webSessions,
-                                activeSessionId = activeWebSessionId,
-                                onSelectSession = { viewModel.selectWebSession(it) },
-                                onCreateNewSession = { viewModel.createNewWebSession() },
-                                onCloseSession = { viewModel.closeWebSession(it) },
-                                onQueryChange = { sid, q -> viewModel.updateWebQuery(sid, q) },
-                                onSelectEngine = { viewModel.setActiveWebEngine(it) },
-                                onSelectFormat = { viewModel.setActiveWebFormat(it) },
-                                onExecuteSearch = { viewModel.executeWebSearch() },
-                                onLoadMore = { viewModel.loadMoreWebResults() },
-                                onScrollChanged = { sid, idx, off -> viewModel.updateWebSessionScroll(sid, idx, off) },
-                                onOpenPreview = { viewModel.openWebImagePreview(it) },
-                                onClosePreview = { viewModel.closeWebImagePreview() },
-                                onDownloadAndImport = { viewModel.downloadAndImportWebImage() },
-                                onClosePanel = { viewModel.closeToolDrawer() }
-                            )
-                        }
-                    }
                     } // End Lower Workspace Box
                 } // End Main Vertical Layout Column
 
@@ -1318,8 +1230,7 @@ fun EditorScreen(
                     )
                 }
 
-                // Movable Floating Layers Button in Top-Right Canvas Corner (hidden during full-workspace REMOVE/WEB tabs)
-                if (activeToolDrawer != ToolDrawerTab.REMOVE && activeToolDrawer != ToolDrawerTab.WEB) {
+                // Movable Floating Layers Button in Top-Right Canvas Corner
                 run {
                     val margin10Px = with(density) { 10.dp.toPx() }
                     val fallbackBtnPx = with(density) { 52.dp.toPx() }
@@ -1377,7 +1288,6 @@ fun EditorScreen(
                     onClick = { viewModel.toggleLayersDrawer() }
                 )
             }
-                }
 
             // Floating 1.3-Second Long-Press Hide Tab Prompt
             val hidePromptTarget = pendingHideTab

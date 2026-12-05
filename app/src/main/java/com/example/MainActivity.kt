@@ -121,31 +121,6 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
         if (uri != null) viewModel.importAnyFontsOrArchives(listOf(uri))
     }
 
-    // Native Android Media Pickers for REMOVE Tab (ALL, PHOTO, VIDEO, Import From File)
-    val removeAllMediaLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = PickVisualMedia()
-    ) { uri ->
-        if (uri != null) viewModel.onMediaPickedForRemove(uri)
-    }
-
-    val removePhotoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = PickVisualMedia()
-    ) { uri ->
-        if (uri != null) viewModel.onMediaPickedForRemove(uri)
-    }
-
-    val removeVideoLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = PickVisualMedia()
-    ) { uri ->
-        if (uri != null) viewModel.onMediaPickedForRemove(uri)
-    }
-
-    val removeImportFileLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = OpenDocument()
-    ) { uri ->
-        if (uri != null) viewModel.onMediaPickedForRemove(uri)
-    }
-
     PixelForgeTheme(darkTheme = isSystemInDarkTheme()) {
         NavHost(
             navController = navController,
@@ -224,24 +199,6 @@ fun PixelForgeApp(viewModel: StudioViewModel = viewModel()) {
                     },
                     onImportArchiveClick = {
                         fontArchiveLauncher.launch(arrayOf("*/*"))
-                    },
-                    onPickRemoveAllMedia = {
-                        removeAllMediaLauncher.launch(
-                            PickVisualMediaRequest(PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onPickRemovePhoto = {
-                        removePhotoLauncher.launch(
-                            PickVisualMediaRequest(PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onPickRemoveVideo = {
-                        removeVideoLauncher.launch(
-                            PickVisualMediaRequest(PickVisualMedia.VideoOnly)
-                        )
-                    },
-                    onImportRemoveFromFile = {
-                        removeImportFileLauncher.launch(arrayOf("image/*", "video/*"))
                     }
                 )
             }

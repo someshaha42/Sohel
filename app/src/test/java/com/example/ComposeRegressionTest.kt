@@ -318,7 +318,7 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("three_dot_menu_button").assertDoesNotExist()
         composeRule.onNodeWithTag("menu_my_projects").assertDoesNotExist()
         composeRule.onNodeWithTag("top_tool_remove").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_tool_web").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_web").assertDoesNotExist()
         composeRule.onNodeWithText("1. Canvas").assertDoesNotExist()
         composeRule.onNodeWithText("2. Background").assertDoesNotExist()
         composeRule.onNodeWithText("Settings").assertDoesNotExist()
@@ -420,7 +420,7 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("three_dot_menu_button").assertDoesNotExist()
         composeRule.onNodeWithTag("top_tool_remove").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_tool_web").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_tool_web").assertDoesNotExist()
 
         // Bottom horizontal layer strip is removed and middle canvas sits strictly between top bar and bottom dock
         composeRule.onNodeWithTag("horizontal_layer_strip").assertDoesNotExist()

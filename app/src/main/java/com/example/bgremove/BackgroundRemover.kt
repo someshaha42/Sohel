@@ -13,12 +13,6 @@ enum class BgRemovalModel(
     val assetFileName: String,
     val description: String
 ) {
-    U2NETP(
-        id = "U2NETP",
-        displayName = "U²-NetP",
-        assetFileName = "models/u2netp.onnx",
-        description = "Lightweight saliency (~4.57 MB)"
-    ),
     MODNET(
         id = "MODNET",
         displayName = "MODNet",
@@ -27,26 +21,9 @@ enum class BgRemovalModel(
     );
 
     companion object {
-        fun fromId(id: String?): BgRemovalModel =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: U2NETP
+        fun fromId(id: String?): BgRemovalModel = MODNET
     }
 }
-
-enum class SelectedRemoveMediaKind {
-    NONE,
-    PHOTO,
-    VIDEO,
-    UNSUPPORTED
-}
-
-data class SelectedRemoveMedia(
-    val uriString: String = "",
-    val displayName: String = "",
-    val mimeType: String = "",
-    val kind: SelectedRemoveMediaKind = SelectedRemoveMediaKind.NONE,
-    val width: Int = 0,
-    val height: Int = 0
-)
 
 data class MattePrediction(
     val alpha: FloatArray,
@@ -55,62 +32,10 @@ data class MattePrediction(
 )
 
 interface BackgroundRemover {
-    suspend fun predictForegroundMatte(sourceBitmap: Bitmap, model: BgRemovalModel): MattePrediction
+    suspend fun predictForegroundMatte(sourceBitmap: Bitmap, model: BgRemovalModel = BgRemovalModel.MODNET): MattePrediction
 }
 
 object MatteCompositor {
-
-    private val U2NET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
-    private val U2NET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
-
-    fun computeModNetDimensions(origWidth: Int, origHeight: Int, maxEdge: Int = 512): Pair<Int, Int> {
-        val w = origWidth.coerceAtLeast(1)
-        val h = origHeight.coerceAtLeast(1)
-        val scale = minOf(maxEdge.toFloat() / w.toFloat(), maxEdge.toFloat() / h.toFloat(), 1f)
-        val scaledW = (w * scale).roundToInt().coerceAtLeast(32)
-        val scaledH = (h * scale).roundToInt().coerceAtLeast(32)
-        val alignedW = (((scaledW + 16) / 32) * 32).coerceIn(32, maxEdge)
-        val alignedH = (((scaledH + 16) / 32) * 32).coerceIn(32, maxEdge)
-        return alignedW to alignedH
-    }
-
-    fun preprocessU2NetP(sourceBitmap: Bitmap): Pair<FloatBuffer, IntArray> {
-        val targetW = 320
-        val targetH = 320
-        val resized = if (sourceBitmap.width == targetW && sourceBitmap.height == targetH) {
-            sourceBitmap
-        } else {
-            Bitmap.createScaledBitmap(sourceBitmap, targetW, targetH, true)
-        }
-        try {
-            val count = targetW * targetH
-            val pixels = IntArray(count)
-            resized.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-            val buffer = FloatBuffer.allocate(3 * count)
-            val rArr = FloatArray(count)
-            val gArr = FloatArray(count)
-            val bArr = FloatArray(count)
-            for (i in 0 until count) {
-                val p = pixels[i]
-                val a = Color.alpha(p)
-                val r = if (a == 0) 255f else Color.red(p).toFloat()
-                val g = if (a == 0) 255f else Color.green(p).toFloat()
-                val b = if (a == 0) 255f else Color.blue(p).toFloat()
-                rArr[i] = (r / 255f - U2NET_MEAN[0]) / U2NET_STD[0]
-                gArr[i] = (g / 255f - U2NET_MEAN[1]) / U2NET_STD[1]
-                bArr[i] = (b / 255f - U2NET_MEAN[2]) / U2NET_STD[2]
-            }
-            buffer.put(rArr)
-            buffer.put(gArr)
-            buffer.put(bArr)
-            buffer.rewind()
-            return buffer to intArrayOf(1, 3, targetH, targetW)
-        } finally {
-            if (resized !== sourceBitmap && !resized.isRecycled) {
-                resized.recycle()
-            }
-        }
-    }
 
     fun preprocessModNet(sourceBitmap: Bitmap): Triple<FloatBuffer, Int, Int> {
         val (targetW, targetH) = computeModNetDimensions(sourceBitmap.width, sourceBitmap.height, maxEdge = 512)

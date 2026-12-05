@@ -84,30 +84,9 @@ class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
             val outputName = session.outputNames.firstOrNull()
                 ?: error("Model ${model.displayName} has no output tensor.")
 
-            val inputBuffer: FloatBuffer
-            val inputShape: LongArray
-            val outW: Int
-            val outH: Int
-            val minMaxNormalize: Boolean
-
-            when (model) {
-                BgRemovalModel.U2NETP -> {
-                    val (buf, dims) = MatteCompositor.preprocessU2NetP(sourceBitmap)
-                    inputBuffer = buf
-                    inputShape = longArrayOf(dims[0].toLong(), dims[1].toLong(), dims[2].toLong(), dims[3].toLong())
-                    outH = dims[2]
-                    outW = dims[3]
-                    minMaxNormalize = true
-                }
-                BgRemovalModel.MODNET -> {
-                    val (buf, w, h) = MatteCompositor.preprocessModNet(sourceBitmap)
-                    inputBuffer = buf
-                    inputShape = longArrayOf(1L, 3L, h.toLong(), w.toLong())
-                    outW = w
-                    outH = h
-                    minMaxNormalize = false
-                }
-            }
+            val (inputBuffer, outW, outH) = MatteCompositor.preprocessModNet(sourceBitmap)
+            val inputShape = longArrayOf(1L, 3L, outH.toLong(), outW.toLong())
+            val minMaxNormalize = false
 
             val inputTensor = OnnxTensor.createTensor(env, inputBuffer, inputShape)
             try {

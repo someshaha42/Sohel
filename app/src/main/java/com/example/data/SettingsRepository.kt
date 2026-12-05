@@ -34,7 +34,7 @@ data class AppSettings(
     val creatorViewColorArgb: Long = 0xFF00FF00L,
     val favoritePresetIds: Set<String> = emptySet(),
     val recentPresetIds: List<String> = emptyList(),
-    val selectedBgRemovalModelId: String = "U2NETP"
+    val selectedBgRemovalModelId: String = "MODNET"
 )
 
 class SettingsRepository(private val context: Context) {
@@ -99,7 +99,7 @@ class SettingsRepository(private val context: Context) {
             creatorViewColorArgb = prefs[Keys.CREATOR_VIEW_COLOR_ARGB] ?: 0xFF00FF00L,
             favoritePresetIds = favPresets,
             recentPresetIds = recentPresets,
-            selectedBgRemovalModelId = prefs[Keys.SELECTED_BG_MODEL_ID] ?: "U2NETP"
+            selectedBgRemovalModelId = prefs[Keys.SELECTED_BG_MODEL_ID] ?: "MODNET"
         )
     }
 
