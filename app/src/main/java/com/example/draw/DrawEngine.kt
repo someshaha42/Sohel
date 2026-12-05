@@ -15,6 +15,8 @@ import kotlin.math.sin
 
 object DrawEngine {
 
+    const val OVERSCAN_FACTOR = 2.5f
+
     data class StrokePoint(
         val x: Float,
         val y: Float,

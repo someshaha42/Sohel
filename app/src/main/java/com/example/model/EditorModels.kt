@@ -678,6 +678,7 @@ sealed interface EditorLayer {
     val effectStyle: LayerEffectStyle
     val cropEnabled: Boolean
     val fitSnapshot: CanvasFitSnapshot?
+    val eraseMaskUri: String?
 
     val effectiveLiveCrop: ImageCropRect
         get() = if (cropEnabled) liveCrop else ImageCropRect()
@@ -719,6 +720,8 @@ sealed interface EditorLayer {
         cropEnabled: Boolean = this.cropEnabled,
         fitSnapshot: CanvasFitSnapshot? = this.fitSnapshot
     ): EditorLayer
+
+    fun withEraseMask(eraseMaskUri: String?): EditorLayer
 }
 
 @Serializable
@@ -752,7 +755,8 @@ data class ImageLayer(
     override val cropEnabled: Boolean = true,
     override val fitSnapshot: CanvasFitSnapshot? = null,
     val originalBeforeBgRemoveUri: String? = null,
-    val isDrawingLayer: Boolean = false
+    val isDrawingLayer: Boolean = false,
+    override val eraseMaskUri: String? = null
 ) : EditorLayer {
     override fun withBaseTransform(
         offsetXNorm: Float,
@@ -803,6 +807,9 @@ data class ImageLayer(
         cropEnabled = cropEnabled,
         fitSnapshot = fitSnapshot
     )
+
+    override fun withEraseMask(eraseMaskUri: String?): EditorLayer =
+        copy(eraseMaskUri = eraseMaskUri)
 }
 
 @Serializable
@@ -855,7 +862,8 @@ data class TextLayer(
     override val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     override val fillStyle: LayerFillStyle = LayerFillStyle(),
     override val cropEnabled: Boolean = true,
-    override val fitSnapshot: CanvasFitSnapshot? = null
+    override val fitSnapshot: CanvasFitSnapshot? = null,
+    override val eraseMaskUri: String? = null
 ) : EditorLayer {
     val effectiveLetterSpacing: Float
         get() = if (spacingEnabled) letterSpacing else 0f
@@ -936,6 +944,9 @@ data class TextLayer(
         fitSnapshot = fitSnapshot
     )
 
+    override fun withEraseMask(eraseMaskUri: String?): EditorLayer =
+        copy(eraseMaskUri = eraseMaskUri)
+
     fun withTextWrapWidth(wrapWidthNorm: Float?): TextLayer = copy(wrapWidthNorm = wrapWidthNorm)
 }
 
@@ -965,7 +976,8 @@ data class GroupLayer(
     override val fillStyle: LayerFillStyle = LayerFillStyle(),
     override val effectStyle: LayerEffectStyle = LayerEffectStyle(),
     override val cropEnabled: Boolean = true,
-    override val fitSnapshot: CanvasFitSnapshot? = null
+    override val fitSnapshot: CanvasFitSnapshot? = null,
+    override val eraseMaskUri: String? = null
 ) : EditorLayer {
     override fun withBaseTransform(
         offsetXNorm: Float,
@@ -1016,6 +1028,9 @@ data class GroupLayer(
         cropEnabled = cropEnabled,
         fitSnapshot = fitSnapshot
     )
+
+    override fun withEraseMask(eraseMaskUri: String?): EditorLayer =
+        copy(eraseMaskUri = eraseMaskUri)
 }
 
 enum class ExportImageFormat(val label: String, val ext: String, val mimeType: String) {

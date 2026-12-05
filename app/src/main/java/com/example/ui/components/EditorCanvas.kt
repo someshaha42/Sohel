@@ -515,7 +515,7 @@ fun EditorCanvasViewport(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clipToBounds()
+                .then(if (!isDrawMode) Modifier.clipToBounds() else Modifier)
                 .onSizeChanged { sz ->
                     val w = sz.width.toFloat().coerceAtLeast(1f)
                     val h = sz.height.toFloat().coerceAtLeast(1f)
@@ -536,23 +536,18 @@ fun EditorCanvasViewport(
                     } else if (!isPreviewMirror && isDrawMode) {
                         Modifier.pointerInput(isDrawMode) {
                             awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 val w = size.width.coerceAtLeast(1).toFloat()
                                 val h = size.height.coerceAtLeast(1).toFloat()
                                 liveOnDrawStart(
-                                    (down.position.x / w).coerceIn(-0.15f, 1.15f),
-                                    (down.position.y / h).coerceIn(-0.15f, 1.15f)
+                                    down.position.x / w,
+                                    down.position.y / h
                                 )
                                 down.consume()
                                 var completed = false
                                 try {
                                     while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.changes.count { it.pressed } >= 2) {
-                                            liveOnDrawCancel()
-                                            completed = true
-                                            break
-                                        }
+                                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                                         val active = event.changes.firstOrNull { it.id == down.id }
                                             ?: event.changes.firstOrNull()
                                         if (active == null || !active.pressed) {
@@ -561,8 +556,8 @@ fun EditorCanvasViewport(
                                             break
                                         }
                                         liveOnDrawMove(
-                                            (active.position.x / w).coerceIn(-0.15f, 1.15f),
-                                            (active.position.y / h).coerceIn(-0.15f, 1.15f)
+                                            active.position.x / w,
+                                            active.position.y / h
                                         )
                                         active.consume()
                                     }
@@ -821,7 +816,7 @@ private fun RenderLiveDrawOverlay(
     val imgRatio = bmpW.toFloat() / bmpH.toFloat()
     val boxWpx = if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio
     val boxHpx = if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f
-    val defaultFullScale = maxOf(imgRatio, 1f / imgRatio) / 0.85f
+    val defaultFullScale = (maxOf(imgRatio, 1f / imgRatio) / 0.85f) * DrawEngine.OVERSCAN_FACTOR
 
     val offsetX = layer?.offsetXNorm ?: 0f
     val offsetY = layer?.offsetYNorm ?: 0f
@@ -1233,7 +1228,8 @@ private fun RenderCanvasLayerNode(
                         isBeingCropped ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
-                        layer.effectStyle.hasEffects()
+                        layer.effectStyle.hasEffects() ||
+                        !layer.eraseMaskUri.isNullOrBlank()
                     )
                 val boxPx = baseUnitPx * 0.64f
                 val boxDp = with(LocalDensity.current) { boxPx.toDp() }
@@ -1254,6 +1250,7 @@ private fun RenderCanvasLayerNode(
                         .coerceAtMost(1024f / (boxPx * padRatio).coerceAtLeast(1f))
                         .coerceAtLeast(0.5f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
+                    val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
                     val preparedGroupPair = remember(
                         layer.children,
                         document.emojiSourceMode,
@@ -1266,7 +1263,9 @@ private fun RenderCanvasLayerNode(
                         density,
                         layer.fillStyle,
                         fillMediaBmp,
-                        layer.effectStyle
+                        layer.effectStyle,
+                        layer.eraseMaskUri,
+                        eraseMaskBmp
                     ) {
                         val tw = (boxPx * padRatio * texScale).roundToInt().coerceIn(48, 1200)
                         val th = (boxPx * padRatio * texScale).roundToInt().coerceIn(48, 1200)
@@ -1303,7 +1302,14 @@ private fun RenderCanvasLayerNode(
                         }
                         val pxRatioX = padRatio * (eff.bitmap.width.toFloat() / tw.toFloat())
                         val pxRatioY = padRatio * (eff.bitmap.height.toFloat() / th.toFloat())
-                        Triple(eff.bitmap, pxRatioX, pxRatioY)
+                        val finalGroupBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                            sourceBmp = eff.bitmap,
+                            eraseMaskBmp = eraseMaskBmp,
+                            padRatioX = pxRatioX,
+                            padRatioY = pxRatioY,
+                            recycleSourceOnReplace = true
+                        )
+                        Triple(finalGroupBmp, pxRatioX, pxRatioY)
                     }
                     val styledGroupBmp = preparedGroupPair.first
                     val effPadRatioX = preparedGroupPair.second
@@ -1542,10 +1548,12 @@ private fun RenderCanvasLayerNode(
                         isBeingCropped ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
-                        layer.effectStyle.hasEffects()
+                        layer.effectStyle.hasEffects() ||
+                        !layer.eraseMaskUri.isNullOrBlank()
 
                     if (needsOffscreenEffect) {
                         val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
+                        val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
                         val effectScale = (900f / maxOf(boxWpx, boxHpx).coerceAtLeast(1f)).coerceIn(0.6f, 2.5f)
                         val preparedPair = remember(
                             bmp,
@@ -1556,6 +1564,8 @@ private fun RenderCanvasLayerNode(
                             layer.fillStyle,
                             fillMediaBmp,
                             layer.effectStyle,
+                            layer.eraseMaskUri,
+                            eraseMaskBmp,
                             effectScale
                         ) {
                             val rawImg = buildPreparedImageBitmap(
@@ -1579,7 +1589,14 @@ private fun RenderCanvasLayerNode(
                             }
                             val prX = eff.bitmap.width.toFloat() / rawImg.width.coerceAtLeast(1).toFloat()
                             val prY = eff.bitmap.height.toFloat() / rawImg.height.coerceAtLeast(1).toFloat()
-                            Triple(eff.bitmap, prX, prY)
+                            val finalImgBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                                sourceBmp = eff.bitmap,
+                                eraseMaskBmp = eraseMaskBmp,
+                                padRatioX = prX,
+                                padRatioY = prY,
+                                recycleSourceOnReplace = true
+                            )
+                            Triple(finalImgBmp, prX, prY)
                         }
                         val styledBmp = preparedPair.first
                         val prX = preparedPair.second
@@ -1928,13 +1945,15 @@ private fun RenderCanvasLayerNode(
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
                     !effectiveLiveCrop.isFull() ||
-                    isBeingCropped
+                    isBeingCropped ||
+                    !layer.eraseMaskUri.isNullOrBlank()
 
                 if (useOffscreenText) {
                     val texScale = quantizedZoom
                         .coerceAtMost(960f / maxOf(boxWpx, boxHpx).coerceAtLeast(1f))
                         .coerceAtLeast(0.25f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
+                    val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
                     val preparedTextPair = remember(
                         layer.text,
                         layer.fontId,
@@ -1962,6 +1981,8 @@ private fun RenderCanvasLayerNode(
                         layer.preset,
                         layer.fillStyle,
                         fillMediaBmp,
+                        layer.eraseMaskUri,
+                        eraseMaskBmp,
                         document.emojiSourceMode,
                         document.appEmojiFontId,
                         boxWpx,
@@ -2027,7 +2048,14 @@ private fun RenderCanvasLayerNode(
                         }
                         val prX = eff.bitmap.width.toFloat() / tw.toFloat()
                         val prY = eff.bitmap.height.toFloat() / th.toFloat()
-                        Triple(eff.bitmap, prX, prY)
+                        val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                            sourceBmp = eff.bitmap,
+                            eraseMaskBmp = eraseMaskBmp,
+                            padRatioX = prX,
+                            padRatioY = prY,
+                            recycleSourceOnReplace = true
+                        )
+                        Triple(finalTxtBmp, prX, prY)
                     }
                     val styledTextBmp = preparedTextPair.first
                     val prX = preparedTextPair.second
@@ -2542,6 +2570,14 @@ private fun renderGroupChildToAndroidCanvas(
                 )
                 val prX = eff.bitmap.width.toFloat() / prepared.width.coerceAtLeast(1).toFloat()
                 val prY = eff.bitmap.height.toFloat() / prepared.height.coerceAtLeast(1).toFloat()
+                val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
+                val finalChildBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                    sourceBmp = eff.bitmap,
+                    eraseMaskBmp = eraseMaskBmp,
+                    padRatioX = prX,
+                    padRatioY = prY,
+                    recycleSourceOnReplace = (eff.bitmap !== prepared)
+                )
 
                 canvas.save()
                 canvas.translate(-drawW / 2f, -drawH / 2f)
@@ -2554,7 +2590,7 @@ private fun renderGroupChildToAndroidCanvas(
                 }
                 LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                     canvas = canvas,
-                    bmp = eff.bitmap,
+                    bmp = finalChildBmp,
                     boxW = drawW,
                     boxH = drawH,
                     transform3D = layer.transform3D,
@@ -2564,7 +2600,7 @@ private fun renderGroupChildToAndroidCanvas(
                     padRatioY = prY
                 )
                 canvas.restore()
-                if (eff.bitmap !== prepared) eff.bitmap.recycle()
+                if (finalChildBmp !== prepared && !finalChildBmp.isRecycled) finalChildBmp.recycle()
                 prepared.recycle()
             }
         }
@@ -2583,7 +2619,8 @@ private fun renderGroupChildToAndroidCanvas(
             val useOffscreenChildText = !layer.transform3D.isIdentity() ||
                 layer.blendMode != LayerBlendMode.NORMAL ||
                 layer.fillStyle.hasFill() ||
-                !layer.liveCrop.isFull()
+                !layer.liveCrop.isFull() ||
+                !layer.eraseMaskUri.isNullOrBlank()
 
             val childFillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
             if (!useOffscreenChildText) {
@@ -2656,6 +2693,14 @@ private fun renderGroupChildToAndroidCanvas(
                 )
                 val prX = eff.bitmap.width.toFloat() / tw.toFloat()
                 val prY = eff.bitmap.height.toFloat() / th.toFloat()
+                val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
+                val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                    sourceBmp = eff.bitmap,
+                    eraseMaskBmp = eraseMaskBmp,
+                    padRatioX = prX,
+                    padRatioY = prY,
+                    recycleSourceOnReplace = (eff.bitmap !== tb)
+                )
                 canvas.save()
                 canvas.translate(-bw / 2f, -bh / 2f)
                 if (!layer.liveCrop.isFull()) {
@@ -2667,7 +2712,7 @@ private fun renderGroupChildToAndroidCanvas(
                 }
                 LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                     canvas = canvas,
-                    bmp = eff.bitmap,
+                    bmp = finalTxtBmp,
                     boxW = bw,
                     boxH = bh,
                     transform3D = layer.transform3D,
@@ -2677,7 +2722,7 @@ private fun renderGroupChildToAndroidCanvas(
                     padRatioY = prY
                 )
                 canvas.restore()
-                if (eff.bitmap !== tb) eff.bitmap.recycle()
+                if (finalTxtBmp !== tb && !finalTxtBmp.isRecycled) finalTxtBmp.recycle()
                 tb.recycle()
             }
         }

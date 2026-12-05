@@ -307,13 +307,14 @@ class MediaStorageManager(private val context: Context) {
         val cumulativeScale = (layer.scale * parentScale).coerceAtLeast(0.05f)
         val layerAlphaInt = (effectiveOpacity * 255f).roundToInt().coerceIn(0, 255)
         val fillMediaBmp = getOrLoadFillBitmap(layer.fillStyle.fillMediaUri, fillMediaCache, inMemoryBitmaps)
+        val eraseMaskBmp = getOrLoadFillBitmap(layer.eraseMaskUri, fillMediaCache, inMemoryBitmaps)
 
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(layer.rotationDeg)
         canvas.scale(
             layer.scale * layer.stretchX * if (layer.flipHorizontal) -1f else 1f,
-            layer.scale * layer.stretchY
+            layer.scale * layer.stretchY * if (layer.flipVertical) -1f else 1f
         )
 
         when (layer) {
@@ -322,7 +323,8 @@ class MediaStorageManager(private val context: Context) {
                     !layer.effectiveLiveCrop.isFull() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
-                    layer.effectStyle.hasEffects()
+                    layer.effectStyle.hasEffects() ||
+                    !layer.eraseMaskUri.isNullOrBlank()
 
                 if (!requiresOffscreen) {
                     for (child in layer.children) {
@@ -378,6 +380,13 @@ class MediaStorageManager(private val context: Context) {
                     if (eff.bitmap !== groupBmp) groupBmp.recycle()
                     val effPadRatioX = origPadRatio * (eff.bitmap.width.toFloat() / prepSize.toFloat())
                     val effPadRatioY = origPadRatio * (eff.bitmap.height.toFloat() / prepSize.toFloat())
+                    val finalGroupBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                        sourceBmp = eff.bitmap,
+                        eraseMaskBmp = eraseMaskBmp,
+                        padRatioX = effPadRatioX,
+                        padRatioY = effPadRatioY,
+                        recycleSourceOnReplace = true
+                    )
 
                     canvas.save()
                     canvas.translate(-boxPx / 2f, -boxPx / 2f)
@@ -391,7 +400,7 @@ class MediaStorageManager(private val context: Context) {
                     }
                     LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                         canvas = canvas,
-                        bmp = eff.bitmap,
+                        bmp = finalGroupBmp,
                         boxW = boxPx,
                         boxH = boxPx,
                         transform3D = layer.transform3D,
@@ -401,7 +410,7 @@ class MediaStorageManager(private val context: Context) {
                         padRatioY = effPadRatioY
                     )
                     canvas.restore()
-                    eff.bitmap.recycle()
+                    finalGroupBmp.recycle()
                 }
             }
             is ImageLayer -> {
@@ -456,7 +465,8 @@ class MediaStorageManager(private val context: Context) {
                     val requiresPrepared = !layer.transform3D.isIdentity() ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
-                        layer.effectStyle.hasEffects()
+                        layer.effectStyle.hasEffects() ||
+                        !layer.eraseMaskUri.isNullOrBlank()
 
                     if (!requiresPrepared) {
                         val dst = android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
@@ -539,6 +549,13 @@ class MediaStorageManager(private val context: Context) {
                         if (eff.bitmap !== prepared) prepared.recycle()
                         val padRatioX = (eff.bitmap.width.toFloat() / prepW.toFloat()).coerceAtLeast(1f)
                         val padRatioY = (eff.bitmap.height.toFloat() / prepH.toFloat()).coerceAtLeast(1f)
+                        val finalImgBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                            sourceBmp = eff.bitmap,
+                            eraseMaskBmp = eraseMaskBmp,
+                            padRatioX = padRatioX,
+                            padRatioY = padRatioY,
+                            recycleSourceOnReplace = true
+                        )
 
                         canvas.save()
                         canvas.translate(-drawW / 2f, -drawH / 2f)
@@ -552,7 +569,7 @@ class MediaStorageManager(private val context: Context) {
                         }
                         LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                             canvas = canvas,
-                            bmp = eff.bitmap,
+                            bmp = finalImgBmp,
                             boxW = drawW,
                             boxH = drawH,
                             transform3D = layer.transform3D,
@@ -562,7 +579,7 @@ class MediaStorageManager(private val context: Context) {
                             padRatioY = padRatioY
                         )
                         canvas.restore()
-                        eff.bitmap.recycle()
+                        finalImgBmp.recycle()
                     }
 
                     if (bmp !== rawBmp && !bmp.isRecycled) bmp.recycle()
@@ -584,7 +601,8 @@ class MediaStorageManager(private val context: Context) {
                 )
                 val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
-                    layer.fillStyle.hasFill()
+                    layer.fillStyle.hasFill() ||
+                    !layer.eraseMaskUri.isNullOrBlank()
 
                 if (!requiresOffscreen) {
                     if (!layer.effectiveLiveCrop.isFull()) {
@@ -687,6 +705,13 @@ class MediaStorageManager(private val context: Context) {
                     if (eff.bitmap !== textBmp) textBmp.recycle()
                     val padRatioX = (eff.bitmap.width.toFloat() / texW.toFloat()).coerceAtLeast(1f)
                     val padRatioY = (eff.bitmap.height.toFloat() / texH.toFloat()).coerceAtLeast(1f)
+                    val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                        sourceBmp = eff.bitmap,
+                        eraseMaskBmp = eraseMaskBmp,
+                        padRatioX = padRatioX,
+                        padRatioY = padRatioY,
+                        recycleSourceOnReplace = true
+                    )
 
                     canvas.save()
                     canvas.translate(-boxW / 2f, -boxH / 2f)
@@ -700,7 +725,7 @@ class MediaStorageManager(private val context: Context) {
                     }
                     LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                         canvas = canvas,
-                        bmp = eff.bitmap,
+                        bmp = finalTxtBmp,
                         boxW = boxW,
                         boxH = boxH,
                         transform3D = layer.transform3D,
@@ -710,7 +735,7 @@ class MediaStorageManager(private val context: Context) {
                         padRatioY = padRatioY
                     )
                     canvas.restore()
-                    eff.bitmap.recycle()
+                    finalTxtBmp.recycle()
                 }
             }
         }

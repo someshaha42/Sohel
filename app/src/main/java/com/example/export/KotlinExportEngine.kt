@@ -762,6 +762,7 @@ class KotlinExportEngine(private val context: Context) {
         val layerAlphaInt = (effectiveOpacity * 255f).roundToInt().coerceIn(0, 255)
         val fillMediaDim = (max(worldW, worldH) * cumulativeScale).roundToInt().coerceIn(512, MAX_EFFECT_TEX_DIM)
         val fillMediaBmp = assetCache.getFillBitmap(layer.fillStyle.fillMediaUri, fillMediaDim)
+        val eraseMaskBmp = assetCache.getFillBitmap(layer.eraseMaskUri, MAX_EFFECT_TEX_DIM)
 
         canvas.save()
         canvas.translate(cx, cy)
@@ -777,7 +778,8 @@ class KotlinExportEngine(private val context: Context) {
                     !layer.effectiveLiveCrop.isFull() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
-                    layer.effectStyle.hasEffects()
+                    layer.effectStyle.hasEffects() ||
+                    !layer.eraseMaskUri.isNullOrBlank()
 
                 if (!requiresOffscreen) {
                     for (child in layer.children) {
@@ -800,7 +802,7 @@ class KotlinExportEngine(private val context: Context) {
                 } else {
                     val boxPx = baseUnitPx * 0.64f
                     val origPadRatio = 2.2f
-                    val groupCacheKey = "grp|$layerCachePrefix|${boxPx.roundToInt()}|${cumulativeScale}"
+                    val groupCacheKey = "grp|$layerCachePrefix|${boxPx.roundToInt()}|${cumulativeScale}|${layer.eraseMaskUri ?: ""}"
                     val (styledBmp, ratios) = assetCache.getOrBuildPreparedOffscreen(groupCacheKey) {
                         val maxPrep = MAX_EFFECT_TEX_DIM.toFloat()
                         val prepScale = min(1f, maxPrep / (boxPx * origPadRatio).coerceAtLeast(1f))
@@ -838,7 +840,14 @@ class KotlinExportEngine(private val context: Context) {
                         if (eff.bitmap !== groupBmp) groupBmp.recycle()
                         val prX = origPadRatio * (eff.bitmap.width.toFloat() / prepSize.toFloat())
                         val prY = origPadRatio * (eff.bitmap.height.toFloat() / prepSize.toFloat())
-                        eff.bitmap to (prX to prY)
+                        val maskedGroupBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                            sourceBmp = eff.bitmap,
+                            eraseMaskBmp = eraseMaskBmp,
+                            padRatioX = prX,
+                            padRatioY = prY,
+                            recycleSourceOnReplace = true
+                        )
+                        maskedGroupBmp to (prX to prY)
                     }
 
                     canvas.save()
@@ -897,9 +906,10 @@ class KotlinExportEngine(private val context: Context) {
                     val requiresPrepared = !layer.transform3D.isIdentity() ||
                         layer.blendMode != LayerBlendMode.NORMAL ||
                         layer.fillStyle.hasFill() ||
-                        layer.effectStyle.hasEffects()
+                        layer.effectStyle.hasEffects() ||
+                        !layer.eraseMaskUri.isNullOrBlank()
 
-                    val rasterCacheKey = "img|$layerCachePrefix|${destW.roundToInt()}x${destH.roundToInt()}"
+                    val rasterCacheKey = "img|$layerCachePrefix|${destW.roundToInt()}x${destH.roundToInt()}|${layer.eraseMaskUri ?: ""}"
                     val preparedSrcPair = assetCache.getOrBuildPreparedOffscreen("${rasterCacheKey}|src") {
                         val isHighResExport = max(worldW, worldH) >= 3200f
                         val enhanced = if (isHighResExport) {
@@ -1012,7 +1022,14 @@ class KotlinExportEngine(private val context: Context) {
                             if (eff.bitmap !== prepared) prepared.recycle()
                             val prX = (eff.bitmap.width.toFloat() / prepW.toFloat()).coerceAtLeast(1f)
                             val prY = (eff.bitmap.height.toFloat() / prepH.toFloat()).coerceAtLeast(1f)
-                            eff.bitmap to (prX to prY)
+                            val maskedImgBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                                sourceBmp = eff.bitmap,
+                                eraseMaskBmp = eraseMaskBmp,
+                                padRatioX = prX,
+                                padRatioY = prY,
+                                recycleSourceOnReplace = true
+                            )
+                            maskedImgBmp to (prX to prY)
                         }
 
                         canvas.save()
@@ -1060,7 +1077,8 @@ class KotlinExportEngine(private val context: Context) {
                 val requiresOffscreen = !layer.transform3D.isIdentity() ||
                     layer.blendMode != LayerBlendMode.NORMAL ||
                     layer.fillStyle.hasFill() ||
-                    layer.effectStyle.hasEffects()
+                    layer.effectStyle.hasEffects() ||
+                    !layer.eraseMaskUri.isNullOrBlank()
 
                 if (!requiresOffscreen) {
                     if (!layer.effectiveLiveCrop.isFull()) {
@@ -1098,7 +1116,7 @@ class KotlinExportEngine(private val context: Context) {
                 } else {
                     val boxW = measured.widthPx.coerceAtLeast(24f)
                     val boxH = measured.heightPx.coerceAtLeast(24f)
-                    val textCacheKey = "txt|$layerCachePrefix|${boxW.roundToInt()}x${boxH.roundToInt()}|$cumulativeScale"
+                    val textCacheKey = "txt|$layerCachePrefix|${boxW.roundToInt()}x${boxH.roundToInt()}|$cumulativeScale|${layer.eraseMaskUri ?: ""}"
                     val (effBmp, ratios) = assetCache.getOrBuildPreparedOffscreen(textCacheKey) {
                         val maxSafeTexScale = MAX_EFFECT_PREP_DIM.toFloat() / max(boxW, boxH).coerceAtLeast(1f)
                         val texScale = min(cumulativeScale.coerceIn(0.01f, 8f), maxSafeTexScale).coerceAtLeast(0.005f)
@@ -1160,7 +1178,14 @@ class KotlinExportEngine(private val context: Context) {
                         if (eff.bitmap !== textBmp) textBmp.recycle()
                         val prX = (eff.bitmap.width.toFloat() / texW.toFloat()).coerceAtLeast(1f)
                         val prY = (eff.bitmap.height.toFloat() / texH.toFloat()).coerceAtLeast(1f)
-                        eff.bitmap to (prX to prY)
+                        val maskedTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                            sourceBmp = eff.bitmap,
+                            eraseMaskBmp = eraseMaskBmp,
+                            padRatioX = prX,
+                            padRatioY = prY,
+                            recycleSourceOnReplace = true
+                        )
+                        maskedTxtBmp to (prX to prY)
                     }
 
                     canvas.save()

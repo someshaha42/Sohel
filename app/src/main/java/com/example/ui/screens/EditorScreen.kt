@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -157,6 +158,7 @@ import com.example.ui.components.CropToolPanel
 import com.example.ui.components.DrawBottomWorkspace
 import com.example.ui.components.DrawerDragCloseHandle
 import com.example.ui.components.EditorCanvasViewport
+import com.example.ui.components.EraserWorkspaceOverlay
 import com.example.ui.components.ExportCropOverlay
 import com.example.ui.components.ExportSavedCompletionDialog
 import com.example.ui.components.FilterToolPanel
@@ -251,6 +253,9 @@ fun EditorScreen(
     val activeDrawingBitmap by viewModel.activeDrawingBitmap.collectAsStateWithLifecycle()
     val activeDrawStrokePoints by viewModel.activeDrawStrokePoints.collectAsStateWithLifecycle()
     val drawPreviewRevision by viewModel.drawPreviewRevision.collectAsStateWithLifecycle()
+    val eraserState by viewModel.eraserState.collectAsStateWithLifecycle()
+    val eraserTargetBitmap by viewModel.eraserTargetBitmap.collectAsStateWithLifecycle()
+    val eraserMaskBitmap by viewModel.eraserMaskBitmap.collectAsStateWithLifecycle()
 
     var showTopAddMenu by remember { mutableStateOf(false) }
     var inspectingSavedItem by remember { mutableStateOf<SavedMediaItem?>(null) }
@@ -308,6 +313,9 @@ fun EditorScreen(
             }
             activeToolDrawer == ToolDrawerTab.DRAW && drawState.activePopup != DrawPopupPanel.NONE -> {
                 viewModel.dismissDrawPopup()
+            }
+            activeToolDrawer == ToolDrawerTab.ERASER -> {
+                viewModel.cancelEraserWorkspace()
             }
             activeToolDrawer != ToolDrawerTab.NONE -> {
                 viewModel.closeToolDrawer()
@@ -571,6 +579,18 @@ fun EditorScreen(
                                         highlightColor = StudioAmber,
                                         tag = "top_tool_position",
                                         onClick = { viewModel.openToolDrawer(ToolDrawerTab.POSITION) }
+                                    )
+                                )
+                                add(
+                                    TopBarControlSpec(
+                                        id = "top_eraser",
+                                        icon = Icons.Rounded.AutoFixOff,
+                                        label = "Eraser",
+                                        enabled = hasSelection,
+                                        highlighted = activeToolDrawer == ToolDrawerTab.ERASER,
+                                        highlightColor = StudioAmber,
+                                        tag = "top_tool_eraser",
+                                        onClick = { viewModel.openEraserWorkspace(density = density.density) }
                                     )
                                 )
                             }.filter { it.id !in settings.hiddenTabIds }
@@ -847,7 +867,8 @@ fun EditorScreen(
                         activeToolDrawer != ToolDrawerTab.THREE_D &&
                         activeToolDrawer != ToolDrawerTab.LINE_SPACING &&
                         activeToolDrawer != ToolDrawerTab.REMOVE &&
-                        activeToolDrawer != ToolDrawerTab.DRAW
+                        activeToolDrawer != ToolDrawerTab.DRAW &&
+                        activeToolDrawer != ToolDrawerTab.ERASER
                     ) {
                             val dockedShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                             val closeThresholdPx = with(density) { 14.dp.toPx() }
@@ -1060,11 +1081,64 @@ fun EditorScreen(
                                         ToolDrawerTab.THREE_D,
                                         ToolDrawerTab.REMOVE,
                                         ToolDrawerTab.DRAW,
+                                        ToolDrawerTab.ERASER,
                                         ToolDrawerTab.NONE -> Unit
                                     }
                                 }
                             }
                         }
+                        }
+
+                        // Single-tap outside scrim while Layer Mode is open: bounded strictly inside Canvas Slot 2
+                        if (showLayersDrawer) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        detectTapGestures {
+                                            viewModel.setShowLayersDrawer(false)
+                                        }
+                                    }
+                                    .testTag("layers_drawer_outside_scrim")
+                            )
+                        }
+
+                        // Side Layers Drawer strictly clipped inside Canvas Slot 2 (never overlaps top bar or bottom dock)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showLayersDrawer,
+                            enter = slideInHorizontally(animationSpec = tween(motionSpecs.panelEnterMs)) { it },
+                            exit = slideOutHorizontally(animationSpec = tween(motionSpecs.panelExitMs)) { it },
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        ) {
+                            LayersSideDrawer(
+                                layers = document.layers,
+                                selectedLayerId = document.selectedLayerId,
+                                selectionOrder = document.effectiveSelectionOrder,
+                                isMultiSelectMode = isMultiSelectMode,
+                                imageBitmaps = imageBitmaps,
+                                onSelectLayer = { viewModel.selectLayer(it) },
+                                onHoldSelectMulti = { viewModel.enterMultiSelectWithLayer(it) },
+                                onToggleVisibility = { viewModel.toggleLayerVisibility(it) },
+                                onToggleLock = { viewModel.toggleLayerLock(it) },
+                                onDuplicateLayer = { viewModel.duplicateLayer(it) },
+                                onFlipHorizontal = { viewModel.flipLayerHorizontal(it) },
+                                onFlipVertical = { viewModel.flipLayerVertical(it) },
+                                onDeleteLayer = { viewModel.deleteLayer(it) },
+                                onMoveLayerOrder = { id, dir -> viewModel.moveLayerOrder(id, dir) },
+                                onGroupSelected = { viewModel.handleGroupAction() },
+                                onMergeLayersToGroup = { ids -> viewModel.mergeLayersToGroup(ids) },
+                                onToggleGroupExpanded = { viewModel.toggleGroupExpanded(it) },
+                                onUngroupLayer = { viewModel.ungroupLayer(it) },
+                                onClose = { viewModel.setShowLayersDrawer(false) },
+                                activeToolDrawer = activeToolDrawer,
+                                isEditingFillMedia = isEditingFillMedia,
+                                onSelectLayerTexture = { viewModel.openTextureEditorForLayer(it) },
+                                onToggleLayerTextureVisibility = { viewModel.toggleTextureEnabledForLayer(it) },
+                                onClearLayerTexture = { viewModel.clearTextureForLayer(it) },
+                                isDrawerOpen = showLayersDrawer,
+                                canvasTopInRootPx = canvasTopInRoot,
+                                canvasBottomInRootPx = if (canvasBottomInRoot > canvasTopInRoot) canvasBottomInRoot else Float.MAX_VALUE
+                            )
                         }
                     } // End Slot 2: middle Canvas + Floating Drawer Box
 
@@ -1360,22 +1434,8 @@ fun EditorScreen(
                         .padding(top = topBarHeightDp + 8.dp)
                 )
 
-                // Single-tap outside scrim while Layer Mode is open: exits Layer Mode & keeps selected object selected
-                if (showLayersDrawer) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                detectTapGestures {
-                                    viewModel.setShowLayersDrawer(false)
-                                }
-                            }
-                            .testTag("layers_drawer_outside_scrim")
-                    )
-                }
-
                 // Movable Floating Layers Button in Top-Right Canvas Corner
-                if (!isDrawModeActive) {
+                if (!isDrawModeActive && activeToolDrawer != ToolDrawerTab.ERASER && !showLayersDrawer) {
                     val margin10Px = with(density) { 10.dp.toPx() }
                     val fallbackBtnPx = with(density) { 52.dp.toPx() }
                     val lW = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx
@@ -1507,42 +1567,6 @@ fun EditorScreen(
                 }
             }
 
-            // Right-Half Vertical Side Layers Drawer (Top-to-bottom on right side)
-            AnimatedVisibility(
-                visible = showLayersDrawer,
-                enter = slideInHorizontally(animationSpec = tween(motionSpecs.panelEnterMs)) { it },
-                exit = slideOutHorizontally(animationSpec = tween(motionSpecs.panelExitMs)) { it },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                LayersSideDrawer(
-                    layers = document.layers,
-                    selectedLayerId = document.selectedLayerId,
-                    selectionOrder = document.effectiveSelectionOrder,
-                    isMultiSelectMode = isMultiSelectMode,
-                    imageBitmaps = imageBitmaps,
-                    onSelectLayer = { viewModel.selectLayer(it) },
-                    onHoldSelectMulti = { viewModel.enterMultiSelectWithLayer(it) },
-                    onToggleVisibility = { viewModel.toggleLayerVisibility(it) },
-                    onToggleLock = { viewModel.toggleLayerLock(it) },
-                    onDuplicateLayer = { viewModel.duplicateLayer(it) },
-                    onFlipHorizontal = { viewModel.flipLayerHorizontal(it) },
-                    onFlipVertical = { viewModel.flipLayerVertical(it) },
-                    onDeleteLayer = { viewModel.deleteLayer(it) },
-                    onMoveLayerOrder = { id, dir -> viewModel.moveLayerOrder(id, dir) },
-                    onGroupSelected = { viewModel.handleGroupAction() },
-                    onMergeLayersToGroup = { ids -> viewModel.mergeLayersToGroup(ids) },
-                    onToggleGroupExpanded = { viewModel.toggleGroupExpanded(it) },
-                    onUngroupLayer = { viewModel.ungroupLayer(it) },
-                    onClose = { viewModel.setShowLayersDrawer(false) },
-                    activeToolDrawer = activeToolDrawer,
-                    isEditingFillMedia = isEditingFillMedia,
-                    onSelectLayerTexture = { viewModel.openTextureEditorForLayer(it) },
-                    onToggleLayerTextureVisibility = { viewModel.toggleTextureEnabledForLayer(it) },
-                    onClearLayerTexture = { viewModel.clearTextureForLayer(it) },
-                    isDrawerOpen = showLayersDrawer
-                )
-            }
-
             // Right-Half Vertical Side My Projects Drawer (Auto-backups current project on switch)
             AnimatedVisibility(
                 visible = showProjectsDrawer,
@@ -1661,6 +1685,26 @@ fun EditorScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                 }
+            )
+        }
+
+        if (activeToolDrawer == ToolDrawerTab.ERASER) {
+            EraserWorkspaceOverlay(
+                state = eraserState,
+                targetBitmap = eraserTargetBitmap,
+                maskBitmap = eraserMaskBitmap,
+                onSizeChange = { viewModel.setEraserSize(it) },
+                onOpacityChange = { viewModel.setEraserOpacity(it) },
+                onHardnessChange = { viewModel.setEraserHardness(it) },
+                onSelectMode = { viewModel.setEraserMode(it) },
+                onInvert = { viewModel.invertEraserMask() },
+                onUndo = { viewModel.undoEraserStroke() },
+                onRedo = { viewModel.redoEraserStroke() },
+                onCancel = { viewModel.cancelEraserWorkspace() },
+                onDone = { viewModel.commitEraserWorkspace() },
+                onStrokeStart = { mx, my, r -> viewModel.onEraserStrokeStart(mx, my, r) },
+                onStrokeMove = { mx, my, r -> viewModel.onEraserStrokeMove(mx, my, r) },
+                onStrokeEnd = { viewModel.onEraserStrokeEnd() }
             )
         }
     }

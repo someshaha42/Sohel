@@ -1,0 +1,381 @@
+package com.example
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.test.core.app.ApplicationProvider
+import com.example.draw.DrawEngine
+import com.example.eraser.EraserEngine
+import com.example.eraser.EraserMode
+import com.example.model.ImageLayer
+import com.example.model.TextLayer
+import com.example.ui.StudioViewModel
+import com.example.ui.ToolDrawerTab
+import com.example.ui.screens.EditorScreen
+import com.example.ui.theme.PixelForgeTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class EraserAndRegressionFixesTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun eraserEngineCoveragePreventsAlphaStackingAndInvertsCleanly() {
+        val mask = EraserEngine.createOpaqueMaskBitmap(120, 120)
+        val pre = mask.copy(Bitmap.Config.ARGB_8888, false)
+        val cov = EraserEngine.createBlankCoverageBitmap(120, 120)
+        val covCanvas = android.graphics.Canvas(cov)
+
+        // Stamp same area multiple times within one 50%-opacity stroke
+        for (pass in 0..4) {
+            EraserEngine.stampBrushCoverageSegment(
+                coverageCanvas = covCanvas,
+                x0 = 40f,
+                y0 = 60f,
+                x1 = 80f,
+                y1 = 60f,
+                radiusPx = 18f,
+                hardnessPct = 100f
+            )
+        }
+        EraserEngine.compositeStrokeOntoMask(
+            targetMask = mask,
+            preStrokeBackup = pre,
+            coverageMask = cov,
+            mode = EraserMode.ERASE,
+            opacityPct = 50f
+        )
+
+        val alphaMid = Color.alpha(mask.getPixel(60, 60))
+        // Must stay near 50% (128), NOT stack down to 0 over 5 passes in same stroke
+        assertTrue("Expected non-stacking ~50% alpha, got $alphaMid", alphaMid in 115..140)
+        assertFalse(EraserEngine.isMaskAllOpaque(mask))
+
+        // Invert flips remaining alpha
+        EraserEngine.invertMaskAlpha(mask)
+        assertEquals(0, Color.alpha(mask.getPixel(10, 10)))
+        assertTrue(Color.alpha(mask.getPixel(60, 60)) in 115..140)
+
+        pre.recycle()
+        cov.recycle()
+        mask.recycle()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun drawToolStrokesWorkWithoutBoundaryLockEvenBeyondEdges() {
+        val vm = StudioViewModel(context as android.app.Application)
+        vm.createNewProject()
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bottom_tool_draw").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.DRAW, vm.activeToolDrawer.value)
+
+        // Start well outside the left edge and stroke past the right edge (unclamped!)
+        composeRule.runOnUiThread {
+            vm.setDrawBrushSize(28f)
+            vm.onDrawStrokeStart(-0.35f, 0.5f)
+            vm.onDrawStrokeMove(0.5f, 0.5f)
+            vm.onDrawStrokeMove(1.35f, 0.5f)
+            vm.onDrawStrokeEnd()
+        }
+        composeRule.waitForIdle()
+
+        val drawingLayer = vm.document.value.layers.filterIsInstance<ImageLayer>().firstOrNull { it.isDrawingLayer }
+        assertNotNull(drawingLayer)
+        assertTrue(
+            "Drawing layer scale must include ${DrawEngine.OVERSCAN_FACTOR}x overscan",
+            drawingLayer!!.scale >= DrawEngine.OVERSCAN_FACTOR
+        )
+        val bmp = vm.imageBitmaps.value[drawingLayer.uriString]!!
+
+        // Check ink exists far to the left and far to the right inside the overscan bitmap
+        var leftEdgeInk = 0
+        var rightEdgeInk = 0
+        val centerY = bmp.height / 2
+        for (y in (centerY - 40).coerceAtLeast(0)..(centerY + 40).coerceAtMost(bmp.height - 1)) {
+            for (x in (bmp.width * 0.14f).toInt()..(bmp.width * 0.25f).toInt()) {
+                if (Color.alpha(bmp.getPixel(x, y)) > 30) leftEdgeInk++
+            }
+            for (x in (bmp.width * 0.75f).toInt()..(bmp.width * 0.86f).toInt()) {
+                if (Color.alpha(bmp.getPixel(x, y)) > 30) rightEdgeInk++
+            }
+        }
+        assertTrue("Expected ink past left canvas edge in overscan bitmap (got $leftEdgeInk)", leftEdgeInk > 0)
+        assertTrue("Expected ink past right canvas edge in overscan bitmap (got $rightEdgeInk)", rightEdgeInk > 0)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun layersDrawerFitsStrictlyInsideCanvasAreaIsNarrowAndDeletesInline() {
+        val vm = StudioViewModel(context as android.app.Application)
+        vm.createNewProject()
+        vm.addTextLayer("First Label")
+        vm.addTextLayer("Second Label")
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val firstId = vm.document.value.layers[0].id
+        val secondId = vm.document.value.layers[1].id
+
+        composeRule.onNodeWithTag("top_layers_button").performClick()
+        composeRule.waitForIdle()
+
+        val topBarBounds = composeRule.onNodeWithTag("top_tab_bar_container").getBoundsInRoot()
+        val bottomDockBounds = composeRule.onNodeWithTag("bottom_dock_area").getBoundsInRoot()
+        val drawerBounds = composeRule.onNodeWithTag("layers_side_drawer").assertIsDisplayed().getBoundsInRoot()
+        val rootBounds = composeRule.onNodeWithTag("editor_root_theme_background").getBoundsInRoot()
+
+        val drawerWidth = drawerBounds.right - drawerBounds.left
+        val rootWidth = rootBounds.right - rootBounds.left
+        assertTrue(
+            "Layers drawer top (${drawerBounds.top}) must not overlap top bar (${topBarBounds.bottom})",
+            drawerBounds.top.value >= topBarBounds.bottom.value - 1f
+        )
+        assertTrue(
+            "Layers drawer bottom (${drawerBounds.bottom}) must not overlap bottom dock (${bottomDockBounds.top})",
+            drawerBounds.bottom.value <= bottomDockBounds.top.value + 1f
+        )
+        assertTrue(
+            "Layers drawer width ($drawerWidth) must be less than half screen width ($rootWidth)",
+            drawerWidth.value < rootWidth.value * 0.5f
+        )
+
+        // Inline delete button directly visible on row deletes without popup
+        composeRule.onNodeWithTag("drawer_delete_$firstId").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(secondId), vm.document.value.layers.map { it.id })
+
+        // Outside scrim still closes Layers drawer cleanly
+        composeRule.onNodeWithTag("layers_drawer_outside_scrim").performTouchInput {
+            click(Offset(width * 0.1f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+        assertFalse(vm.showLayersDrawer.value)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun upperEraserTabSupportsTextLayerDynamicSliderPreviewEraseRestoreInvertUndoRedoAndDone() {
+        val vm = StudioViewModel(context as android.app.Application)
+        vm.createNewProject()
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Disabled when nothing is selected
+        composeRule.onNodeWithTag("top_tool_eraser").assertIsDisplayed().assertIsNotEnabled()
+
+        // Add and select a TextLayer
+        composeRule.runOnUiThread {
+            vm.addTextLayer("ok")
+        }
+        composeRule.waitForIdle()
+        val textLayerId = vm.document.value.selectedLayerId!!
+
+        // Enabled when layer is selected; clicking opens full dark Eraser workspace
+        composeRule.onNodeWithTag("top_tool_eraser").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.ERASER, vm.activeToolDrawer.value)
+        composeRule.onNodeWithTag("eraser_workspace_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_canvas_area").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_size_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_opacity_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_hardness_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_mode_restore").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_mode_erase").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_invert_button").assertIsDisplayed()
+
+        // Preview circle MUST NOT be permanently visible on canvas
+        composeRule.onNodeWithTag("eraser_brush_preview_circle").assertDoesNotExist()
+
+        // While adjusting Size slider (pointer down & move), preview circle appears, then disappears on release
+        composeRule.onNodeWithTag("eraser_size_slider").performTouchInput {
+            down(center)
+            moveBy(Offset(width * 0.12f, 0f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eraser_brush_preview_circle").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_size_slider").performTouchInput {
+            up()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eraser_brush_preview_circle").assertDoesNotExist()
+
+        // Boost brush size + hardness to full for clean pixel assertion, touch center of canvas to erase
+        composeRule.runOnUiThread {
+            vm.setEraserSize(100f)
+            vm.setEraserOpacity(100f)
+            vm.setEraserHardness(100f)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("eraser_canvas_area").performTouchInput {
+            swipe(
+                start = Offset(width * 0.35f, height * 0.5f),
+                end = Offset(width * 0.65f, height * 0.5f),
+                durationMillis = 120
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Brush preview stays hidden during/after canvas stroke!
+        composeRule.onNodeWithTag("eraser_brush_preview_circle").assertDoesNotExist()
+
+        val maskBmp = vm.eraserMaskBitmap.value!!
+        assertEquals(0, Color.alpha(maskBmp.getPixel(maskBmp.width / 2, maskBmp.height / 2)))
+
+        // Adjust Hardness slider after touching canvas -> preview circle appears again then disappears on up
+        composeRule.onNodeWithTag("eraser_hardness_slider").performTouchInput {
+            down(center)
+            moveBy(Offset(-width * 0.1f, 0f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eraser_brush_preview_circle").assertIsDisplayed()
+        composeRule.onNodeWithTag("eraser_hardness_slider").performTouchInput { up() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eraser_brush_preview_circle").assertDoesNotExist()
+
+        // Switch to Restore and restore center area
+        composeRule.onNodeWithTag("eraser_mode_restore").performClick()
+        composeRule.waitForIdle()
+        assertEquals(EraserMode.RESTORE, vm.eraserState.value.mode)
+
+        composeRule.onNodeWithTag("eraser_canvas_area").performTouchInput {
+            swipe(
+                start = Offset(width * 0.45f, height * 0.5f),
+                end = Offset(width * 0.55f, height * 0.5f),
+                durationMillis = 100
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(255, Color.alpha(maskBmp.getPixel(maskBmp.width / 2, maskBmp.height / 2)))
+
+        // Undo & Redo work cleanly
+        composeRule.onNodeWithTag("eraser_undo_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, Color.alpha(maskBmp.getPixel(maskBmp.width / 2, maskBmp.height / 2)))
+
+        composeRule.onNodeWithTag("eraser_redo_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(255, Color.alpha(maskBmp.getPixel(maskBmp.width / 2, maskBmp.height / 2)))
+
+        // Undo back to erased hole, test Invert, undo back, then tap Done
+        composeRule.onNodeWithTag("eraser_undo_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eraser_invert_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(255, Color.alpha(maskBmp.getPixel(maskBmp.width / 2, maskBmp.height / 2)))
+        assertEquals(0, Color.alpha(maskBmp.getPixel(10, 10)))
+
+        composeRule.onNodeWithTag("eraser_undo_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, Color.alpha(maskBmp.getPixel(maskBmp.width / 2, maskBmp.height / 2)))
+
+        composeRule.onNodeWithTag("eraser_done_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        composeRule.onNodeWithTag("eraser_workspace_overlay").assertDoesNotExist()
+        val updatedText = vm.document.value.layers.first { it.id == textLayerId } as TextLayer
+        assertNotNull("Expected committed eraseMaskUri on TextLayer", updatedText.eraseMaskUri)
+        assertNotNull(vm.imageBitmaps.value[updatedText.eraseMaskUri!!])
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun upperEraserCancelDiscardsMaskWithoutModifyingLayer() {
+        val vm = StudioViewModel(context as android.app.Application)
+        vm.createNewProject()
+        vm.addTextLayer("Sample")
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("top_tool_eraser").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("eraser_canvas_area").performTouchInput {
+            swipe(
+                start = Offset(width * 0.35f, height * 0.5f),
+                end = Offset(width * 0.65f, height * 0.5f),
+                durationMillis = 80
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("eraser_cancel_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        val layer = vm.document.value.layers.first() as TextLayer
+        assertNull(layer.eraseMaskUri)
+    }
+}

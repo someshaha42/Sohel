@@ -99,6 +99,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -129,17 +130,25 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.example.data.MediaStorageManager
@@ -302,6 +311,8 @@ fun LayersSideDrawer(
     onToggleLayerTextureVisibility: (String) -> Unit = {},
     onClearLayerTexture: (String) -> Unit = {},
     isDrawerOpen: Boolean = true,
+    canvasTopInRootPx: Float = 0f,
+    canvasBottomInRootPx: Float = Float.MAX_VALUE,
     modifier: Modifier = Modifier
 ) {
     val displayLayers = remember(layers) { layers.reversed() }
@@ -335,7 +346,7 @@ fun LayersSideDrawer(
         shape = drawerShape,
         modifier = modifier
             .fillMaxHeight()
-            .fillMaxWidth(0.58f)
+            .fillMaxWidth(0.48f)
             .glassSurface(shape = drawerShape, strong = true)
             .pointerInput(Unit) { detectTapGestures { popupLayerId = null } }
             .pointerInput(Unit) {
@@ -358,16 +369,19 @@ fun LayersSideDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = StudioAzure, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = StudioAzure, modifier = Modifier.size(16.dp))
                     Text(
                         text = "Layers (${layers.size})",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(
@@ -375,21 +389,24 @@ fun LayersSideDrawer(
                         popupLayerId = null
                         onClose()
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(28.dp)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close Layers", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "Close Layers", modifier = Modifier.size(16.dp))
                 }
             }
 
             Text(
                 text = if (isMergeCheckMode) {
-                    "Select layers to merge (${mergeCheckedIds.size})"
+                    "Select to merge (${mergeCheckedIds.size})"
                 } else {
-                    "Tap layer for options • Drag ≡ to reorder"
+                    "Tap for options • Drag to reorder"
                 },
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
                 color = if (isMergeCheckMode) StudioPurple else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
@@ -413,7 +430,7 @@ fun LayersSideDrawer(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 76.dp),
+                        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 72.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(displayLayers, key = { it.id }) { layer ->
@@ -466,7 +483,9 @@ fun LayersSideDrawer(
                                 } else null,
                                 onUngroup = if (layer is GroupLayer) {
                                     { onUngroupLayer(layer.id) }
-                                } else null
+                                } else null,
+                                canvasTopInRootPx = canvasTopInRootPx,
+                                canvasBottomInRootPx = canvasBottomInRootPx
                             )
 
                             val topTexUri = layer.fillStyle.fillMediaUri
@@ -489,7 +508,7 @@ fun LayersSideDrawer(
                                         popupLayerId = null
                                         onClearLayerTexture(layer.id)
                                     },
-                                    modifier = Modifier.padding(start = 16.dp, top = 3.dp)
+                                    modifier = Modifier.padding(start = 10.dp, top = 3.dp)
                                 )
                             }
 
@@ -537,7 +556,9 @@ fun LayersSideDrawer(
                                             onMoveUp = { onMoveLayerOrder(child.id, +1) },
                                             onMoveDown = { onMoveLayerOrder(child.id, -1) },
                                             onToggleGroupExpand = null,
-                                            onUngroup = null
+                                            onUngroup = null,
+                                            canvasTopInRootPx = canvasTopInRootPx,
+                                            canvasBottomInRootPx = canvasBottomInRootPx
                                         )
                                         val childTexUri = child.fillStyle.fillMediaUri
                                         if (!childTexUri.isNullOrBlank()) {
@@ -559,7 +580,7 @@ fun LayersSideDrawer(
                                                     popupLayerId = null
                                                     onClearLayerTexture(child.id)
                                                 },
-                                                modifier = Modifier.padding(start = 16.dp)
+                                                modifier = Modifier.padding(start = 10.dp)
                                             )
                                         }
                                     }
@@ -704,7 +725,9 @@ private fun DrawerLayerRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onToggleGroupExpand: (() -> Unit)?,
-    onUngroup: (() -> Unit)?
+    onUngroup: (() -> Unit)?,
+    canvasTopInRootPx: Float = 0f,
+    canvasBottomInRootPx: Float = Float.MAX_VALUE
 ) {
     val density = LocalDensity.current
     val selIndex = selectionOrder.indexOf(layer.id)
@@ -782,19 +805,19 @@ private fun DrawerLayerRow(
                     } else Modifier
                 )
                 .clickable(onClick = onTapRow)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 5.dp, vertical = 5.dp)
                 .testTag("drawer_layer_row_${layer.id}")
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
 
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
                         .background(MaterialTheme.colorScheme.surface),
                     contentAlignment = Alignment.Center
                 ) {
@@ -805,6 +828,7 @@ private fun DrawerLayerRow(
                     Text(
                         text = layer.name,
                         style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -817,7 +841,7 @@ private fun DrawerLayerRow(
                                     contentDescription = "Expand/Collapse",
                                     tint = StudioPurple,
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(16.dp)
                                         .clickable(onClick = onToggleGroupExpand)
                                 )
                             }
@@ -827,7 +851,7 @@ private fun DrawerLayerRow(
                                     contentDescription = "Ungroup",
                                     tint = StudioPurple,
                                     modifier = Modifier
-                                        .size(16.dp)
+                                        .size(15.dp)
                                         .clickable(onClick = onUngroup)
                                 )
                             }
@@ -840,7 +864,7 @@ private fun DrawerLayerRow(
                     Box(
                         modifier = Modifier
                             .padding(end = 4.dp)
-                            .size(24.dp)
+                            .size(22.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isMergeChecked) Color(0xFF00A896) else Color.Transparent)
                             .border(
@@ -856,48 +880,107 @@ private fun DrawerLayerRow(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected for Merge",
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
                 } else {
-                    // Default layer controls: Hide & Lock
-                    IconButton(
-                        onClick = { onToggleVisibility(layer.id) },
-                        modifier = Modifier
-                            .size(30.dp)
-                            .testTag("drawer_hide_${layer.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = "Hide",
-                            tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
+                    // Default layer controls: Hide, Lock, Delete with exact bounds so 48dp touch spillover cannot steal row-center clicks
+                    val baseViewConfig = LocalViewConfiguration.current
+                    val compactViewConfig = remember(baseViewConfig) {
+                        object : ViewConfiguration by baseViewConfig {
+                            override val minimumTouchTargetSize: DpSize
+                                get() = DpSize.Zero
+                        }
                     }
-                    IconButton(
-                        onClick = { onToggleLock(layer.id) },
-                        modifier = Modifier
-                            .size(30.dp)
-                            .testTag("drawer_lock_${layer.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (layer.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = "Lock",
-                            tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
+                    CompositionLocalProvider(LocalViewConfiguration provides compactViewConfig) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { onToggleVisibility(layer.id) }
+                                    .testTag("drawer_hide_${layer.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                    contentDescription = "Hide",
+                                    tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { onToggleLock(layer.id) }
+                                    .testTag("drawer_lock_${layer.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (layer.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                    contentDescription = "Lock",
+                                    tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button, onClick = onDeleteLayer)
+                                    .testTag("drawer_delete_${layer.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete Layer",
+                                    tint = StudioCoral,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Tap-to-open floating option menu to the left of the layer card
+        // Tap-to-open floating option menu to the left of the layer card, clamped strictly inside Canvas Slot 2
         if (showActionPopup) {
-            val popupOffsetX = with(density) { -182.dp.roundToPx() }
+            val gapPx = with(density) { 6.dp.roundToPx() }
+            val minTopPx = canvasTopInRootPx.roundToInt().coerceAtLeast(0)
+            val maxBottomPx = if (canvasBottomInRootPx > canvasTopInRootPx + 32f && canvasBottomInRootPx < Float.MAX_VALUE / 2f) {
+                canvasBottomInRootPx.roundToInt()
+            } else {
+                Int.MAX_VALUE
+            }
+            val popupPositionProvider = remember(minTopPx, maxBottomPx, gapPx) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize
+                    ): IntOffset {
+                        val x = (anchorBounds.left - popupContentSize.width - gapPx).coerceAtLeast(4)
+                        val idealY = anchorBounds.top + (anchorBounds.height - popupContentSize.height) / 2
+                        val safeMinY = minTopPx.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                        val safeMaxY = if (maxBottomPx == Int.MAX_VALUE) {
+                            (windowSize.height - popupContentSize.height).coerceAtLeast(safeMinY)
+                        } else {
+                            (maxBottomPx - popupContentSize.height).coerceAtLeast(safeMinY)
+                        }
+                        val y = idealY.coerceIn(safeMinY, safeMaxY)
+                        return IntOffset(x, y)
+                    }
+                }
+            }
             Popup(
-                alignment = Alignment.CenterStart,
-                offset = IntOffset(popupOffsetX, 0),
+                popupPositionProvider = popupPositionProvider,
                 onDismissRequest = onDismissActionPopup,
                 properties = PopupProperties(
                     focusable = false,
@@ -910,7 +993,7 @@ private fun DrawerLayerRow(
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
                     modifier = Modifier
-                        .width(176.dp)
+                        .width(172.dp)
                         .glassSurface(
                             shape = RoundedCornerShape(14.dp),
                             strong = true,
@@ -989,15 +1072,15 @@ private fun DrawerTextureSubRow(
                 borderWidth = if (isTextureSelected) 1.4.dp else 1.dp
             )
             .clickable(onClick = onSelectTexture)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(horizontal = 6.dp, vertical = 5.dp)
             .testTag("drawer_texture_row_${layer.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .size(22.dp)
+                .clip(RoundedCornerShape(5.dp))
                 .background(MaterialTheme.colorScheme.surface),
             contentAlignment = Alignment.Center
         ) {
@@ -1013,7 +1096,7 @@ private fun DrawerTextureSubRow(
                     imageVector = Icons.Rounded.PhotoLibrary,
                     contentDescription = "Layer Texture",
                     tint = StudioAzure,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -1022,6 +1105,7 @@ private fun DrawerTextureSubRow(
             Text(
                 text = "Texture",
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
                 fontWeight = if (isTextureSelected) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1032,7 +1116,7 @@ private fun DrawerTextureSubRow(
                     isTextureEditing -> "Adjusting"
                     else -> "Tap to adjust"
                 },
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                 color = when {
                     !texEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
                     isTextureEditing -> StudioAmber
@@ -1043,32 +1127,50 @@ private fun DrawerTextureSubRow(
             )
         }
 
-        IconButton(
-            onClick = onToggleTextureVisibility,
-            modifier = Modifier
-                .size(28.dp)
-                .testTag("drawer_texture_hide_${layer.id}")
-        ) {
-            Icon(
-                imageVector = if (texEnabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                contentDescription = if (texEnabled) "Disable Texture" else "Enable Texture",
-                tint = if (!texEnabled) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
+        val texViewConfigBase = LocalViewConfiguration.current
+        val texCompactViewConfig = remember(texViewConfigBase) {
+            object : ViewConfiguration by texViewConfigBase {
+                override val minimumTouchTargetSize: DpSize
+                    get() = DpSize.Zero
+            }
         }
+        CompositionLocalProvider(LocalViewConfiguration provides texCompactViewConfig) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onToggleTextureVisibility)
+                        .testTag("drawer_texture_hide_${layer.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (texEnabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        contentDescription = if (texEnabled) "Disable Texture" else "Enable Texture",
+                        tint = if (!texEnabled) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
 
-        IconButton(
-            onClick = onClearTexture,
-            modifier = Modifier
-                .size(28.dp)
-                .testTag("drawer_texture_delete_${layer.id}")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "Remove Texture",
-                tint = StudioCoral,
-                modifier = Modifier.size(16.dp)
-            )
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onClearTexture)
+                        .testTag("drawer_texture_delete_${layer.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Remove Texture",
+                        tint = StudioCoral,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }

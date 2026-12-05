@@ -36,11 +36,48 @@ import kotlin.math.roundToInt
  */
 object LayerEffectsHelper {
 
+    const val ERASE_MASK_PAD_RATIO = 2.4f
+
     data class EffectBitmapResult(
         val bitmap: Bitmap,
         val padPx: Float,
         val recycledSource: Boolean
     )
+
+    fun applyEraseMaskToPaddedBitmap(
+        sourceBmp: Bitmap,
+        eraseMaskBmp: Bitmap?,
+        padRatioX: Float = 1f,
+        padRatioY: Float = 1f,
+        recycleSourceOnReplace: Boolean = true
+    ): Bitmap {
+        if (eraseMaskBmp == null || eraseMaskBmp.isRecycled || sourceBmp.isRecycled) return sourceBmp
+        val w = sourceBmp.width.coerceAtLeast(1)
+        val h = sourceBmp.height.coerceAtLeast(1)
+        val nomW = w.toFloat() / padRatioX.coerceAtLeast(1f)
+        val nomH = h.toFloat() / padRatioY.coerceAtLeast(1f)
+        val maskDstW = nomW * ERASE_MASK_PAD_RATIO
+        val maskDstH = nomH * ERASE_MASK_PAD_RATIO
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val dstRect = RectF(
+            cx - maskDstW * 0.5f,
+            cy - maskDstH * 0.5f,
+            cx + maskDstW * 0.5f,
+            cy + maskDstH * 0.5f
+        )
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawBitmap(sourceBmp, 0f, 0f, null)
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        c.drawBitmap(eraseMaskBmp, null, dstRect, maskPaint)
+        if (recycleSourceOnReplace) {
+            sourceBmp.recycle()
+        }
+        return out
+    }
 
     /**
      * Scans opaque pixels (alpha > 8) inside [cropNorm] + [cropShape] of [bmp] on a bounded sample grid
