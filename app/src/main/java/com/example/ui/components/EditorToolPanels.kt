@@ -3730,6 +3730,120 @@ private fun PositionAlignCircleButton(
     }
 }
 
+@Composable
+fun StretchToolPanel(
+    selectedLayer: EditorLayer?,
+    stretchLocked: Boolean,
+    onSetStretchTransient: (stretchX: Float, stretchY: Float) -> Unit,
+    onEndTransaction: () -> Unit,
+    onReset: () -> Unit,
+    onDone: () -> Unit
+) {
+    val sx = selectedLayer?.stretchX ?: 1f
+    val sy = selectedLayer?.stretchY ?: 1f
+    val widthPct = (sx * 100f).roundToInt()
+    val heightPct = (sy * 100f).roundToInt()
+    val enabled = selectedLayer != null && !selectedLayer.locked && !stretchLocked
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .testTag("stretch_tool_panel"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Stretch Object",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (enabled) "Drag canvas edges or corners • W $widthPct% × H $heightPct%" else "Locked layer",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("stretch_dimensions_readout")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onReset,
+                    enabled = enabled && (kotlin.math.abs(sx - 1f) > 0.005f || kotlin.math.abs(sy - 1f) > 0.005f),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("stretch_reset_button")
+                ) {
+                    Icon(Icons.Rounded.Replay, contentDescription = "Reset Stretch", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset", fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onDone,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("stretch_done_button")
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = "Done", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Width $widthPct%",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(86.dp)
+            )
+            Slider(
+                value = sx.coerceIn(0.15f, 4f),
+                onValueChange = { onSetStretchTransient(it, sy) },
+                onValueChangeFinished = onEndTransaction,
+                valueRange = 0.15f..4f,
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("stretch_width_slider")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Height $heightPct%",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(86.dp)
+            )
+            Slider(
+                value = sy.coerceIn(0.15f, 4f),
+                onValueChange = { onSetStretchTransient(sx, it) },
+                onValueChangeFinished = onEndTransaction,
+                valueRange = 0.15f..4f,
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("stretch_height_slider")
+            )
+        }
+    }
+}
+
 
 
 

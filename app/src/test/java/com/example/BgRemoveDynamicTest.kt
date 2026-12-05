@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -339,11 +340,11 @@ class BgRemoveDynamicTest {
         composeRule.waitForIdle()
         assertEquals("imported:isnet-anime.onnx", vm.selectedBgModelId.value)
 
-        // Closing top-tab drawer restores bottom contextual dock; opening Position hides it again
-        composeRule.onNodeWithTag("bg_remove_close_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bottom_dock_area").assertIsDisplayed()
+        // BG Remove panel has Eraser refine button (replacing old close button)
+        assertEquals(0, composeRule.onAllNodesWithTag("bg_remove_close_button").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("bg_remove_eraser_button").assertIsDisplayed()
 
+        // Closing top-tab drawer via Position or canvas tap restores/switches cleanly
         composeRule.onNodeWithTag("top_tool_position").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("position_tool_panel").assertIsDisplayed()

@@ -234,10 +234,10 @@ data class ImageCropRect(
     fun isFull(): Boolean = left <= 0.001f && top <= 0.001f && right >= 0.999f && bottom >= 0.999f
 
     fun normalized(): ImageCropRect {
-        val l = left.coerceIn(0f, 0.85f)
-        val t = top.coerceIn(0f, 0.85f)
-        val r = right.coerceIn((l + 0.15f).coerceAtMost(1f), 1f)
-        val b = bottom.coerceIn((t + 0.15f).coerceAtMost(1f), 1f)
+        val l = left.coerceIn(0f, 0.98f)
+        val t = top.coerceIn(0f, 0.98f)
+        val r = right.coerceIn((l + 0.02f).coerceAtMost(1f), 1f)
+        val b = bottom.coerceIn((t + 0.02f).coerceAtMost(1f), 1f)
         return ImageCropRect(l, t, r, b)
     }
 
@@ -1060,7 +1060,7 @@ data class ProjectDocument(
     val selectedLayerId: String? = null,
     val selectionOrder: List<String> = emptyList(),
     val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.APPLICATION,
-    val appEmojiFontId: String? = "bundled:iOS 26.4 EMOJIS.ttf"
+    val appEmojiFontId: String? = "bundled:NotoColorEmoji.ttf"
 ) {
     val effectiveSelectionOrder: List<String>
         get() = if (selectionOrder.isNotEmpty()) selectionOrder else listOfNotNull(selectedLayerId)

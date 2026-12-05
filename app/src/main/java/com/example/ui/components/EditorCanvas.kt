@@ -125,6 +125,7 @@ fun EditorCanvasViewport(
     fontRenderEngine: FontRenderEngine,
     isZoomMode: Boolean,
     isCropMode: Boolean = false,
+    isStretchMode: Boolean = false,
     isEditingFillMedia: Boolean = false,
     isPreviewMirror: Boolean = false,
     isCreatorViewActive: Boolean = false,
@@ -163,8 +164,10 @@ fun EditorCanvasViewport(
         boxWpx: Float,
         boxHpx: Float,
         canvasWpx: Float,
-        canvasHpx: Float
-    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+        canvasHpx: Float,
+        anchorOffsetLocalX: Float,
+        anchorOffsetLocalY: Float
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onTextWidthReflow: (
         layerId: String,
         signX: Float,
@@ -637,6 +640,7 @@ fun EditorCanvasViewport(
                                 fontRenderEngine = fontRenderEngine,
                                 isZoomMode = isZoomMode,
                                 isCropMode = isCropMode,
+                                isStretchMode = isStretchMode,
                                 isEditingFillMedia = isEditingFillMedia,
                                 isPreviewMirror = isPreviewMirror,
                                 isCreatorViewActive = isCreatorViewActive,
@@ -703,6 +707,7 @@ fun EditorCanvasViewport(
                                 fontRenderEngine = fontRenderEngine,
                                 isZoomMode = true,
                                 isCropMode = false,
+                                isStretchMode = false,
                                 isEditingFillMedia = false,
                                 isPreviewMirror = true,
                                 isCreatorViewActive = false,
@@ -715,7 +720,7 @@ fun EditorCanvasViewport(
                                 onDuplicateLayer = {},
                                 onFlipHorizontalLayer = {},
                                 onTransformLayer = { _, _, _, _, _, _, _ -> },
-                                onAnchoredStretch = { _, _, _, _, _, _, _, _, _ -> },
+                                onAnchoredStretch = { _, _, _, _, _, _, _, _, _, _, _ -> },
                                 onTextWidthReflow = { _, _, _, _, _, _ -> },
                                 onTextLetterSpacingDrag = { _, _ -> },
                                 onTransformFillMedia = { _, _, _, _ -> },
@@ -906,6 +911,7 @@ private fun RenderCanvasLayerNode(
     fontRenderEngine: FontRenderEngine,
     isZoomMode: Boolean,
     isCropMode: Boolean,
+    isStretchMode: Boolean = false,
     isEditingFillMedia: Boolean,
     isPreviewMirror: Boolean,
     isCreatorViewActive: Boolean,
@@ -936,7 +942,9 @@ private fun RenderCanvasLayerNode(
         boxWpx: Float,
         boxHpx: Float,
         canvasWpx: Float,
-        canvasHpx: Float
+        canvasHpx: Float,
+        anchorOffsetLocalX: Float,
+        anchorOffsetLocalY: Float
     ) -> Unit,
     onTextWidthReflow: (
         layerId: String,
@@ -972,9 +980,18 @@ private fun RenderCanvasLayerNode(
         isPrimarySelected &&
         (parentGroup == null || !parentGroup.isExpanded) &&
         hasActiveTextureRecursive(interactiveTarget)
+    val isBeingStretched = !isPreviewMirror &&
+        isStretchMode &&
+        isPrimarySelected &&
+        !isBeingCropped &&
+        !isFillMediaEditActive &&
+        !effectiveLocked &&
+        !transformLocks.stretchLocked &&
+        parentGroup == null
     val showDots = (isPrimarySelected || isMultiSelected) &&
         !isBeingCropped &&
-        !isFillMediaEditActive
+        !isFillMediaEditActive &&
+        !isBeingStretched
     val hideSelectionVisuals = isCreatorViewActive && !isPreviewMirror
     val dotAccent = if (isPrimarySelected) StudioAzure else StudioEmerald
 
@@ -1400,6 +1417,8 @@ private fun RenderCanvasLayerNode(
                             ) {
                                 InteractiveCropOverlay(
                                     crop = layer.liveCrop.normalized(),
+                                    effectiveScaleX = (layer.scale * layer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.05f),
+                                    effectiveScaleY = (layer.scale * layer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.05f),
                                     hideVisuals = hideSelectionVisuals,
                                     onBeginTransaction = onBeginTransformTransaction,
                                     onUpdateTransient = onUpdateCropTransient,
@@ -1424,7 +1443,24 @@ private fun RenderCanvasLayerNode(
                             )
                         }
 
-                        if (showDots && !effectiveLocked) {
+                        if (isBeingStretched) {
+                            StretchHandlesOverlay(
+                                targetLayer = layer,
+                                boxWpx = boxPx,
+                                boxHpx = boxPx,
+                                originX = groupOriginX,
+                                originY = groupOriginY,
+                                localRect = groupEffLocalRect,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
+                                canvasWpx = canvasWpx,
+                                canvasHpx = canvasHpx,
+                                hideVisuals = hideSelectionVisuals,
+                                onBeginTransaction = onBeginTransformTransaction,
+                                onEndTransaction = onEndTransformTransaction,
+                                onAnchoredStretch = onAnchoredStretch
+                            )
+                        } else if (showDots && !effectiveLocked) {
                             SelectionDotHandlesOverlay(
                                 boxWpx = boxPx,
                                 boxHpx = boxPx,
@@ -1470,6 +1506,7 @@ private fun RenderCanvasLayerNode(
                                         fontRenderEngine = fontRenderEngine,
                                         isZoomMode = isZoomMode,
                                         isCropMode = isCropMode,
+                                        isStretchMode = isStretchMode,
                                         isEditingFillMedia = isEditingFillMedia,
                                         isPreviewMirror = isPreviewMirror,
                                         isCreatorViewActive = isCreatorViewActive,
@@ -1496,7 +1533,24 @@ private fun RenderCanvasLayerNode(
                             }
                         }
 
-                        if (!layer.isExpanded && showDots && !effectiveLocked) {
+                        if (!layer.isExpanded && isBeingStretched) {
+                            StretchHandlesOverlay(
+                                targetLayer = layer,
+                                boxWpx = boxPx,
+                                boxHpx = boxPx,
+                                originX = groupOriginX,
+                                originY = groupOriginY,
+                                localRect = RectF(0f, 0f, boxPx, boxPx),
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
+                                canvasWpx = canvasWpx,
+                                canvasHpx = canvasHpx,
+                                hideVisuals = hideSelectionVisuals,
+                                onBeginTransaction = onBeginTransformTransaction,
+                                onEndTransaction = onEndTransformTransaction,
+                                onAnchoredStretch = onAnchoredStretch
+                            )
+                        } else if (!layer.isExpanded && showDots && !effectiveLocked) {
                             SelectionDotHandlesOverlay(
                                 boxWpx = boxPx,
                                 boxHpx = boxPx,
@@ -1660,6 +1714,44 @@ private fun RenderCanvasLayerNode(
                             }
 
                             if (isBeingCropped) {
+                                val tightDrawingSeed = if (layer.isDrawingLayer) {
+                                    ImageCropRect(
+                                        left = tightContentNorm.left,
+                                        top = tightContentNorm.top,
+                                        right = tightContentNorm.right,
+                                        bottom = tightContentNorm.bottom
+                                    ).normalized()
+                                } else null
+                                val displayCrop = if (layer.isDrawingLayer && layer.liveCrop.isFull() && tightDrawingSeed != null) {
+                                    tightDrawingSeed
+                                } else {
+                                    layer.liveCrop.normalized()
+                                }
+                                val maskBounds = if (layer.isDrawingLayer) {
+                                    val ml = minOf(tightContentNorm.left, displayCrop.left).coerceIn(0f, 1f)
+                                    val mt = minOf(tightContentNorm.top, displayCrop.top).coerceIn(0f, 1f)
+                                    val mr = maxOf(tightContentNorm.right, displayCrop.right).coerceIn(ml, 1f)
+                                    val mb = maxOf(tightContentNorm.bottom, displayCrop.bottom).coerceIn(mt, 1f)
+                                    RectF(ml, mt, mr, mb)
+                                } else {
+                                    RectF(0f, 0f, 1f, 1f)
+                                }
+                                val wrappedUpdateCrop: ((ImageCropRect) -> ImageCropRect) -> Unit = { updater ->
+                                    onUpdateCropTransient { cur ->
+                                        val seed = if (layer.isDrawingLayer && cur.isFull() && tightDrawingSeed != null) {
+                                            tightDrawingSeed
+                                        } else cur
+                                        updater(seed)
+                                    }
+                                }
+                                val wrappedCommitCrop: ((ImageCropRect) -> ImageCropRect) -> Unit = { updater ->
+                                    onCommitCrop { cur ->
+                                        val seed = if (layer.isDrawingLayer && cur.isFull() && tightDrawingSeed != null) {
+                                            tightDrawingSeed
+                                        } else cur
+                                        updater(seed)
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .offset {
@@ -1674,11 +1766,14 @@ private fun RenderCanvasLayerNode(
                                         )
                                 ) {
                                     InteractiveCropOverlay(
-                                        crop = layer.liveCrop.normalized(),
+                                        crop = displayCrop,
+                                        maskBoundsNorm = maskBounds,
+                                        effectiveScaleX = (layer.scale * layer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.05f),
+                                        effectiveScaleY = (layer.scale * layer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.05f),
                                         hideVisuals = hideSelectionVisuals,
                                         onBeginTransaction = onBeginTransformTransaction,
-                                        onUpdateTransient = onUpdateCropTransient,
-                                        onCommit = onCommitCrop
+                                        onUpdateTransient = wrappedUpdateCrop,
+                                        onCommit = wrappedCommitCrop
                                     )
                                 }
                             } else {
@@ -1699,7 +1794,24 @@ private fun RenderCanvasLayerNode(
                                 )
                             }
 
-                            if (showDots && parentGroup == null) {
+                            if (isBeingStretched) {
+                                StretchHandlesOverlay(
+                                    targetLayer = layer,
+                                    boxWpx = boxWpx,
+                                    boxHpx = boxHpx,
+                                    originX = imgOriginX,
+                                    originY = imgOriginY,
+                                    localRect = imgEffLocalRect,
+                                    parentScale = parentScale,
+                                    canvasZoom = canvasZoom,
+                                    canvasWpx = canvasWpx,
+                                    canvasHpx = canvasHpx,
+                                    hideVisuals = hideSelectionVisuals,
+                                    onBeginTransaction = onBeginTransformTransaction,
+                                    onEndTransaction = onEndTransformTransaction,
+                                    onAnchoredStretch = onAnchoredStretch
+                                )
+                            } else if (showDots && parentGroup == null) {
                                 SelectionDotHandlesOverlay(
                                     boxWpx = boxWpx,
                                     boxHpx = boxHpx,
@@ -1823,7 +1935,24 @@ private fun RenderCanvasLayerNode(
                                     .testTag("layer_hit_box_${layer.id}")
                             )
 
-                            if (showDots && parentGroup == null) {
+                            if (isBeingStretched) {
+                                StretchHandlesOverlay(
+                                    targetLayer = layer,
+                                    boxWpx = boxWpx,
+                                    boxHpx = boxHpx,
+                                    originX = imgOriginX,
+                                    originY = imgOriginY,
+                                    localRect = imgEffLocalRect,
+                                    parentScale = parentScale,
+                                    canvasZoom = canvasZoom,
+                                    canvasWpx = canvasWpx,
+                                    canvasHpx = canvasHpx,
+                                    hideVisuals = hideSelectionVisuals,
+                                    onBeginTransaction = onBeginTransformTransaction,
+                                    onEndTransaction = onEndTransformTransaction,
+                                    onAnchoredStretch = onAnchoredStretch
+                                )
+                            } else if (showDots && parentGroup == null) {
                                 SelectionDotHandlesOverlay(
                                     boxWpx = boxWpx,
                                     boxHpx = boxHpx,
@@ -2134,6 +2263,8 @@ private fun RenderCanvasLayerNode(
                             ) {
                                 InteractiveCropOverlay(
                                     crop = layer.liveCrop.normalized(),
+                                    effectiveScaleX = (layer.scale * layer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.05f),
+                                    effectiveScaleY = (layer.scale * layer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.05f),
                                     hideVisuals = hideSelectionVisuals,
                                     onBeginTransaction = onBeginTransformTransaction,
                                     onUpdateTransient = onUpdateCropTransient,
@@ -2158,7 +2289,24 @@ private fun RenderCanvasLayerNode(
                             )
                         }
 
-                        if (showDots && parentGroup == null) {
+                        if (isBeingStretched) {
+                            StretchHandlesOverlay(
+                                targetLayer = layer,
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
+                                originX = textOriginX,
+                                originY = textOriginY,
+                                localRect = textEffLocalRect,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
+                                canvasWpx = canvasWpx,
+                                canvasHpx = canvasHpx,
+                                hideVisuals = hideSelectionVisuals,
+                                onBeginTransaction = onBeginTransformTransaction,
+                                onEndTransaction = onEndTransformTransaction,
+                                onAnchoredStretch = onAnchoredStretch
+                            )
+                        } else if (showDots && parentGroup == null) {
                             TextSelectionHandlesOverlay(
                                 boxWpx = boxWpx,
                                 boxHpx = boxHpx,
@@ -2233,7 +2381,24 @@ private fun RenderCanvasLayerNode(
                                 .testTag("layer_hit_box_${layer.id}")
                         )
 
-                        if (showDots && parentGroup == null) {
+                        if (isBeingStretched) {
+                            StretchHandlesOverlay(
+                                targetLayer = layer,
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
+                                originX = textOriginX,
+                                originY = textOriginY,
+                                localRect = textEffLocalRect,
+                                parentScale = parentScale,
+                                canvasZoom = canvasZoom,
+                                canvasWpx = canvasWpx,
+                                canvasHpx = canvasHpx,
+                                hideVisuals = hideSelectionVisuals,
+                                onBeginTransaction = onBeginTransformTransaction,
+                                onEndTransaction = onEndTransformTransaction,
+                                onAnchoredStretch = onAnchoredStretch
+                            )
+                        } else if (showDots && parentGroup == null) {
                             TextSelectionHandlesOverlay(
                                 boxWpx = boxWpx,
                                 boxHpx = boxHpx,
@@ -2276,6 +2441,9 @@ private fun RenderCanvasLayerNode(
 @Composable
 private fun InteractiveCropOverlay(
     crop: ImageCropRect,
+    maskBoundsNorm: RectF = RectF(0f, 0f, 1f, 1f),
+    effectiveScaleX: Float = 1f,
+    effectiveScaleY: Float = 1f,
     hideVisuals: Boolean = false,
     onBeginTransaction: () -> Unit = {},
     onUpdateTransient: ((ImageCropRect) -> ImageCropRect) -> Unit,
@@ -2284,6 +2452,9 @@ private fun InteractiveCropOverlay(
     val liveCrop by rememberUpdatedState(crop)
     var boxW by remember { mutableFloatStateOf(200f) }
     var boxH by remember { mutableFloatStateOf(200f) }
+    val sx = effectiveScaleX.coerceAtLeast(0.05f)
+    val sy = effectiveScaleY.coerceAtLeast(0.05f)
+    val minCropSpan = 0.02f
 
     Box(
         modifier = Modifier
@@ -2296,32 +2467,64 @@ private fun InteractiveCropOverlay(
     ) {
         if (!hideVisuals) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val ml = (maskBoundsNorm.left.coerceIn(0f, 1f)) * size.width
+                val mt = (maskBoundsNorm.top.coerceIn(0f, 1f)) * size.height
+                val mr = (maskBoundsNorm.right.coerceIn(0f, 1f)) * size.width
+                val mb = (maskBoundsNorm.bottom.coerceIn(0f, 1f)) * size.height
                 val l = liveCrop.left * size.width
                 val t = liveCrop.top * size.height
                 val r = liveCrop.right * size.width
                 val b = liveCrop.bottom * size.height
                 val mask = Color.Black.copy(alpha = 0.58f)
 
-                drawRect(mask, topLeft = Offset(0f, 0f), size = Size(size.width, t))
-                drawRect(mask, topLeft = Offset(0f, b), size = Size(size.width, size.height - b))
-                drawRect(mask, topLeft = Offset(0f, t), size = Size(l, b - t))
-                drawRect(mask, topLeft = Offset(r, t), size = Size(size.width - r, b - t))
+                if (t > mt && mr > ml) {
+                    drawRect(mask, topLeft = Offset(ml, mt), size = Size(mr - ml, (t - mt).coerceAtLeast(0f)))
+                }
+                if (mb > b && mr > ml) {
+                    drawRect(mask, topLeft = Offset(ml, b), size = Size(mr - ml, (mb - b).coerceAtLeast(0f)))
+                }
+                val innerTop = maxOf(mt, t)
+                val innerBottom = minOf(mb, b)
+                if (innerBottom > innerTop) {
+                    if (l > ml) {
+                        drawRect(
+                            mask,
+                            topLeft = Offset(ml, innerTop),
+                            size = Size((l - ml).coerceAtLeast(0f), innerBottom - innerTop)
+                        )
+                    }
+                    if (mr > r) {
+                        drawRect(
+                            mask,
+                            topLeft = Offset(r, innerTop),
+                            size = Size((mr - r).coerceAtLeast(0f), innerBottom - innerTop)
+                        )
+                    }
+                }
 
-                val cw = (r - l).coerceAtLeast(1f)
-                val ch = (b - t).coerceAtLeast(1f)
+                // Draw crisp uniform-dp frame & grid lines compensated for layer scale & stretch
+                drawContext.canvas.save()
+                drawContext.canvas.scale(1f / sx, 1f / sy)
+                val sl = l * sx
+                val st = t * sy
+                val sr = r * sx
+                val sb = b * sy
+                val scw = (sr - sl).coerceAtLeast(1f)
+                val sch = (sb - st).coerceAtLeast(1f)
                 drawRect(
                     color = Color.White,
-                    topLeft = Offset(l, t),
-                    size = Size(cw, ch),
+                    topLeft = Offset(sl, st),
+                    size = Size(scw, sch),
                     style = Stroke(width = 2.dp.toPx())
                 )
                 val gridColor = Color.White.copy(alpha = 0.45f)
                 for (step in 1..2) {
-                    val gx = l + cw * (step / 3f)
-                    drawLine(gridColor, Offset(gx, t), Offset(gx, b), strokeWidth = 1.dp.toPx())
-                    val gy = t + ch * (step / 3f)
-                    drawLine(gridColor, Offset(l, gy), Offset(r, gy), strokeWidth = 1.dp.toPx())
+                    val gx = sl + scw * (step / 3f)
+                    drawLine(gridColor, Offset(gx, st), Offset(gx, sb), strokeWidth = 1.dp.toPx())
+                    val gy = st + sch * (step / 3f)
+                    drawLine(gridColor, Offset(sl, gy), Offset(sr, gy), strokeWidth = 1.dp.toPx())
                 }
+                drawContext.canvas.restore()
             }
         }
 
@@ -2336,11 +2539,13 @@ private fun InteractiveCropOverlay(
             xDp = centerXDp,
             yDp = tDp,
             isHorizontalBar = true,
+            effectiveScaleX = sx,
+            effectiveScaleY = sy,
             hideVisuals = hideVisuals,
             tag = "crop_edge_top",
             onDragStart = onBeginTransaction,
             onDrag = { _, dy ->
-                onUpdateTransient { cur -> cur.copy(top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.15f)) }
+                onUpdateTransient { cur -> cur.copy(top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - minCropSpan)) }
             },
             onDragEnd = { onCommit { it } }
         )
@@ -2348,11 +2553,13 @@ private fun InteractiveCropOverlay(
             xDp = centerXDp,
             yDp = bDp,
             isHorizontalBar = true,
+            effectiveScaleX = sx,
+            effectiveScaleY = sy,
             hideVisuals = hideVisuals,
             tag = "crop_edge_bottom",
             onDragStart = onBeginTransaction,
             onDrag = { _, dy ->
-                onUpdateTransient { cur -> cur.copy(bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.15f, 1f)) }
+                onUpdateTransient { cur -> cur.copy(bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + minCropSpan, 1f)) }
             },
             onDragEnd = { onCommit { it } }
         )
@@ -2360,11 +2567,13 @@ private fun InteractiveCropOverlay(
             xDp = lDp,
             yDp = centerYDp,
             isHorizontalBar = false,
+            effectiveScaleX = sx,
+            effectiveScaleY = sy,
             hideVisuals = hideVisuals,
             tag = "crop_edge_left",
             onDragStart = onBeginTransaction,
             onDrag = { dx, _ ->
-                onUpdateTransient { cur -> cur.copy(left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.15f)) }
+                onUpdateTransient { cur -> cur.copy(left = (cur.left + dx / boxW).coerceIn(0f, cur.right - minCropSpan)) }
             },
             onDragEnd = { onCommit { it } }
         )
@@ -2372,44 +2581,46 @@ private fun InteractiveCropOverlay(
             xDp = rDp,
             yDp = centerYDp,
             isHorizontalBar = false,
+            effectiveScaleX = sx,
+            effectiveScaleY = sy,
             hideVisuals = hideVisuals,
             tag = "crop_edge_right",
             onDragStart = onBeginTransaction,
             onDrag = { dx, _ ->
-                onUpdateTransient { cur -> cur.copy(right = (cur.right + dx / boxW).coerceIn(cur.left + 0.15f, 1f)) }
+                onUpdateTransient { cur -> cur.copy(right = (cur.right + dx / boxW).coerceIn(cur.left + minCropSpan, 1f)) }
             },
             onDragEnd = { onCommit { it } }
         )
 
-        CropCornerHandle(lDp, tDp, hideVisuals, "crop_corner_tl", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
+        CropCornerHandle(lDp, tDp, sx, sy, hideVisuals, "crop_corner_tl", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
             onUpdateTransient { cur ->
                 cur.copy(
-                    left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.15f),
-                    top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.15f)
+                    left = (cur.left + dx / boxW).coerceIn(0f, cur.right - minCropSpan),
+                    top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - minCropSpan)
                 )
             }
         }, onDragEnd = { onCommit { it } })
-        CropCornerHandle(rDp, tDp, hideVisuals, "crop_corner_tr", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
+        CropCornerHandle(rDp, tDp, sx, sy, hideVisuals, "crop_corner_tr", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
             onUpdateTransient { cur ->
                 cur.copy(
-                    right = (cur.right + dx / boxW).coerceIn(cur.left + 0.15f, 1f),
-                    top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - 0.15f)
+                    right = (cur.right + dx / boxW).coerceIn(cur.left + minCropSpan, 1f),
+                    top = (cur.top + dy / boxH).coerceIn(0f, cur.bottom - minCropSpan)
                 )
             }
         }, onDragEnd = { onCommit { it } })
-        CropCornerHandle(lDp, bDp, hideVisuals, "crop_corner_bl", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
+        CropCornerHandle(lDp, bDp, sx, sy, hideVisuals, "crop_corner_bl", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
             onUpdateTransient { cur ->
                 cur.copy(
-                    left = (cur.left + dx / boxW).coerceIn(0f, cur.right - 0.15f),
-                    bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.15f, 1f)
+                    left = (cur.left + dx / boxW).coerceIn(0f, cur.right - minCropSpan),
+                    bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + minCropSpan, 1f)
                 )
             }
         }, onDragEnd = { onCommit { it } })
-        CropCornerHandle(rDp, bDp, hideVisuals, "crop_corner_br", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
+        CropCornerHandle(rDp, bDp, sx, sy, hideVisuals, "crop_corner_br", onDragStart = onBeginTransaction, onDrag = { dx, dy ->
             onUpdateTransient { cur ->
                 cur.copy(
-                    right = (cur.right + dx / boxW).coerceIn(cur.left + 0.15f, 1f),
-                    bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + 0.15f, 1f)
+                    right = (cur.right + dx / boxW).coerceIn(cur.left + minCropSpan, 1f),
+                    bottom = (cur.bottom + dy / boxH).coerceIn(cur.top + minCropSpan, 1f)
                 )
             }
         }, onDragEnd = { onCommit { it } })
@@ -2421,23 +2632,28 @@ private fun CropEdgeHandle(
     xDp: androidx.compose.ui.unit.Dp,
     yDp: androidx.compose.ui.unit.Dp,
     isHorizontalBar: Boolean,
+    effectiveScaleX: Float = 1f,
+    effectiveScaleY: Float = 1f,
     hideVisuals: Boolean = false,
     tag: String,
     onDragStart: () -> Unit = {},
     onDrag: (dxPx: Float, dyPx: Float) -> Unit,
     onDragEnd: () -> Unit
 ) {
+    val sx = effectiveScaleX.coerceAtLeast(0.05f)
+    val sy = effectiveScaleY.coerceAtLeast(0.05f)
+    val hitW = (40f / sx).dp
+    val hitH = (40f / sy).dp
     Box(
         modifier = Modifier
-            .offset(x = xDp - 18.dp, y = yDp - 18.dp)
-            .size(36.dp)
-            .pointerInput(tag) {
-                detectDragGestures(
-                    onDragStart = { onDragStart() },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragEnd
-                ) { change, dragAmount ->
-                    change.consume()
+            .offset(x = xDp - hitW * 0.5f, y = yDp - hitH * 0.5f)
+            .size(width = hitW, height = hitH)
+            .pointerInput(tag, sx, sy) {
+                detectScaleAwareDragGestures(
+                    effectiveScaleProvider = { maxOf(sx, sy) },
+                    onDragStart = onDragStart,
+                    onDragEnd = onDragEnd
+                ) { _, dragAmount ->
                     onDrag(dragAmount.x, dragAmount.y)
                 }
             }
@@ -2447,6 +2663,10 @@ private fun CropEdgeHandle(
         if (!hideVisuals) {
             Box(
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = 1f / sx
+                        scaleY = 1f / sy
+                    }
                     .size(
                         width = if (isHorizontalBar) 24.dp else 6.dp,
                         height = if (isHorizontalBar) 6.dp else 24.dp
@@ -2463,23 +2683,28 @@ private fun CropEdgeHandle(
 private fun CropCornerHandle(
     xDp: androidx.compose.ui.unit.Dp,
     yDp: androidx.compose.ui.unit.Dp,
+    effectiveScaleX: Float = 1f,
+    effectiveScaleY: Float = 1f,
     hideVisuals: Boolean = false,
     tag: String,
     onDragStart: () -> Unit = {},
     onDrag: (dxPx: Float, dyPx: Float) -> Unit,
     onDragEnd: () -> Unit
 ) {
+    val sx = effectiveScaleX.coerceAtLeast(0.05f)
+    val sy = effectiveScaleY.coerceAtLeast(0.05f)
+    val hitW = (40f / sx).dp
+    val hitH = (40f / sy).dp
     Box(
         modifier = Modifier
-            .offset(x = xDp - 16.dp, y = yDp - 16.dp)
-            .size(32.dp)
-            .pointerInput(tag) {
-                detectDragGestures(
-                    onDragStart = { onDragStart() },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragEnd
-                ) { change, dragAmount ->
-                    change.consume()
+            .offset(x = xDp - hitW * 0.5f, y = yDp - hitH * 0.5f)
+            .size(width = hitW, height = hitH)
+            .pointerInput(tag, sx, sy) {
+                detectScaleAwareDragGestures(
+                    effectiveScaleProvider = { maxOf(sx, sy) },
+                    onDragStart = onDragStart,
+                    onDragEnd = onDragEnd
+                ) { _, dragAmount ->
                     onDrag(dragAmount.x, dragAmount.y)
                 }
             }
@@ -2489,6 +2714,10 @@ private fun CropCornerHandle(
         if (!hideVisuals) {
             Box(
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = 1f / sx
+                        scaleY = 1f / sy
+                    }
                     .size(14.dp)
                     .clip(CircleShape)
                     .background(StudioEmerald)
@@ -2972,6 +3201,389 @@ private fun VisualOnlySelectionFrameOverlay(
                 )
             }
             drawContext.canvas.restore()
+        }
+    }
+}
+
+@Composable
+private fun StretchHandlesOverlay(
+    targetLayer: EditorLayer,
+    boxWpx: Float,
+    boxHpx: Float,
+    originX: Float,
+    originY: Float,
+    localRect: RectF,
+    parentScale: Float,
+    canvasZoom: Float,
+    canvasWpx: Float,
+    canvasHpx: Float,
+    hideVisuals: Boolean,
+    onBeginTransaction: () -> Unit,
+    onEndTransaction: () -> Unit,
+    onAnchoredStretch: (
+        layerId: String,
+        signX: Float,
+        signY: Float,
+        screenLocalDeltaX: Float,
+        screenLocalDeltaY: Float,
+        boxWpx: Float,
+        boxHpx: Float,
+        canvasWpx: Float,
+        canvasHpx: Float,
+        anchorOffsetLocalX: Float,
+        anchorOffsetLocalY: Float
+    ) -> Unit
+) {
+    val density = LocalDensity.current
+    val liveLayer by rememberUpdatedState(targetLayer)
+    val liveParentScale by rememberUpdatedState(parentScale)
+    val liveCanvasZoom by rememberUpdatedState(canvasZoom)
+    val effBounds = remember(localRect, boxWpx, boxHpx, targetLayer.transform3D) {
+        if (targetLayer.transform3D.isIdentity()) {
+            localRect
+        } else {
+            val quad = LayerTransformMatrix.mapQuadForRect(
+                left = localRect.left,
+                top = localRect.top,
+                right = localRect.right,
+                bottom = localRect.bottom,
+                boxW = boxWpx.coerceAtLeast(1f),
+                boxH = boxHpx.coerceAtLeast(1f),
+                transform3D = targetLayer.transform3D
+            )
+            val bb = LayerTransformMatrix.computeQuadBoundingBox(quad, paddingPx = 0f)
+            RectF(bb.minX, bb.minY, bb.maxX, bb.maxY)
+        }
+    }
+
+    val sl = originX + effBounds.left
+    val st = originY + effBounds.top
+    val sr = originX + effBounds.right
+    val sb = originY + effBounds.bottom
+    val visWpx = effBounds.width().coerceAtLeast(1f)
+    val visHpx = effBounds.height().coerceAtLeast(1f)
+    val anchorOffX = effBounds.centerX() - boxWpx * 0.5f
+    val anchorOffY = effBounds.centerY() - boxHpx * 0.5f
+
+    val sx = (targetLayer.scale * targetLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.05f)
+    val sy = (targetLayer.scale * targetLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.05f)
+
+    val lDp = with(density) { sl.toDp() }
+    val tDp = with(density) { st.toDp() }
+    val rDp = with(density) { sr.toDp() }
+    val bDp = with(density) { sb.toDp() }
+    val cxDp = (lDp + rDp) * 0.5f
+    val cyDp = (tDp + bDp) * 0.5f
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("stretch_handles_overlay_${targetLayer.id}")
+    ) {
+        if (!hideVisuals) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val frameL = sl * sx
+                val frameT = st * sy
+                val frameR = sr * sx
+                val frameB = sb * sy
+                drawContext.canvas.save()
+                drawContext.canvas.scale(1f / sx, 1f / sy)
+                drawRect(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    topLeft = Offset(frameL, frameT),
+                    size = Size((frameR - frameL).coerceAtLeast(1f), (frameB - frameT).coerceAtLeast(1f)),
+                    style = Stroke(width = 3.2.dp.toPx())
+                )
+                drawRect(
+                    color = MinimalistRoyalBlue,
+                    topLeft = Offset(frameL, frameT),
+                    size = Size((frameR - frameL).coerceAtLeast(1f), (frameB - frameT).coerceAtLeast(1f)),
+                    style = Stroke(width = 1.8.dp.toPx())
+                )
+                drawContext.canvas.restore()
+            }
+        }
+
+        fun dispatchStretch(signX: Float, signY: Float, canvasDx: Float, canvasDy: Float) {
+            onAnchoredStretch(
+                liveLayer.id,
+                signX,
+                signY,
+                canvasDx,
+                canvasDy,
+                visWpx,
+                visHpx,
+                canvasWpx,
+                canvasHpx,
+                anchorOffX,
+                anchorOffY
+            )
+        }
+
+        // 4 Edge Stretch Handles (Top, Bottom, Left, Right)
+        StretchDragHandle(
+            xDp = cxDp,
+            yDp = tDp,
+            isHorizontalBar = true,
+            signX = 0f,
+            signY = -1f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_edge_top",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(0f, -1f, dx, dy) }
+        )
+        StretchDragHandle(
+            xDp = cxDp,
+            yDp = bDp,
+            isHorizontalBar = true,
+            signX = 0f,
+            signY = +1f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_edge_bottom",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(0f, +1f, dx, dy) }
+        )
+        StretchDragHandle(
+            xDp = lDp,
+            yDp = cyDp,
+            isHorizontalBar = false,
+            signX = -1f,
+            signY = 0f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_edge_left",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(-1f, 0f, dx, dy) }
+        )
+        StretchDragHandle(
+            xDp = rDp,
+            yDp = cyDp,
+            isHorizontalBar = false,
+            signX = +1f,
+            signY = 0f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_edge_right",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(+1f, 0f, dx, dy) }
+        )
+
+        // 4 Corner Stretch Handles (TL, TR, BL, BR)
+        StretchDragHandle(
+            xDp = lDp,
+            yDp = tDp,
+            isHorizontalBar = null,
+            signX = -1f,
+            signY = -1f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_corner_tl",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(-1f, -1f, dx, dy) }
+        )
+        StretchDragHandle(
+            xDp = rDp,
+            yDp = tDp,
+            isHorizontalBar = null,
+            signX = +1f,
+            signY = -1f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_corner_tr",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(+1f, -1f, dx, dy) }
+        )
+        StretchDragHandle(
+            xDp = lDp,
+            yDp = bDp,
+            isHorizontalBar = null,
+            signX = -1f,
+            signY = +1f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_corner_bl",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(-1f, +1f, dx, dy) }
+        )
+        StretchDragHandle(
+            xDp = rDp,
+            yDp = bDp,
+            isHorizontalBar = null,
+            signX = +1f,
+            signY = +1f,
+            layerId = targetLayer.id,
+            sx = sx,
+            sy = sy,
+            scaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f) to
+                    (liveLayer.scale * liveLayer.stretchY * liveParentScale * liveCanvasZoom).coerceAtLeast(0.05f)
+            },
+            layerScaleProvider = {
+                (liveLayer.scale * liveLayer.stretchX).coerceAtLeast(0.01f) to
+                    (liveLayer.scale * liveLayer.stretchY).coerceAtLeast(0.01f)
+            },
+            hideVisuals = hideVisuals,
+            tag = "stretch_corner_br",
+            onDragStart = onBeginTransaction,
+            onDragEnd = onEndTransaction,
+            onStretchDelta = { dx, dy -> dispatchStretch(+1f, +1f, dx, dy) }
+        )
+    }
+}
+
+@Composable
+private fun StretchDragHandle(
+    xDp: androidx.compose.ui.unit.Dp,
+    yDp: androidx.compose.ui.unit.Dp,
+    isHorizontalBar: Boolean?,
+    signX: Float,
+    signY: Float,
+    layerId: String,
+    sx: Float,
+    sy: Float,
+    scaleProvider: () -> Pair<Float, Float>,
+    layerScaleProvider: () -> Pair<Float, Float>,
+    hideVisuals: Boolean,
+    tag: String,
+    onDragStart: () -> Unit,
+    onDragEnd: () -> Unit,
+    onStretchDelta: (canvasLocalDx: Float, canvasLocalDy: Float) -> Unit
+) {
+    val liveScaleProvider by rememberUpdatedState(scaleProvider)
+    val liveLayerScaleProvider by rememberUpdatedState(layerScaleProvider)
+    val liveOnStretchDelta by rememberUpdatedState(onStretchDelta)
+    val hitW = (40f / sx).dp
+    val hitH = (40f / sy).dp
+    Box(
+        modifier = Modifier
+            .offset(x = xDp - hitW * 0.5f, y = yDp - hitH * 0.5f)
+            .size(width = hitW, height = hitH)
+            .pointerInput(tag, layerId) {
+                detectScaleAwareDragGestures(
+                    effectiveScaleProvider = {
+                        val (csx, csy) = liveScaleProvider()
+                        maxOf(csx, csy)
+                    },
+                    onDragStart = onDragStart,
+                    onDragEnd = onDragEnd
+                ) { _, dragAmount ->
+                    val (lsx, lsy) = liveLayerScaleProvider()
+                    val canvasDx = if (signX != 0f) dragAmount.x * lsx else 0f
+                    val canvasDy = if (signY != 0f) dragAmount.y * lsy else 0f
+                    liveOnStretchDelta(canvasDx, canvasDy)
+                }
+            }
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!hideVisuals) {
+            if (isHorizontalBar != null) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = 1f / sx
+                            scaleY = 1f / sy
+                        }
+                        .size(
+                            width = if (isHorizontalBar) 24.dp else 6.dp,
+                            height = if (isHorizontalBar) 6.dp else 24.dp
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MinimalistRoyalBlue)
+                        .border(1.5.dp, Color.White, RoundedCornerShape(999.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = 1f / sx
+                            scaleY = 1f / sy
+                        }
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(MinimalistRoyalBlue)
+                        .border(2.dp, Color.White, CircleShape)
+                )
+            }
         }
     }
 }

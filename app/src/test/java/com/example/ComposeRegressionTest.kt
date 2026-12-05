@@ -31,7 +31,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ProjectEntity
 import com.example.fonts.FontDiagnosticsSnapshot
@@ -842,8 +844,23 @@ class ComposeRegressionTest {
         assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
         assertTrue(vm.isCreatorViewActive.value)
 
-        // Dragging down universal close handle closes the tab and returns Creator View to normal while keeping setting enabled
+        // Dragging down minus handle collapses the drawer to a bottom peek while keeping tab + Creator View active; tapping canvas closes tab
+        val expandedDrawerBounds = composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot()
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
+        assertTrue(vm.isCreatorViewActive.value)
+        val collapsedDrawerBounds = composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot()
+        assertTrue(
+            "Collapsed drawer height (${collapsedDrawerBounds.height}) must shrink to handle peek (< ${expandedDrawerBounds.height})",
+            collapsedDrawerBounds.height < 48.dp && collapsedDrawerBounds.height < expandedDrawerBounds.height
+        )
+        // Tapping minus handle expands it right back; tapping empty canvas closes tab and returns Creator View to normal
+        composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performClick()
+        composeRule.waitForIdle()
+        val reExpandedBounds = composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot()
+        assertTrue("Tapping minus handle must expand drawer back", reExpandedBounds.height > 80.dp)
+        vm.closeToolDrawer()
         composeRule.waitForIdle()
         assertFalse(vm.isCreatorViewActive.value)
         composeRule.onNodeWithTag("undo_button").assertIsDisplayed()
@@ -969,8 +986,15 @@ class ComposeRegressionTest {
         assertEquals(LayerAccentMode.BACKGROUND, afterBgSelect.accent.mode)
         assertTrue(afterBgSelect.accent.isEffectActive(LayerAccentMode.BACKGROUND))
 
-        // 2. Universal Top-Center Drag-Down Handle closes Outline & Color drawers
+        // 2. Universal Top-Center Minus Handle collapses Outline & Color drawers to peek without closing tab, and expands on tap/swipeUp
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.OUTLINE, vm.activeToolDrawer.value)
+        assertTrue(composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().height < 48.dp)
+        composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().height > 80.dp)
+        vm.closeToolDrawer()
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
 
@@ -979,7 +1003,8 @@ class ComposeRegressionTest {
         assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(ToolDrawerTab.COLOR, vm.activeToolDrawer.value)
+        assertTrue(composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().height < 48.dp)
     }
 
     @Test
@@ -1207,10 +1232,11 @@ class ComposeRegressionTest {
         assertEquals(0, composeRule.onAllNodesWithText(fontItems[1].displayName).fetchSemanticsNodes().size)
         assertTrue(composeRule.onAllNodesWithText("Aa Bb Cc 123").fetchSemanticsNodes().size >= 2)
 
-        // Dragging down the handle closes the floating font drawer
+        // Dragging down the minus handle collapses the floating font drawer to bottom peek while keeping FONT tab open
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
-        assertEquals(ToolDrawerTab.NONE, vm.activeToolDrawer.value)
+        assertEquals(ToolDrawerTab.FONT, vm.activeToolDrawer.value)
+        assertTrue(composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().height < 48.dp)
     }
 
     @Test
@@ -1348,6 +1374,8 @@ class ComposeRegressionTest {
 
         composeRule.onNodeWithTag("tool_drawer_drag_close_handle").performTouchInput { swipeDown() }
         composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.OUTLINE, vm.activeToolDrawer.value)
+        assertTrue(composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().height < 48.dp)
 
         // 3. Save button directly launches Pre-Save Crop Mode (PNG default, no Format/Quality/Manual-Automatic clutter)
         composeRule.onNodeWithTag("save_project_button").performClick()
@@ -1613,20 +1641,35 @@ class ComposeRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // Crop handles & object-matched dimension readout are displayed
+        // Crop handles & center View button are displayed (replacing old Crop & Save + dimension label)
         composeRule.onNodeWithTag("export_crop_scene_image").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_crop_dimensions_text").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_dimensions_text").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("export_crop_view_button").assertIsDisplayed()
         composeRule.onNodeWithTag("export_crop_corner_tl").assertIsDisplayed()
         composeRule.onNodeWithTag("export_crop_corner_br").assertIsDisplayed()
         composeRule.onNodeWithTag("export_crop_edge_right").assertIsDisplayed()
 
-        // Adjust crop box before saving
+        // Adjust crop box before previewing/saving
         composeRule.onNodeWithTag("export_crop_corner_br").performTouchInput {
             down(center)
             moveBy(Offset(-24f, -18f))
             up()
         }
         composeRule.waitForIdle()
+
+        // Clicking View shows pre-save preview screen WITHOUT saving
+        composeRule.onNodeWithTag("export_crop_view_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("export_crop_preview_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_preview_back_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_preview_share_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_crop_preview_save_button").assertIsDisplayed()
+        assertEquals(ExportFeedbackState.Idle, vm.exportFeedback.value)
+
+        // Exiting View preview via top-left Back returns cleanly to crop box
+        composeRule.onNodeWithTag("export_crop_preview_back_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("export_crop_preview_overlay").fetchSemanticsNodes().size)
 
         // 2. Tap Save inside Crop Mode -> exports PNG and opens Done (left) + View (right) dialog with NO Save button
         composeRule.onNodeWithTag("export_crop_save_button").performClick()
@@ -2535,6 +2578,167 @@ class ComposeRegressionTest {
         val imgAfter = groupAfter.children.filterIsInstance<ImageLayer>().first()
         assertEquals(0.4f, imgAfter.adjustments.brightness, 0.001f)
         assertEquals(1.6f, imgAfter.adjustments.saturation, 0.001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun stretchToolAppearsForTextAndPhotoAndStretchesFromAnchoredOppositeEdge() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val imgFile = java.io.File(ctx.cacheDir, "stretch_photo_${System.nanoTime()}.png")
+        Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.MAGENTA)
+            java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Empty canvas dock must NOT show Stretch
+        composeRule.onNodeWithTag("bottom_tool_stretch").assertDoesNotExist()
+
+        // Add Text layer -> bottom dock exposes Stretch; opening it mounts StretchToolPanel + StretchHandlesOverlay
+        val textId = vm.addTextLayer("STRETCH")!!
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_tool_stretch").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.STRETCH, vm.activeToolDrawer.value)
+        composeRule.onNodeWithTag("stretch_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_width_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_height_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_handles_overlay_$textId").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_edge_right").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_corner_br").assertIsDisplayed()
+
+        // Asymmetric anchor stretch math keeps opposite edge strictly stationary while expanding dragged edge
+        val boxWpx = 200f
+        val boxHpx = 100f
+        val canvasWpx = 1000f
+        val canvasHpx = 1000f
+        val anchorOffX = 30f
+        val beforeLeftCenter = -boxWpx * 0.5f + anchorOffX
+        val textBeforeStretch = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId)!!
+            .withBaseTransform(offsetXNorm = 0f, offsetYNorm = 0f, scale = 1f, rotationDeg = 0f, stretchX = 1f, stretchY = 1f)
+        val stretchRes = StudioViewModel.computeAnchoredStretchTransform(
+            layer = textBeforeStretch,
+            signX = 1f,
+            signY = 0f,
+            screenLocalDeltaX = 100f,
+            screenLocalDeltaY = 0f,
+            boxWpx = boxWpx,
+            boxHpx = boxHpx,
+            canvasWpx = canvasWpx,
+            canvasHpx = canvasHpx,
+            anchorOffsetLocalX = anchorOffX,
+            anchorOffsetLocalY = 0f
+        )
+        assertTrue("Dragging right handle must increase stretchX", stretchRes.stretchX > 1.3f)
+        assertEquals(1f, stretchRes.stretchY, 0.001f)
+        // Verify left edge stays pinned in canvas space: offsetXNorm * canvasWpx + (anchorOffX - boxWpx/2) * stretchX == beforeLeftCenter
+        val afterLeftCenter = stretchRes.offsetXNorm * canvasWpx + (anchorOffX - boxWpx * 0.5f) * stretchRes.stretchX
+        assertEquals("Opposite edge must stay stationary during edge stretch", beforeLeftCenter, afterLeftCenter, 0.25f)
+
+        composeRule.runOnUiThread {
+            vm.updateSelectedLayerStretchTransient(stretchX = 1.6f, stretchY = 0.75f)
+        }
+        composeRule.waitForIdle()
+        var textLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(1.6f, textLayer.stretchX, 0.01f)
+        assertEquals(0.75f, textLayer.stretchY, 0.01f)
+
+        composeRule.onNodeWithTag("stretch_reset_button").performClick()
+        composeRule.waitForIdle()
+        textLayer = StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer
+        assertEquals(1f, textLayer.stretchX, 0.001f)
+        assertEquals(1f, textLayer.stretchY, 0.001f)
+
+        // Photo layer also exposes Stretch in its bottom dock
+        vm.addImagesFromPicker(listOf(Uri.fromFile(imgFile)))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.document.value.layers.any { it is ImageLayer }
+        }
+        val photoId = vm.document.value.layers.first { it is ImageLayer }.id
+        composeRule.runOnUiThread {
+            vm.closeToolDrawer()
+            vm.selectLayer(photoId)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_tool_stretch").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stretch_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_handles_overlay_$photoId").assertIsDisplayed()
+
+        imgFile.delete()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun drawingLayerCropModeSeedsBoundsAndDeletesCleanly() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val drawFile = java.io.File(ctx.cacheDir, "drawing_crop_${System.nanoTime()}.png")
+        Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.TRANSPARENT)
+            for (y in 30..60) {
+                for (x in 25..55) {
+                    bmp.setPixel(x, y, android.graphics.Color.BLACK)
+                }
+            }
+            java.io.FileOutputStream(drawFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+
+        val drawingLayer = ImageLayer(
+            name = "Drawing 1",
+            uriString = drawFile.absolutePath,
+            isDrawingLayer = true,
+            originalWidth = 100,
+            originalHeight = 100
+        )
+        val docField = StudioViewModel::class.java.getDeclaredField("_document").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val docFlow = docField.get(vm) as kotlinx.coroutines.flow.MutableStateFlow<com.example.model.ProjectDocument>
+        docFlow.value = docFlow.value.copy(layers = listOf(drawingLayer), selectedLayerId = drawingLayer.id)
+
+        composeRule.setContent {
+            PixelForgeTheme {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("top_tool_crop").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ToolDrawerTab.CROP, vm.activeToolDrawer.value)
+        composeRule.onNodeWithTag("crop_toggle_switch").assertIsDisplayed()
+
+        // Deleting drawing layer while Crop mode is active removes it cleanly and clears selection
+        composeRule.runOnUiThread { vm.deleteLayer(drawingLayer.id) }
+        composeRule.waitForIdle()
+        assertTrue(StudioViewModel.findLayerRecursive(vm.document.value.layers, drawingLayer.id) == null)
+        composeRule.onNodeWithText("Select a Photo, Text, or Group layer to Crop").assertIsDisplayed()
+
+        drawFile.delete()
     }
 }
 

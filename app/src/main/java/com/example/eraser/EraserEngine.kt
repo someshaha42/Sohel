@@ -29,7 +29,10 @@ data class EraserToolState(
     val flipVertical: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val previewRevision: Int = 0
+    val previewRevision: Int = 0,
+    val isBgRemoveRefinement: Boolean = false,
+    val bgSourceUri: String? = null,
+    val returnToTabName: String = "NONE"
 )
 
 object EraserEngine {

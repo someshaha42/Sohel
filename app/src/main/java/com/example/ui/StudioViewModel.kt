@@ -143,6 +143,7 @@ enum class ToolDrawerTab(val label: String) {
     THREE_D("3D"),
     FILTER("Filter"),
     TEXTURE("Texture"),
+    STRETCH("Stretch"),
     REMOVE("Remove"),
     DRAW("Draw"),
     ERASER("Eraser")
@@ -2004,7 +2005,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         boxWpx: Float,
         boxHpx: Float,
         canvasWpx: Float,
-        canvasHpx: Float
+        canvasHpx: Float,
+        anchorOffsetLocalX: Float = 0f,
+        anchorOffsetLocalY: Float = 0f
     ) {
         if (_transformLocks.value.stretchLocked) return
         val targetLayer = findLayerRecursive(_document.value.layers, layerId) ?: return
@@ -2023,11 +2026,43 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     boxWpx = boxWpx,
                     boxHpx = boxHpx,
                     canvasWpx = canvasWpx,
-                    canvasHpx = canvasHpx
+                    canvasHpx = canvasHpx,
+                    anchorOffsetLocalX = anchorOffsetLocalX,
+                    anchorOffsetLocalY = anchorOffsetLocalY
                 )
                 if (isTopLevel) clampLayerOffsetToCanvas(stretched) else stretched
             }
         )
+    }
+
+    fun updateSelectedLayerStretchTransient(stretchX: Float, stretchY: Float) {
+        if (_transformLocks.value.stretchLocked) return
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+        beginTransformTransaction()
+        val nextSx = stretchX.coerceIn(0.15f, 8f)
+        val nextSy = stretchY.coerceIn(0.15f, 8f)
+        _document.value = _document.value.copy(
+            layers = mapLayerRecursive(_document.value.layers, selId) { l ->
+                if (l.locked) l else l.withBaseTransform(stretchX = nextSx, stretchY = nextSy)
+            }
+        )
+    }
+
+    fun resetSelectedLayerStretch() {
+        if (_transformLocks.value.stretchLocked) return
+        val selId = _document.value.selectedLayerId ?: return
+        val target = findLayerRecursive(_document.value.layers, selId) ?: return
+        if (target.locked) return
+        endTransformTransaction()
+        commitChange { doc ->
+            doc.copy(
+                layers = mapLayerRecursive(doc.layers, selId) { l ->
+                    if (l.locked) l else l.withBaseTransform(stretchX = 1f, stretchY = 1f)
+                }
+            )
+        }
     }
 
     fun updateSelectedTextWrapWidthTransient(
@@ -3517,7 +3552,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _exportFeedback.value = ExportFeedbackState.Idle
     }
 
-    fun commitCropAndExportPng(cropNormInScene: ImageCropRect) {
+    suspend fun renderPreSaveCropPreview(cropNormInScene: ImageCropRect): Bitmap? {
+        val currentSession = (_exportCropSession.value as? ExportCropSessionState.Ready)?.session ?: return null
+        val cropWorldRect = currentSession.cropWorldRectFor(cropNormInScene)
+        val (targetW, targetH) = currentSession.computeOutputDimensions(cropNormInScene)
+        val previewLongEdge = maxOf(targetW, targetH).coerceIn(64, 2048)
+        return runCatching {
+            mediaManager.renderAutoCroppedProjectToBitmap(
+                document = _document.value,
+                fontRenderEngine = fontRenderEngine,
+                viewportAspectRatio = currentViewportAspectRatio(),
+                targetLongEdge = previewLongEdge,
+                inMemoryBitmaps = _imageBitmaps.value,
+                cropMode = ExportCropMode.AUTOMATIC,
+                customWorldBounds = cropWorldRect
+            )
+        }.getOrNull()
+    }
+
+    fun commitCropAndExportPng(cropNormInScene: ImageCropRect, shareImmediately: Boolean = false) {
         val currentSession = (_exportCropSession.value as? ExportCropSessionState.Ready)?.session ?: return
         if (_exportFeedback.value is ExportFeedbackState.Exporting) return
 
@@ -3553,7 +3606,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _exportFeedback.value = ExportFeedbackState.Success(
                         file = exported.file,
                         message = "Saved PNG (${exported.width}×${exported.height}px) to $destText",
-                        shareImmediately = false,
+                        shareImmediately = shareImmediately,
                         width = exported.width,
                         height = exported.height
                     )
@@ -4361,7 +4414,143 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             flipVertical = selected.flipVertical,
             canUndo = false,
             canRedo = false,
-            previewRevision = _eraserState.value.previewRevision + 1
+            previewRevision = _eraserState.value.previewRevision + 1,
+            isBgRemoveRefinement = false,
+            bgSourceUri = null,
+            returnToTabName = ToolDrawerTab.NONE.name
+        )
+        _activeToolDrawer.value = ToolDrawerTab.ERASER
+    }
+
+    private fun resolveBitmapSync(uri: String?): Bitmap? {
+        if (uri.isNullOrBlank()) return null
+        _imageBitmaps.value[uri]?.takeIf { !it.isRecycled }?.let { return it }
+        if (uri.startsWith("/")) {
+            return BitmapFactory.decodeFile(uri)
+        }
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull()
+    }
+
+    fun openBgRemoveEraserWorkspace(
+        density: Float = context.resources.displayMetrics.density.coerceAtLeast(1f)
+    ) {
+        endTransformTransaction()
+        if (_isInlineTextEditing.value) {
+            if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
+                confirmTextBox()
+            } else {
+                _isInlineTextEditing.value = false
+            }
+        }
+        val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
+            as? ImageLayer ?: return
+        val sourceUri = selected.originalBeforeBgRemoveUri?.takeIf { it.isNotBlank() } ?: selected.uriString
+        val sourceBmp = resolveBitmapSync(sourceUri) ?: return
+        val cutoutBmp = resolveBitmapSync(selected.uriString) ?: sourceBmp
+
+        _isEditingFillMedia.value = false
+        _activeOutlineDetailMode.value = null
+        _showLayersDrawer.value = false
+        _showProjectsDrawer.value = false
+        _eyedropperTarget.value = EyedropperTarget.NONE
+        resetActiveDrawSession()
+        clearEraserSession()
+
+        val (vpW, vpH) = _canvasViewportSizePx.value.let {
+            it.first.coerceAtLeast(360f) to it.second.coerceAtLeast(360f)
+        }
+        val baseUnitPx = minOf(vpW, vpH)
+        val cropNorm = selected.crop.normalized()
+        val cropSrcW = ((cropNorm.right - cropNorm.left) * sourceBmp.width).roundToInt().coerceAtLeast(1)
+        val cropSrcH = ((cropNorm.bottom - cropNorm.top) * sourceBmp.height).roundToInt().coerceAtLeast(1)
+        val imgRatio = cropSrcW.toFloat() / cropSrcH.toFloat()
+        val nomW = (if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio).coerceAtLeast(24f)
+        val nomH = (if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f).coerceAtLeast(24f)
+
+        val padW = nomW * EraserEngine.MASK_PAD_RATIO
+        val padH = nomH * EraserEngine.MASK_PAD_RATIO
+        val renderScale = (840f / maxOf(padW, padH).coerceAtLeast(1f)).coerceIn(0.25f, 3.0f)
+        val outW = (padW * renderScale).roundToInt().coerceIn(64, 1080)
+        val outH = (padH * renderScale).roundToInt().coerceIn(64, 1080)
+
+        val innerW = outW / EraserEngine.MASK_PAD_RATIO
+        val innerH = outH / EraserEngine.MASK_PAD_RATIO
+        val innerDst = RectF(
+            (outW - innerW) * 0.5f,
+            (outH - innerH) * 0.5f,
+            (outW + innerW) * 0.5f,
+            (outH + innerH) * 0.5f
+        )
+
+        // Target preview displays original pre-BG-removal pixels so Restore reveals original photo areas
+        val targetBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val tc = Canvas(targetBmp)
+        val srcRect = android.graphics.Rect(
+            (cropNorm.left * sourceBmp.width).roundToInt().coerceIn(0, (sourceBmp.width - 1).coerceAtLeast(0)),
+            (cropNorm.top * sourceBmp.height).roundToInt().coerceIn(0, (sourceBmp.height - 1).coerceAtLeast(0)),
+            (cropNorm.right * sourceBmp.width).roundToInt().coerceIn(1, sourceBmp.width.coerceAtLeast(1)),
+            (cropNorm.bottom * sourceBmp.height).roundToInt().coerceIn(1, sourceBmp.height.coerceAtLeast(1))
+        )
+        val targetPaint = android.graphics.Paint(
+            android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+        ).apply {
+            if (!selected.adjustments.isIdentity()) {
+                colorFilter = android.graphics.ColorMatrixColorFilter(
+                    MediaStorageManager.buildColorMatrix(selected.adjustments)
+                )
+            }
+        }
+        tc.drawBitmap(sourceBmp, srcRect, innerDst, targetPaint)
+
+        // Initial mask matches current BG-removed cutout alpha (plus any prior erase mask)
+        val maskBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val mc = Canvas(maskBmp)
+        val cutCropRect = android.graphics.Rect(
+            (cropNorm.left * cutoutBmp.width).roundToInt().coerceIn(0, (cutoutBmp.width - 1).coerceAtLeast(0)),
+            (cropNorm.top * cutoutBmp.height).roundToInt().coerceIn(0, (cutoutBmp.height - 1).coerceAtLeast(0)),
+            (cropNorm.right * cutoutBmp.width).roundToInt().coerceIn(1, cutoutBmp.width.coerceAtLeast(1)),
+            (cropNorm.bottom * cutoutBmp.height).roundToInt().coerceIn(1, cutoutBmp.height.coerceAtLeast(1))
+        )
+        val whiteAlphaPaint = android.graphics.Paint(
+            android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+        ).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(
+                floatArrayOf(
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        }
+        mc.drawBitmap(cutoutBmp, cutCropRect, innerDst, whiteAlphaPaint)
+
+        val existingMask = selected.eraseMaskUri?.takeIf { it.isNotBlank() }?.let { resolveBitmapSync(it) }
+        if (existingMask != null && !existingMask.isRecycled) {
+            val mulPaint = android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+            ).apply {
+                xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            }
+            mc.drawBitmap(existingMask, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), mulPaint)
+        }
+
+        _eraserTargetBitmap.value = targetBmp
+        _eraserMaskBitmap.value = maskBmp
+        _eraserState.value = _eraserState.value.copy(
+            layerId = selected.id,
+            flipHorizontal = selected.flipHorizontal,
+            flipVertical = selected.flipVertical,
+            canUndo = false,
+            canRedo = false,
+            previewRevision = _eraserState.value.previewRevision + 1,
+            isBgRemoveRefinement = true,
+            bgSourceUri = sourceUri,
+            returnToTabName = ToolDrawerTab.REMOVE.name
         )
         _activeToolDrawer.value = ToolDrawerTab.ERASER
     }
@@ -4554,18 +4743,116 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelEraserWorkspace() {
+        val returnTab = runCatching { ToolDrawerTab.valueOf(_eraserState.value.returnToTabName) }
+            .getOrDefault(ToolDrawerTab.NONE)
         clearEraserSession()
         if (_activeToolDrawer.value == ToolDrawerTab.ERASER) {
-            _activeToolDrawer.value = ToolDrawerTab.NONE
+            _activeToolDrawer.value = returnTab
         }
     }
 
     fun commitEraserWorkspace() {
         onEraserStrokeEnd()
-        val layerId = _eraserState.value.layerId
+        val stateSnapshot = _eraserState.value
+        val layerId = stateSnapshot.layerId
         val mask = _eraserMaskBitmap.value
+        val returnTab = runCatching { ToolDrawerTab.valueOf(stateSnapshot.returnToTabName) }
+            .getOrDefault(ToolDrawerTab.NONE)
         if (layerId == null || mask == null || mask.isRecycled) {
             cancelEraserWorkspace()
+            return
+        }
+
+        if (stateSnapshot.isBgRemoveRefinement) {
+            val targetLayer = findLayerRecursive(_document.value.layers, layerId) as? ImageLayer
+            val bgSourceUri = stateSnapshot.bgSourceUri ?: targetLayer?.uriString
+            val sourceBmp = targetLayer?.let { resolveBitmapSync(bgSourceUri) }
+            val cutoutBmp = targetLayer?.let { resolveBitmapSync(it.uriString) }
+            if (targetLayer != null && sourceBmp != null && !sourceBmp.isRecycled) {
+                val maskSnap = mask.copy(Bitmap.Config.ARGB_8888, false)
+                val mw = maskSnap.width.toFloat()
+                val mh = maskSnap.height.toFloat()
+                val innerW = mw / EraserEngine.MASK_PAD_RATIO
+                val innerH = mh / EraserEngine.MASK_PAD_RATIO
+                val innerRect = android.graphics.Rect(
+                    ((mw - innerW) * 0.5f).roundToInt().coerceIn(0, (maskSnap.width - 1).coerceAtLeast(0)),
+                    ((mh - innerH) * 0.5f).roundToInt().coerceIn(0, (maskSnap.height - 1).coerceAtLeast(0)),
+                    ((mw + innerW) * 0.5f).roundToInt().coerceIn(1, maskSnap.width.coerceAtLeast(1)),
+                    ((mh + innerH) * 0.5f).roundToInt().coerceIn(1, maskSnap.height.coerceAtLeast(1))
+                )
+
+                val cropNorm = targetLayer.crop.normalized()
+                val outW = sourceBmp.width.coerceAtLeast(1)
+                val outH = sourceBmp.height.coerceAtLeast(1)
+                val flattened = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                val fc = Canvas(flattened)
+                val dstInPaint = android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+                ).apply {
+                    xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                }
+
+                if (cropNorm.isFull()) {
+                    fc.drawBitmap(sourceBmp, 0f, 0f, null)
+                    fc.drawBitmap(maskSnap, innerRect, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), dstInPaint)
+                } else {
+                    if (cutoutBmp != null && !cutoutBmp.isRecycled) {
+                        fc.drawBitmap(cutoutBmp, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), null)
+                    }
+                    val srcCropRect = android.graphics.Rect(
+                        (cropNorm.left * outW).roundToInt().coerceIn(0, (outW - 1).coerceAtLeast(0)),
+                        (cropNorm.top * outH).roundToInt().coerceIn(0, (outH - 1).coerceAtLeast(0)),
+                        (cropNorm.right * outW).roundToInt().coerceIn(1, outW.coerceAtLeast(1)),
+                        (cropNorm.bottom * outH).roundToInt().coerceIn(1, outH.coerceAtLeast(1))
+                    )
+                    val dstCropRectF = RectF(srcCropRect)
+                    val clearPaint = android.graphics.Paint().apply {
+                        xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                    }
+                    fc.drawRect(dstCropRectF, clearPaint)
+                    val saveId = fc.saveLayer(dstCropRectF, null)
+                    fc.drawBitmap(sourceBmp, srcCropRect, dstCropRectF, null)
+                    fc.drawBitmap(maskSnap, innerRect, dstCropRectF, dstInPaint)
+                    fc.restoreToCount(saveId)
+                }
+                maskSnap.recycle()
+
+                val baseName = targetLayer.name.ifBlank { "cutout" } + "_refined"
+                val destFile = mediaManager.createProjectMediaPngFile(_document.value.id, baseName)
+                val refinedUri = destFile.absolutePath
+
+                val map = _imageBitmaps.value.toMutableMap()
+                map[refinedUri] = flattened
+                _imageBitmaps.value = map
+
+                commitChange { current ->
+                    current.copy(
+                        layers = mapLayerRecursive(current.layers, layerId) { layer ->
+                            if (layer is ImageLayer) {
+                                layer.copy(
+                                    uriString = refinedUri,
+                                    originalWidth = flattened.width,
+                                    originalHeight = flattened.height,
+                                    eraseMaskUri = null
+                                )
+                            } else layer
+                        }
+                    )
+                }
+
+                viewModelScope.launch(Dispatchers.IO) {
+                    eraserPersistMutex.withLock {
+                        runCatching {
+                            mediaManager.writeBitmapPngToFile(flattened, destFile)
+                        }
+                    }
+                }
+            }
+
+            clearEraserSession()
+            if (_activeToolDrawer.value == ToolDrawerTab.ERASER) {
+                _activeToolDrawer.value = returnTab
+            }
             return
         }
 
@@ -4601,7 +4888,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         clearEraserSession()
         if (_activeToolDrawer.value == ToolDrawerTab.ERASER) {
-            _activeToolDrawer.value = ToolDrawerTab.NONE
+            _activeToolDrawer.value = returnTab
         }
     }
 
@@ -4627,7 +4914,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _eraserState.value = _eraserState.value.copy(
             layerId = null,
             canUndo = false,
-            canRedo = false
+            canRedo = false,
+            isBgRemoveRefinement = false,
+            bgSourceUri = null,
+            returnToTabName = ToolDrawerTab.NONE.name
         )
     }
 
@@ -5330,7 +5620,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             boxWpx: Float,
             boxHpx: Float,
             canvasWpx: Float,
-            canvasHpx: Float
+            canvasHpx: Float,
+            anchorOffsetLocalX: Float = 0f,
+            anchorOffsetLocalY: Float = 0f
         ): EditorLayer {
             val safeCanvasW = canvasWpx.coerceAtLeast(1f)
             val safeCanvasH = canvasHpx.coerceAtLeast(1f)
@@ -5338,28 +5630,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val oldDispH = (boxHpx * layer.scale * layer.stretchY).coerceAtLeast(8f)
 
             var nextStretchX = layer.stretchX
-            var dDispW = 0f
             if (signX != 0f) {
                 val desiredNewW = (oldDispW + screenLocalDeltaX * signX).coerceAtLeast(12f)
-                val targetStretchX = (layer.stretchX * (desiredNewW / oldDispW)).coerceIn(0.15f, 8f)
-                val actualNewW = boxWpx * layer.scale * targetStretchX
-                dDispW = actualNewW - oldDispW
-                nextStretchX = targetStretchX
+                nextStretchX = (layer.stretchX * (desiredNewW / oldDispW)).coerceIn(0.15f, 8f)
             }
 
             var nextStretchY = layer.stretchY
-            var dDispH = 0f
             if (signY != 0f) {
                 val desiredNewH = (oldDispH + screenLocalDeltaY * signY).coerceAtLeast(12f)
-                val targetStretchY = (layer.stretchY * (desiredNewH / oldDispH)).coerceIn(0.15f, 8f)
-                val actualNewH = boxHpx * layer.scale * targetStretchY
-                dDispH = actualNewH - oldDispH
-                nextStretchY = targetStretchY
+                nextStretchY = (layer.stretchY * (desiredNewH / oldDispH)).coerceIn(0.15f, 8f)
             }
 
-            // Local center shift so opposite edge remains completely stationary
-            val shiftLocalX = signX * (dDispW * 0.5f)
-            val shiftLocalY = signY * (dDispH * 0.5f)
+            // Pin the opposite edge/corner relative to graphicsLayer center (accounts for offset crops/drawings)
+            val oppLocalX = anchorOffsetLocalX - signX * (boxWpx * 0.5f)
+            val oppLocalY = anchorOffsetLocalY - signY * (boxHpx * 0.5f)
+            val shiftLocalX = if (signX != 0f) -oppLocalX * layer.scale * (nextStretchX - layer.stretchX) else 0f
+            val shiftLocalY = if (signY != 0f) -oppLocalY * layer.scale * (nextStretchY - layer.stretchY) else 0f
             val rad = Math.toRadians(layer.rotationDeg.toDouble())
             val dxCanvasPx = (shiftLocalX * cos(rad) - shiftLocalY * sin(rad)).toFloat()
             val dyCanvasPx = (shiftLocalX * sin(rad) + shiftLocalY * cos(rad)).toFloat()

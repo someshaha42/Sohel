@@ -83,12 +83,22 @@ class SettingsRepository(private val context: Context) {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
+        val storedEmojiFontId = prefs[Keys.APP_EMOJI_FONT_ID]
+        val resolvedAppEmojiFontId = if (
+            storedEmojiFontId.isNullOrBlank() ||
+            storedEmojiFontId == "bundled:iOS 26.4 EMOJIS.ttf"
+        ) {
+            FontRepository.DEFAULT_APP_EMOJI_FONT_ID
+        } else {
+            storedEmojiFontId
+        }
+
         AppSettings(
             isDarkTheme = prefs[Keys.DARK_THEME] ?: true,
             keepLocalMediaCopy = prefs[Keys.KEEP_LOCAL_MEDIA_COPY] ?: true,
             unlimitedLayers = prefs[Keys.UNLIMITED_LAYERS] ?: true,
             emojiSourceMode = mode,
-            appEmojiFontId = prefs[Keys.APP_EMOJI_FONT_ID] ?: FontRepository.DEFAULT_APP_EMOJI_FONT_ID,
+            appEmojiFontId = resolvedAppEmojiFontId,
             exportFormat = expFormat,
             exportResolutionPreset = expPreset,
             exportCustomWidth = (prefs[Keys.EXPORT_CUSTOM_WIDTH] ?: 1080).coerceIn(64, 8192),

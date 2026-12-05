@@ -25,9 +25,9 @@ class FontRepository(
     private val emojiClassifierMarkerFile = File(importedDir, "emoji_classifier_v2.flag")
 
     companion object {
-        const val DEFAULT_APP_EMOJI_FONT_ID = "bundled:iOS 26.4 EMOJIS.ttf"
-        const val DEFAULT_APP_EMOJI_FILE_NAME = "iOS 26.4 EMOJIS.ttf"
-        const val DEFAULT_APP_EMOJI_DISPLAY_NAME = "iOS 26.4 EMOJIS"
+        const val DEFAULT_APP_EMOJI_FONT_ID = "bundled:NotoColorEmoji.ttf"
+        const val DEFAULT_APP_EMOJI_FILE_NAME = "NotoColorEmoji.ttf"
+        const val DEFAULT_APP_EMOJI_DISPLAY_NAME = "NotoColorEmoji"
         @Volatile
         private var inMemoryBundledCache: List<FontMetadata>? = null
     }

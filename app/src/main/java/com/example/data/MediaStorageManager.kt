@@ -230,7 +230,8 @@ class MediaStorageManager(private val context: Context) {
         viewportAspectRatio: Float = document.canvas.ratioFloat,
         targetLongEdge: Int = 5120,
         inMemoryBitmaps: Map<String, Bitmap> = emptyMap(),
-        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC
+        cropMode: ExportCropMode = ExportCropMode.AUTOMATIC,
+        customWorldBounds: WorldRect? = null
     ): Bitmap = exportEngine.renderAutoCroppedToBitmap(
         document = document,
         fontRenderEngine = fontRenderEngine,
@@ -238,7 +239,8 @@ class MediaStorageManager(private val context: Context) {
         targetLongEdge = targetLongEdge,
         inMemoryBitmaps = inMemoryBitmaps,
         opaqueWhiteBackground = false,
-        cropMode = cropMode
+        cropMode = cropMode,
+        customWorldBounds = customWorldBounds
     )
 
     suspend fun renderExportPreview(

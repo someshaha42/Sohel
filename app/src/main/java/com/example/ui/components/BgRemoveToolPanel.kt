@@ -21,9 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -76,7 +76,7 @@ fun BgRemoveToolPanel(
     onSelectModel: (String) -> Unit,
     onCycleNormalization: (String) -> Unit,
     onDeleteModel: (String) -> Unit,
-    onClose: () -> Unit,
+    onOpenEraserClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val style = StudioStyleTheme.colors
@@ -176,15 +176,21 @@ fun BgRemoveToolPanel(
             }
 
             IconButton(
-                onClick = onClose,
+                onClick = onOpenEraserClick,
+                enabled = hasSelectedImage && !isRemoving && !isImporting,
                 modifier = Modifier
                     .size(48.dp)
-                    .testTag("bg_remove_close_button")
+                    .neumorphicRaised(cornerRadius = 14.dp)
+                    .testTag("bg_remove_eraser_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close Background Remove Options",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    imageVector = Icons.Rounded.AutoFixOff,
+                    contentDescription = "Eraser",
+                    tint = if (hasSelectedImage && !isRemoving && !isImporting) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    }
                 )
             }
         }

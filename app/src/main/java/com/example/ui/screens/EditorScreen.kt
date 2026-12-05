@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.AutoFixOff
@@ -98,6 +102,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -109,8 +114,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -128,20 +135,34 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.compat.rememberDeviceEnvironment
 import com.example.data.SavedMediaItem
 import com.example.draw.DrawPopupPanel
+import com.example.fonts.FontClassification
+import com.example.fonts.FontRenderEngine
+import com.example.model.EmojiSourceMode
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
 import com.example.model.TextAlignOption
@@ -172,6 +193,7 @@ import com.example.ui.components.PendingPhotoCropOverlay
 import com.example.ui.components.PositionToolPanel
 import com.example.ui.components.RotateTransformPanel
 import com.example.ui.components.SpacingToolPanel
+import com.example.ui.components.StretchToolPanel
 import com.example.ui.components.TextureToolPanel
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
@@ -416,8 +438,8 @@ fun EditorScreen(
                     (document.selectedLayerId == null && (draftText.isNotBlank() || activeToolDrawer == ToolDrawerTab.FONT))
                 val isPhotoSelected = selectedLayer is ImageLayer || isGroupPhotoMode
                 val visibleBottomToolCount = when {
-                    isInTextMode -> listOf("dock_font", "dock_color", "dock_format", "dock_outline", "dock_spacing", "dock_texture")
-                    isPhotoSelected -> listOf("dock_color", "dock_adjust", "dock_texture", "dock_outline", "dock_draw")
+                    isInTextMode -> listOf("dock_font", "dock_color", "dock_format", "dock_outline", "dock_spacing", "dock_texture", "dock_stretch")
+                    isPhotoSelected -> listOf("dock_color", "dock_adjust", "dock_texture", "dock_outline", "dock_stretch", "dock_draw")
                     selectedLayer is GroupLayer -> emptyList()
                     else -> listOf("dock_photo", "dock_text_plus", "dock_draw")
                 }.count { it !in settings.hiddenTabIds }
@@ -657,6 +679,7 @@ fun EditorScreen(
                                 fontRenderEngine = viewModel.fontRenderEngine,
                                 isZoomMode = isZoomMode,
                                 isCropMode = activeToolDrawer == ToolDrawerTab.CROP,
+                                isStretchMode = activeToolDrawer == ToolDrawerTab.STRETCH,
                                 isEditingFillMedia = isEditingFillMedia,
                                 isCreatorViewActive = isCreatorViewActive,
                                 creatorViewMaskColorArgb = settings.creatorViewColorArgb,
@@ -681,8 +704,8 @@ fun EditorScreen(
                                 onTransformLayer = { id, dx, dy, sc, rot, sx, sy ->
                                     viewModel.transformLayerTransient(id, dx, dy, sc, rot, sx, sy)
                                 },
-                                onAnchoredStretch = { id, sx, sy, sdx, sdy, bw, bh, cw, ch ->
-                                    viewModel.transformLayerAnchoredStretch(id, sx, sy, sdx, sdy, bw, bh, cw, ch)
+                                onAnchoredStretch = { id, sx, sy, sdx, sdy, bw, bh, cw, ch, aox, aoy ->
+                                    viewModel.transformLayerAnchoredStretch(id, sx, sy, sdx, sdy, bw, bh, cw, ch, aox, aoy)
                                 },
                                 onTextWidthReflow = { id, signX, sdx, bw, cw, ch ->
                                     viewModel.updateSelectedTextWrapWidthTransient(id, signX, sdx, bw, cw, ch)
@@ -740,38 +763,16 @@ fun EditorScreen(
 
                         if (activeToolDrawer == ToolDrawerTab.FONT) {
                             val floatingShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-                            val closeThresholdPx = with(density) { 14.dp.toPx() }
                             val floatingFontHeight = (availH * 0.42f)
                                 .coerceIn(230.dp, 330.dp)
                                 .coerceAtMost((availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(180.dp))
-                            var fontDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
 
-                            Surface(
+                            CollapsibleBottomDrawerSurface(
+                                drawerKey = activeToolDrawer,
+                                expandedHeight = floatingFontHeight,
                                 shape = floatingShape,
-                                color = Color.Transparent,
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(floatingFontHeight)
-                                    .offset { IntOffset(0, fontDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                                    .glassSurface(shape = floatingShape, strong = true)
-                                    .pointerInput(Unit) { detectTapGestures { } }
-                                    .testTag("tool_drawer_container")
+                                modifier = Modifier.align(Alignment.BottomCenter)
                             ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                DrawerDragCloseHandle(
-                                    onDragDeltaY = { dy ->
-                                        fontDrawerDragOffsetY = (fontDrawerDragOffsetY + dy).coerceAtLeast(0f)
-                                    },
-                                    onDragFinish = {
-                                        if (fontDrawerDragOffsetY >= closeThresholdPx) {
-                                            viewModel.closeToolDrawer()
-                                        }
-                                        fontDrawerDragOffsetY = 0f
-                                    }
-                                )
                                 FontBrowserToolPanel(
                                     selectedTextLayer = selectedTextLayer,
                                     draftStyle = draftTextStyle,
@@ -802,39 +803,18 @@ fun EditorScreen(
                                 )
                             }
                         }
-                    }
 
-                    if (activeToolDrawer == ToolDrawerTab.REMOVE) {
-                        val removeShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-                        val closeThresholdPx = with(density) { 14.dp.toPx() }
-                        var removeDrawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
-                        Surface(
-                            shape = removeShape,
-                            color = Color.Transparent,
-                            tonalElevation = 0.dp,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .imePadding()
-                                .navigationBarsPadding()
-                                .height(dockedPanelHeight)
-                                .offset { IntOffset(0, removeDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                                .glassSurface(shape = removeShape, strong = true)
-                                .pointerInput(Unit) { detectTapGestures { } }
-                                .testTag("tool_drawer_container")
-                        ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                DrawerDragCloseHandle(
-                                    onDragDeltaY = { dy ->
-                                        removeDrawerDragOffsetY = (removeDrawerDragOffsetY + dy).coerceAtLeast(0f)
-                                    },
-                                    onDragFinish = {
-                                        if (removeDrawerDragOffsetY >= closeThresholdPx) {
-                                            viewModel.closeToolDrawer()
-                                        }
-                                        removeDrawerDragOffsetY = 0f
-                                    }
-                                )
+                        if (activeToolDrawer == ToolDrawerTab.REMOVE) {
+                            val removeShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                            CollapsibleBottomDrawerSurface(
+                                drawerKey = activeToolDrawer,
+                                expandedHeight = dockedPanelHeight,
+                                shape = removeShape,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .imePadding()
+                                    .navigationBarsPadding()
+                            ) {
                                 BgRemoveToolPanel(
                                     models = bgModels,
                                     selectedModelId = selectedBgModelId,
@@ -851,57 +831,36 @@ fun EditorScreen(
                                     onSelectModel = { viewModel.selectBgRemovalModel(it) },
                                     onCycleNormalization = { viewModel.cycleBgModelNormalization(it) },
                                     onDeleteModel = { viewModel.deleteImportedBgModel(it) },
-                                    onClose = { viewModel.closeToolDrawer() },
+                                    onOpenEraserClick = { viewModel.openBgRemoveEraserWorkspace(density = density.density) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
                                 )
                             }
                         }
-                    }
 
-                    // Docked Tool Option Panel floating at the bottom edge of the middle canvas Box
-                    if (activeToolDrawer != ToolDrawerTab.NONE &&
-                        activeToolDrawer != ToolDrawerTab.TEXT &&
-                        activeToolDrawer != ToolDrawerTab.FONT &&
-                        activeToolDrawer != ToolDrawerTab.THREE_D &&
-                        activeToolDrawer != ToolDrawerTab.LINE_SPACING &&
-                        activeToolDrawer != ToolDrawerTab.REMOVE &&
-                        activeToolDrawer != ToolDrawerTab.DRAW &&
-                        activeToolDrawer != ToolDrawerTab.ERASER
-                    ) {
+                        // Docked Tool Option Panel floating at the bottom edge of the middle canvas Box
+                        if (activeToolDrawer != ToolDrawerTab.NONE &&
+                            activeToolDrawer != ToolDrawerTab.TEXT &&
+                            activeToolDrawer != ToolDrawerTab.FONT &&
+                            activeToolDrawer != ToolDrawerTab.THREE_D &&
+                            activeToolDrawer != ToolDrawerTab.LINE_SPACING &&
+                            activeToolDrawer != ToolDrawerTab.REMOVE &&
+                            activeToolDrawer != ToolDrawerTab.DRAW &&
+                            activeToolDrawer != ToolDrawerTab.ERASER
+                        ) {
                             val dockedShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-                            val closeThresholdPx = with(density) { 14.dp.toPx() }
-                            var drawerDragOffsetY by remember(activeToolDrawer) { mutableFloatStateOf(0f) }
-                            Surface(
+                            CollapsibleBottomDrawerSurface(
+                                drawerKey = activeToolDrawer,
+                                expandedHeight = dockedPanelHeight,
                                 shape = dockedShape,
-                                color = Color.Transparent,
-                                tonalElevation = 0.dp,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
                                     .then(
                                         if (isTopTabDrawerOpen) Modifier.imePadding().navigationBarsPadding()
                                         else Modifier
                                     )
-                                    .height(dockedPanelHeight)
-                                    .offset { IntOffset(0, drawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                                    .glassSurface(shape = dockedShape, strong = true)
-                                    .pointerInput(Unit) { detectTapGestures { } }
-                                    .testTag("tool_drawer_container")
                             ) {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    DrawerDragCloseHandle(
-                                        onDragDeltaY = { dy ->
-                                            drawerDragOffsetY = (drawerDragOffsetY + dy).coerceAtLeast(0f)
-                                        },
-                                        onDragFinish = {
-                                            if (drawerDragOffsetY >= closeThresholdPx) {
-                                                viewModel.closeToolDrawer()
-                                            }
-                                            drawerDragOffsetY = 0f
-                                        }
-                                    )
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1077,6 +1036,18 @@ fun EditorScreen(
                                                 onEndTransaction = { viewModel.endTransformTransaction() }
                                             )
                                         }
+                                        ToolDrawerTab.STRETCH -> {
+                                            StretchToolPanel(
+                                                selectedLayer = selectedLayer,
+                                                stretchLocked = transformLocks.stretchLocked,
+                                                onSetStretchTransient = { sx, sy ->
+                                                    viewModel.updateSelectedLayerStretchTransient(sx, sy)
+                                                },
+                                                onEndTransaction = { viewModel.endTransformTransaction() },
+                                                onReset = { viewModel.resetSelectedLayerStretch() },
+                                                onDone = { viewModel.closeToolDrawer() }
+                                            )
+                                        }
                                         ToolDrawerTab.LINE_SPACING,
                                         ToolDrawerTab.THREE_D,
                                         ToolDrawerTab.REMOVE,
@@ -1086,7 +1057,6 @@ fun EditorScreen(
                                     }
                                 }
                             }
-                        }
                         }
 
                         // Single-tap outside scrim while Layer Mode is open: bounded strictly inside Canvas Slot 2
@@ -1215,6 +1185,14 @@ fun EditorScreen(
                                         selected = activeToolDrawer == ToolDrawerTab.TEXTURE,
                                         tag = "bottom_tool_texture",
                                         onClick = { viewModel.openToolDrawer(ToolDrawerTab.TEXTURE) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_stretch",
+                                        icon = Icons.Rounded.AspectRatio,
+                                        label = "Stretch",
+                                        selected = activeToolDrawer == ToolDrawerTab.STRETCH,
+                                        tag = "bottom_tool_stretch",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.STRETCH) }
                                     )
                                 )
                                 isPhotoSelected -> listOf(
@@ -1252,6 +1230,14 @@ fun EditorScreen(
                                         selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
                                         tag = "bottom_tool_outline",
                                         onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_stretch",
+                                        icon = Icons.Rounded.AspectRatio,
+                                        label = "Stretch",
+                                        selected = activeToolDrawer == ToolDrawerTab.STRETCH,
+                                        tag = "bottom_tool_stretch",
+                                        onClick = { viewModel.openToolDrawer(ToolDrawerTab.STRETCH) }
                                     ),
                                     DockToolSpec(
                                         id = "dock_draw",
@@ -1590,7 +1576,9 @@ fun EditorScreen(
                 cropSessionState = exportCropSession,
                 exportFeedback = exportFeedback,
                 onCancel = { viewModel.cancelSaveCropMode() },
-                onSaveCropped = { cropRect -> viewModel.commitCropAndExportPng(cropRect) }
+                onSaveCropped = { cropRect -> viewModel.commitCropAndExportPng(cropRect, shareImmediately = false) },
+                onPreviewCropped = { cropRect -> viewModel.renderPreSaveCropPreview(cropRect) },
+                onShareCropped = { cropRect -> viewModel.commitCropAndExportPng(cropRect, shareImmediately = true) }
             )
         }
 
@@ -1656,10 +1644,15 @@ fun EditorScreen(
 
         if (isInlineTextEditing) {
             val activeText = selectedTextLayer?.text ?: draftText
-            val activeAlign = selectedTextLayer?.align ?: draftTextStyle.align
+            val activeStyle = selectedTextLayer ?: draftTextStyle
+            val activeAlign = activeStyle.align
             val initialSnapshot = remember(selectedTextLayer?.id) { activeText to activeAlign }
             FullScreenTextInputOverlay(
                 text = activeText,
+                textStyleLayer = activeStyle,
+                emojiSourceMode = document.emojiSourceMode,
+                appEmojiFontId = document.appEmojiFontId,
+                fontRenderEngine = viewModel.fontRenderEngine,
                 align = activeAlign,
                 focusRequester = focusRequester,
                 onTextChange = { viewModel.updateSelectedTextTransient(it) },
@@ -1713,6 +1706,91 @@ fun EditorScreen(
 }
 
 
+
+@Composable
+private fun CollapsibleBottomDrawerSurface(
+    drawerKey: Any,
+    expandedHeight: Dp,
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val density = LocalDensity.current
+    val peekHeight = 34.dp
+    val expandedPx = with(density) { expandedHeight.toPx() }.coerceAtLeast(1f)
+    val peekPx = with(density) { peekHeight.toPx() }.coerceAtMost(expandedPx)
+    val maxCollapseOffsetPx = (expandedPx - peekPx).coerceAtLeast(0f)
+    val dragThresholdPx = with(density) { 18.dp.toPx() }
+
+    var isCollapsed by remember(drawerKey) { mutableStateOf(false) }
+    var isDragging by remember(drawerKey) { mutableStateOf(false) }
+    var activeDragOffsetPx by remember(drawerKey) { mutableFloatStateOf(0f) }
+
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = if (isCollapsed) maxCollapseOffsetPx else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "drawerCollapseOffset"
+    )
+    val collapseOffsetPx = (if (isDragging) activeDragOffsetPx else animatedOffsetPx)
+        .coerceIn(0f, maxCollapseOffsetPx)
+    val currentHeightDp = with(density) {
+        (expandedPx - collapseOffsetPx).coerceIn(peekPx, expandedPx).toDp()
+    }
+
+    Surface(
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(currentHeightDp)
+            .clipToBounds()
+            .glassSurface(shape = shape, strong = true)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .testTag("tool_drawer_container")
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                    .height(expandedHeight)
+            ) {
+                DrawerDragCloseHandle(
+                    onDragDeltaY = { dy ->
+                        if (!isDragging) {
+                            isDragging = true
+                            activeDragOffsetPx = if (isCollapsed) maxCollapseOffsetPx else 0f
+                        }
+                        activeDragOffsetPx = (activeDragOffsetPx + dy).coerceIn(0f, maxCollapseOffsetPx)
+                    },
+                    onDragFinish = { totalDy ->
+                        isDragging = false
+                        isCollapsed = when {
+                            totalDy >= dragThresholdPx -> true
+                            totalDy <= -dragThresholdPx -> false
+                            else -> activeDragOffsetPx > maxCollapseOffsetPx * 0.5f
+                        }
+                    },
+                    onTap = {
+                        isCollapsed = !isCollapsed
+                    }
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun FloatingCanvasCornerButton(
@@ -2223,6 +2301,10 @@ private fun BottomToolItem(
 @Composable
 private fun FullScreenTextInputOverlay(
     text: String,
+    textStyleLayer: TextLayer,
+    emojiSourceMode: EmojiSourceMode,
+    appEmojiFontId: String?,
+    fontRenderEngine: FontRenderEngine,
     align: TextAlignOption,
     focusRequester: FocusRequester,
     onTextChange: (String) -> Unit,
@@ -2255,6 +2337,108 @@ private fun FullScreenTextInputOverlay(
         onConfirm()
     }
 
+    val mainTypeface by produceState(
+        initialValue = fontRenderEngine.getCachedTypefaceOrNull(textStyleLayer.fontId),
+        key1 = textStyleLayer.fontId,
+        key2 = fontRenderEngine
+    ) {
+        value = fontRenderEngine.getCachedTypefaceOrNull(textStyleLayer.fontId)
+            ?: fontRenderEngine.loadTypefaceAsync(textStyleLayer.fontId)
+    }
+    val mainFontFamily = remember(mainTypeface) {
+        mainTypeface?.let { FontFamily(it) } ?: FontFamily.Default
+    }
+
+    val resolvedAppEmojiId = if (emojiSourceMode == EmojiSourceMode.APPLICATION) {
+        appEmojiFontId?.takeIf { it.isNotBlank() }
+    } else null
+
+    val emojiTypeface by produceState(
+        initialValue = resolvedAppEmojiId?.let { fontRenderEngine.getCachedTypefaceOrNull(it) },
+        key1 = resolvedAppEmojiId,
+        key2 = fontRenderEngine
+    ) {
+        value = resolvedAppEmojiId?.let { id ->
+            fontRenderEngine.getCachedTypefaceOrNull(id) ?: fontRenderEngine.loadTypefaceAsync(id)
+        }
+    }
+    val emojiFontFamily = remember(emojiSourceMode, emojiTypeface) {
+        if (emojiSourceMode == EmojiSourceMode.APPLICATION) {
+            emojiTypeface?.let { FontFamily(it) } ?: FontFamily.Default
+        } else {
+            FontFamily.Default
+        }
+    }
+
+    val fontMeta = remember(textStyleLayer.fontId, fontRenderEngine) {
+        fontRenderEngine.getMetadata(textStyleLayer.fontId)
+    }
+    val isPureColorEmojiFont = fontMeta?.classification == FontClassification.COLOR_EMOJI
+    val rawLayerColor = remember(textStyleLayer.colorArgb, isPureColorEmojiFont) {
+        if (isPureColorEmojiFont) {
+            Color.White
+        } else {
+            Color(textStyleLayer.colorArgb.toInt()).copy(alpha = 1f)
+        }
+    }
+    val textShadow = remember(rawLayerColor, isPureColorEmojiFont) {
+        if (!isPureColorEmojiFont && rawLayerColor.luminance() < 0.16f) {
+            Shadow(
+                color = Color.White.copy(alpha = 0.65f),
+                offset = Offset.Zero,
+                blurRadius = 10f
+            )
+        } else null
+    }
+    val textDecoration = remember(textStyleLayer.isUnderline, textStyleLayer.isStrikethrough) {
+        val parts = buildList {
+            if (textStyleLayer.isUnderline) add(TextDecoration.Underline)
+            if (textStyleLayer.isStrikethrough) add(TextDecoration.LineThrough)
+        }
+        if (parts.isEmpty()) TextDecoration.None else TextDecoration.combine(parts)
+    }
+    val previewLetterSpacing = remember(textStyleLayer.effectiveLetterSpacing) {
+        val clamped = textStyleLayer.effectiveLetterSpacing.coerceIn(-0.08f, 3.0f)
+        if (clamped == 0f) TextUnit.Unspecified else clamped.em
+    }
+    val visualTransformation = remember(
+        emojiFontFamily,
+        emojiSourceMode,
+        resolvedAppEmojiId,
+        textStyleLayer.fontId
+    ) {
+        VisualTransformation { annotated ->
+            val raw = annotated.text
+            if (raw.isEmpty()) {
+                return@VisualTransformation TransformedText(annotated, OffsetMapping.Identity)
+            }
+            val segments = FontRenderEngine.segmentEmojiRuns(raw)
+            val styled = buildAnnotatedString {
+                append(raw)
+                for (seg in segments) {
+                    if (!seg.isEmoji) continue
+                    if (emojiSourceMode == EmojiSourceMode.APPLICATION && resolvedAppEmojiId == textStyleLayer.fontId) {
+                        addStyle(
+                            style = SpanStyle(color = Color.White),
+                            start = seg.start,
+                            end = seg.end
+                        )
+                    } else {
+                        addStyle(
+                            style = SpanStyle(
+                                fontFamily = emojiFontFamily,
+                                color = Color.White
+                            ),
+                            start = seg.start,
+                            end = seg.end
+                        )
+                    }
+                }
+            }
+            TransformedText(styled, OffsetMapping.Identity)
+        }
+    }
+
     val composeTextAlign = when (align) {
         TextAlignOption.LEFT -> TextAlign.Start
         TextAlignOption.CENTER -> TextAlign.Center
@@ -2270,6 +2454,8 @@ private fun FullScreenTextInputOverlay(
         TextAlignOption.CENTER -> Alignment.Center
         TextAlignOption.RIGHT -> Alignment.CenterEnd
     }
+    val effectiveWeight = if (textStyleLayer.isBold) FontWeight.Bold else FontWeight.Normal
+    val effectiveStyle = if (textStyleLayer.isItalic) FontStyle.Italic else FontStyle.Normal
 
     Column(
         modifier = Modifier
@@ -2363,10 +2549,16 @@ private fun FullScreenTextInputOverlay(
                         onTextChange(next.text)
                     }
                 },
+                visualTransformation = visualTransformation,
                 textStyle = TextStyle(
-                    color = Color.White,
+                    color = rawLayerColor,
                     fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontFamily = mainFontFamily,
+                    fontWeight = effectiveWeight,
+                    fontStyle = effectiveStyle,
+                    textDecoration = textDecoration,
+                    letterSpacing = previewLetterSpacing,
+                    shadow = textShadow,
                     textAlign = composeTextAlign
                 ),
                 cursorBrush = SolidColor(Color.White),
@@ -2384,7 +2576,9 @@ private fun FullScreenTextInputOverlay(
                                 text = "Type text...",
                                 color = Color.White.copy(alpha = 0.42f),
                                 fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontFamily = mainFontFamily,
+                                fontWeight = effectiveWeight,
+                                fontStyle = effectiveStyle,
                                 textAlign = composeTextAlign,
                                 modifier = Modifier.fillMaxWidth()
                             )

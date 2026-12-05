@@ -29,12 +29,14 @@ import kotlin.math.abs
 @Composable
 fun DrawerDragCloseHandle(
     onDragDeltaY: (Float) -> Unit,
-    onDragFinish: () -> Unit,
+    onDragFinish: (Float) -> Unit,
+    onTap: () -> Unit = {},
     pillColor: Color = StudioStyleTheme.colors.glassBorderHighlight,
     modifier: Modifier = Modifier
 ) {
     val liveOnDragDeltaY by rememberUpdatedState(onDragDeltaY)
     val liveOnDragFinish by rememberUpdatedState(onDragFinish)
+    val liveOnTap by rememberUpdatedState(onTap)
     var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     Box(
@@ -74,7 +76,11 @@ fun DrawerDragCloseHandle(
                             }
                         }
                     } finally {
-                        liveOnDragFinish()
+                        if (!pastSlop) {
+                            liveOnTap()
+                        } else {
+                            liveOnDragFinish(lastRootY - startRootY)
+                        }
                     }
                 }
             }

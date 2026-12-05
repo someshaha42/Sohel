@@ -1,16 +1,20 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,10 +35,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +52,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,12 +92,36 @@ fun ExportCropOverlay(
     cropSessionState: ExportCropSessionState,
     exportFeedback: ExportFeedbackState,
     onCancel: () -> Unit,
-    onSaveCropped: (ImageCropRect) -> Unit
+    onSaveCropped: (ImageCropRect) -> Unit,
+    onPreviewCropped: suspend (ImageCropRect) -> Bitmap? = { null },
+    onShareCropped: (ImageCropRect) -> Unit = onSaveCropped
 ) {
     val isExporting = exportFeedback is ExportFeedbackState.Exporting
     BackHandler {
         if (!isExporting) {
             onCancel()
+        }
+    }
+
+    var isPreviewOpen by remember { mutableStateOf(false) }
+    var previewCropRect by remember { mutableStateOf<ImageCropRect?>(null) }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isPreviewLoading by remember { mutableStateOf(false) }
+    var previewRequestToken by remember { mutableStateOf(0) }
+
+    LaunchedEffect(isPreviewOpen, previewRequestToken) {
+        val targetRect = previewCropRect
+        if (!isPreviewOpen || targetRect == null) {
+            previewBitmap = null
+            isPreviewLoading = false
+            return@LaunchedEffect
+        }
+        isPreviewLoading = true
+        previewBitmap = null
+        val rendered = onPreviewCropped(targetRect)
+        if (isPreviewOpen) {
+            previewBitmap = rendered
+            isPreviewLoading = false
         }
     }
 
@@ -100,14 +132,15 @@ fun ExportCropOverlay(
             .fillMaxSize()
             .testTag("export_crop_overlay")
     ) {
-        StudioAtmosphericBackground {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                when (cropSessionState) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            StudioAtmosphericBackground {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    when (cropSessionState) {
                     ExportCropSessionState.Idle -> Unit
                     ExportCropSessionState.Preparing -> {
                         Box(
@@ -217,9 +250,6 @@ fun ExportCropOverlay(
                                 .coerceIn(origTop + 0.005f, 5f)
                             return ImageCropRect(origLeft, origTop, origRight, origBottom)
                         }
-
-                        val finalCropRect = computeFinalCropRect()
-                        val (outW, outH) = session.computeOutputDimensions(finalCropRect)
 
                         // Interactive Direct-Manipulation Crop Box (identical UX to PendingPhotoCropOverlay)
                         BoxWithConstraints(
@@ -482,7 +512,7 @@ fun ExportCropOverlay(
                             )
                         }
 
-                        // Bottom bar: Cancel (left), Title + Object-matched dimensions (center), Save (right)
+                        // Bottom bar: Cancel (left), View pre-save preview (center), Save (right)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -498,27 +528,29 @@ fun ExportCropOverlay(
                                 enabled = !isExporting,
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("export_crop_cancel_button")
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Cancel", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Cancel", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
 
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "Crop & Save",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "${outW} × ${outH} px",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    modifier = Modifier.testTag("export_crop_dimensions_text")
-                                )
+                            OutlinedButton(
+                                onClick = {
+                                    previewCropRect = computeFinalCropRect()
+                                    isPreviewOpen = true
+                                    previewRequestToken += 1
+                                },
+                                enabled = !isExporting,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("export_crop_view_button")
+                            ) {
+                                Icon(Icons.Rounded.Visibility, contentDescription = "View", modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("View", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
 
                             Button(
@@ -529,7 +561,7 @@ fun ExportCropOverlay(
                                     containerColor = MinimalistRoyalBlue,
                                     contentColor = Color.White
                                 ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("export_crop_save_button")
                             ) {
                                 if (isExporting) {
@@ -541,13 +573,192 @@ fun ExportCropOverlay(
                                 } else {
                                     Icon(Icons.Rounded.Save, contentDescription = "Save", modifier = Modifier.size(18.dp))
                                 }
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isExporting) "Saving..." else "Save", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (isExporting) "Saving..." else "Save", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }
                 }
             }
+        }
+
+            if (isPreviewOpen && previewCropRect != null && cropSessionState is ExportCropSessionState.Ready) {
+                val activeRect = previewCropRect!!
+                ExportCropPreviewOverlay(
+                    previewBitmap = previewBitmap,
+                    isLoading = isPreviewLoading,
+                    isExporting = isExporting,
+                    onBack = {
+                        if (!isExporting) {
+                            isPreviewOpen = false
+                            previewBitmap = null
+                        }
+                    },
+                    onShare = {
+                        if (!isExporting) {
+                            onShareCropped(activeRect)
+                        }
+                    },
+                    onSave = {
+                        if (!isExporting) {
+                            onSaveCropped(activeRect)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportCropPreviewOverlay(
+    previewBitmap: Bitmap?,
+    isLoading: Boolean,
+    isExporting: Boolean,
+    onBack: () -> Unit,
+    onShare: () -> Unit,
+    onSave: () -> Unit
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+
+    BackHandler(enabled = !isExporting, onBack = onBack)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0E1E))
+            .testTag("export_crop_preview_overlay")
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(previewBitmap) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 12f)
+                        scale = nextScale
+                        if (nextScale <= 1.02f) {
+                            scale = 1f
+                            offsetX = 0f
+                            offsetY = 0f
+                        } else {
+                            val maxPanX = (size.width * (nextScale - 1f)) * 0.55f
+                            val maxPanY = (size.height * (nextScale - 1f)) * 0.55f
+                            offsetX = (offsetX + pan.x).coerceIn(-maxPanX, maxPanX)
+                            offsetY = (offsetY + pan.y).coerceIn(-maxPanY, maxPanY)
+                        }
+                    }
+                }
+                .pointerInput(previewBitmap) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.25f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.5f
+                            }
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(color = MinimalistRoyalBlue)
+            } else if (previewBitmap != null && !previewBitmap.isRecycled) {
+                val imageBmp = remember(previewBitmap) { previewBitmap.asImageBitmap() }
+                Image(
+                    bitmap = imageBmp,
+                    contentDescription = "Export Preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offsetX
+                            translationY = offsetY
+                        }
+                        .testTag("export_crop_preview_image")
+                )
+            }
+        }
+
+        // Top-left transparent Back arrow button
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(top = 8.dp, start = 8.dp)
+                .size(48.dp)
+                .clickable(enabled = !isExporting, onClick = onBack)
+                .testTag("export_crop_preview_back_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                tint = Color.White,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+
+        // Top-right transparent Share button (saves cropped PNG directly & opens system Share sheet)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 8.dp, end = 8.dp)
+                .size(48.dp)
+                .clickable(enabled = !isExporting, onClick = onShare)
+                .testTag("export_crop_preview_share_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isExporting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = "Share",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        // Bottom-center Save pill button
+        Button(
+            onClick = onSave,
+            enabled = !isExporting,
+            shape = RoundedCornerShape(999.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MinimalistRoyalBlue,
+                contentColor = Color.White
+            ),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 18.dp)
+                .testTag("export_crop_preview_save_button")
+        ) {
+            if (isExporting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            } else {
+                Icon(Icons.Rounded.Save, contentDescription = "Save", modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(if (isExporting) "Saving..." else "Save", fontWeight = FontWeight.Bold)
         }
     }
 }
