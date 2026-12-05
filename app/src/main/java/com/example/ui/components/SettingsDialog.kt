@@ -82,7 +82,7 @@ fun SettingsDialog(
             ) {
                 SettingsToggleRow(
                     icon = Icons.Rounded.SaveAlt,
-                    iconTint = StudioAzure,
+                    iconTint = style.ink,
                     title = "Keep Local Copy of Media",
                     subtitle = "Save a duplicate copy inside the app so your project stays safe even if you delete the original file from your gallery.",
                     checked = settings.keepLocalMediaCopy,
@@ -92,7 +92,7 @@ fun SettingsDialog(
 
                 SettingsToggleRow(
                     icon = Icons.Rounded.Layers,
-                    iconTint = StudioTeal,
+                    iconTint = style.ink,
                     title = "Unlimited Layers",
                     subtitle = "Add unlimited photo and text layers.",
                     checked = settings.unlimitedLayers,
@@ -102,7 +102,7 @@ fun SettingsDialog(
 
                 SettingsToggleRow(
                     icon = Icons.Rounded.DarkMode,
-                    iconTint = StudioAmber,
+                    iconTint = style.ink,
                     title = "Dark Mode",
                     subtitle = if (settings.isDarkTheme) "Dark Studio (Default)" else "White Studio",
                     checked = settings.isDarkTheme,
@@ -127,7 +127,7 @@ fun SettingsDialog(
                         Icon(
                             imageVector = Icons.Rounded.Devices,
                             contentDescription = null,
-                            tint = StudioAzure,
+                            tint = style.ink,
                             modifier = Modifier.size(18.dp)
                         )
                     }

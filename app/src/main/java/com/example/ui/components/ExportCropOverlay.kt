@@ -85,7 +85,9 @@ import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAtmosphericBackground
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
+import com.example.ui.theme.studioOutlinedButtonColors
 
 @Composable
 fun ExportCropOverlay(
@@ -174,7 +176,7 @@ fun ExportCropOverlay(
                             OutlinedButton(
                                 onClick = onCancel,
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("export_crop_cancel_button")
                             ) {
@@ -200,7 +202,7 @@ fun ExportCropOverlay(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(cropSessionState.message, color = StudioCoral)
+                            Text(cropSessionState.message, color = StudioStyleTheme.colors.ink)
                         }
                         Row(
                             modifier = Modifier
@@ -215,7 +217,7 @@ fun ExportCropOverlay(
                             OutlinedButton(
                                 onClick = onCancel,
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                                colors = studioOutlinedButtonColors(),
                                 modifier = Modifier.testTag("export_crop_cancel_button")
                             ) {
                                 Text("Cancel", fontWeight = FontWeight.Bold)
@@ -504,7 +506,7 @@ fun ExportCropOverlay(
                         if (exportFeedback is ExportFeedbackState.Error) {
                             Text(
                                 text = exportFeedback.message,
-                                color = StudioCoral,
+                                color = StudioStyleTheme.colors.ink,
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
@@ -527,7 +529,7 @@ fun ExportCropOverlay(
                                 onClick = onCancel,
                                 enabled = !isExporting,
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("export_crop_cancel_button")
                             ) {
@@ -544,7 +546,7 @@ fun ExportCropOverlay(
                                 },
                                 enabled = !isExporting,
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier.testTag("export_crop_view_button")
                             ) {
@@ -776,7 +778,7 @@ fun ExportSavedCompletionDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StudioEmerald)
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StudioStyleTheme.colors.ink)
                 Text("Saved", fontWeight = FontWeight.Bold)
             }
         },
@@ -791,6 +793,7 @@ fun ExportSavedCompletionDialog(
             OutlinedButton(
                 onClick = onDone,
                 shape = RoundedCornerShape(999.dp),
+                colors = studioOutlinedButtonColors(),
                 modifier = Modifier.testTag("export_saved_done_button")
             ) {
                 Text("Done", fontWeight = FontWeight.SemiBold)

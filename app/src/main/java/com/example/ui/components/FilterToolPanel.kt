@@ -93,6 +93,8 @@ import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.studioFilterChipColors
+import com.example.ui.theme.studioOutlinedButtonColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -180,6 +182,7 @@ fun FilterToolPanel(
                             isEditingAccent = false
                         }
                     },
+                    colors = studioFilterChipColors(),
                     label = { Text(tab.label, fontWeight = FontWeight.SemiBold) },
                     modifier = Modifier.testTag("filter_tab_${tab.name.lowercase()}")
                 )
@@ -221,6 +224,7 @@ fun FilterToolPanel(
                         FilterChip(
                             selected = selectedLayer.blendMode == mode,
                             onClick = { onSetBlendMode(mode) },
+                            colors = studioFilterChipColors(),
                             label = {
                                 Text(
                                     text = if (mode == LayerBlendMode.NORMAL) "Normal (Default)" else mode.label,
@@ -316,6 +320,7 @@ fun FilterToolPanel(
                 ) {
                     OutlinedButton(
                         onClick = { onSetFillColor(null) },
+                        colors = studioOutlinedButtonColors(),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -392,6 +397,7 @@ fun FilterToolPanel(
                         FilterChip(
                             selected = isEditingFillMedia,
                             onClick = { onSetEditingFillMedia(!isEditingFillMedia) },
+                            colors = studioFilterChipColors(),
                             leadingIcon = {
                                 Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             },
@@ -406,6 +412,7 @@ fun FilterToolPanel(
 
                         OutlinedButton(
                             onClick = onClearFillMedia,
+                            colors = studioOutlinedButtonColors(),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -426,7 +433,7 @@ fun FilterToolPanel(
                             "Tap \"Adjust Inside\" to reposition/zoom the fill photo without moving the layer."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isEditingFillMedia) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = StudioStyleTheme.colors.ink
                     )
                 }
             }
@@ -1052,7 +1059,7 @@ private fun FilterEyedropperButton(
         Icon(
             imageVector = Icons.Rounded.Colorize,
             contentDescription = "Pick Color from Screen",
-            tint = style.minimalistPrimary,
+            tint = style.ink,
             modifier = Modifier.size(16.dp)
         )
     }
@@ -1134,7 +1141,7 @@ private fun PresetToolContent(
                     Icon(
                         imageVector = if (collectionTab == PresetCollectionTab.FAVORITES) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         contentDescription = "Favorites",
-                        tint = if (collectionTab == PresetCollectionTab.FAVORITES) StudioStyleTheme.colors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = StudioStyleTheme.colors.ink,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1147,7 +1154,7 @@ private fun PresetToolContent(
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = "Recent",
-                        tint = if (collectionTab == PresetCollectionTab.RECENT) StudioStyleTheme.colors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = StudioStyleTheme.colors.ink,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1161,7 +1168,7 @@ private fun PresetToolContent(
                         text = "All",
                         fontSize = 14.sp,
                         fontWeight = if (collectionTab == PresetCollectionTab.ALL) FontWeight.Bold else FontWeight.Medium,
-                        color = if (collectionTab == PresetCollectionTab.ALL) StudioStyleTheme.colors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = StudioStyleTheme.colors.ink
                     )
                 }
             }
@@ -1172,7 +1179,7 @@ private fun PresetToolContent(
                     modifier = Modifier
                         .glassSurface(
                             shape = RoundedCornerShape(999.dp),
-                            tintOverride = if (isSaved) StudioAmber.copy(alpha = 0.20f) else null
+                            tintOverride = if (isSaved) StudioStyleTheme.colors.minimalistPrimary.copy(alpha = 0.22f) else null
                         )
                         .clickable { onToggleFavoritePreset(selectedPreset.id) }
                         .padding(horizontal = 12.dp, vertical = 5.dp)
@@ -1183,14 +1190,14 @@ private fun PresetToolContent(
                     Icon(
                         imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                         contentDescription = if (isSaved) "Saved Preset" else "Save Preset",
-                        tint = if (isSaved) StudioAmber else MaterialTheme.colorScheme.onSurface,
+                        tint = StudioStyleTheme.colors.ink,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = if (isSaved) "Saved" else "Save",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isSaved) StudioAmber else MaterialTheme.colorScheme.onSurface
+                        color = StudioStyleTheme.colors.ink
                     )
                 }
             }

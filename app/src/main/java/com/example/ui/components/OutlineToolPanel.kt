@@ -73,6 +73,8 @@ import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
+import com.example.ui.theme.studioOutlinedButtonColors
+import com.example.ui.theme.studioTextButtonColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -494,7 +496,7 @@ fun EffectTogglePill(
             text = labelText,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (enabled) Color.White else style.ink,
             maxLines = 1,
             softWrap = false
         )
@@ -775,7 +777,7 @@ private fun ThreeDControlsSection(
             onCommit()
         },
         shape = RoundedCornerShape(999.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        colors = studioOutlinedButtonColors(),
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -917,6 +919,7 @@ private fun BackgroundSizeSliderRow(
                 TextButton(
                     onClick = onReset,
                     enabled = !isAtDefault,
+                    colors = studioTextButtonColors(),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("outline_bg_size_reset_button")
@@ -980,6 +983,7 @@ private fun OutlineColorSwatchesRow(
     val swatches = remember {
         (listOf(0xFF000000L, 0xFFFFFFFFL) + LAYER_COLORS).distinct()
     }
+    val ink = StudioStyleTheme.colors.ink
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -990,7 +994,7 @@ private fun OutlineColorSwatchesRow(
                 .size(30.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.5.dp, StudioAzure, CircleShape)
+                .border(1.5.dp, ink.copy(alpha = 0.45f), CircleShape)
                 .clickable(onClick = onLaunchEyedropper)
                 .testTag("${tagPrefix}_eyedropper"),
             contentAlignment = Alignment.Center
@@ -998,7 +1002,7 @@ private fun OutlineColorSwatchesRow(
             Icon(
                 imageVector = Icons.Rounded.Colorize,
                 contentDescription = "Pick Color with Pen Tool",
-                tint = StudioAzure,
+                tint = ink,
                 modifier = Modifier.size(16.dp)
             )
         }

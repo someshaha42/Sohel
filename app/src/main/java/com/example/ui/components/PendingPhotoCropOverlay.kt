@@ -72,7 +72,9 @@ import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAtmosphericBackground
 import com.example.ui.theme.StudioCoral
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
+import com.example.ui.theme.studioOutlinedButtonColors
 
 @Composable
 fun PendingPhotoCropOverlay(
@@ -108,7 +110,7 @@ fun PendingPhotoCropOverlay(
 
     Surface(
         color = Color.Transparent,
-        contentColor = Color.White,
+        contentColor = StudioStyleTheme.colors.ink,
         modifier = Modifier
             .fillMaxSize()
             .testTag("pending_photo_crop_overlay")
@@ -133,7 +135,7 @@ fun PendingPhotoCropOverlay(
                     OutlinedButton(
                         onClick = onDelete,
                         shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                        colors = studioOutlinedButtonColors(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("import_crop_delete_button")
                     ) {
@@ -147,7 +149,7 @@ fun PendingPhotoCropOverlay(
                             text = "Crop Photo",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = StudioStyleTheme.colors.ink
                         )
                     }
 

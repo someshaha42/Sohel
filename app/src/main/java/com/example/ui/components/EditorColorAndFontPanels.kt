@@ -111,6 +111,9 @@ import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
+import com.example.ui.theme.studioFilterChipColors
+import com.example.ui.theme.studioOutlinedButtonColors
+import com.example.ui.theme.studioTextButtonColors
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -198,6 +201,7 @@ fun PhotoImportToolPanel(
                 OutlinedButton(
                     onClick = onOpenCrop,
                     shape = RoundedCornerShape(999.dp),
+                    colors = studioOutlinedButtonColors(),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -207,6 +211,7 @@ fun PhotoImportToolPanel(
                 OutlinedButton(
                     onClick = onOpenAdjust,
                     shape = RoundedCornerShape(999.dp),
+                    colors = studioOutlinedButtonColors(),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -279,7 +284,7 @@ fun FontBrowserToolPanel(
                     text = "Fonts (${fonts.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (!showEmojiTab) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                    color = styleColors.ink,
                     maxLines = 1
                 )
             }
@@ -309,14 +314,14 @@ fun FontBrowserToolPanel(
                 Icon(
                     imageVector = Icons.Rounded.EmojiEmotions,
                     contentDescription = "Emoji Font Settings",
-                    tint = if (showEmojiTab) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                    tint = styleColors.ink,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = "Emoji",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (showEmojiTab) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                    color = styleColors.ink,
                     maxLines = 1
                 )
             }
@@ -368,11 +373,12 @@ fun FontBrowserToolPanel(
                             Text(
                                 text = importProgress.summaryMessage.orEmpty(),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = StudioTeal,
+                                color = styleColors.ink,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(
                                 onClick = onClearImportStatus,
+                                colors = studioTextButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text("OK")
@@ -391,7 +397,7 @@ fun FontBrowserToolPanel(
             ) {
                 EmojiSourceMode.entries.forEach { mode ->
                     val selected = emojiSourceMode == mode
-                    val tint = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                    val tint = styleColors.ink
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -515,7 +521,7 @@ fun FontBrowserToolPanel(
                                         Icon(
                                             Icons.Rounded.DeleteOutline,
                                             contentDescription = "Delete Emoji Font",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = styleColors.ink,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -524,7 +530,7 @@ fun FontBrowserToolPanel(
                                     Icon(
                                         Icons.Rounded.CheckCircle,
                                         contentDescription = "Selected Emoji Font",
-                                        tint = styleColors.minimalistPrimary,
+                                        tint = styleColors.ink,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -593,7 +599,7 @@ fun FontBrowserToolPanel(
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
                                         contentDescription = "Delete Font",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = styleColors.ink,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -602,7 +608,7 @@ fun FontBrowserToolPanel(
                                 Icon(
                                     Icons.Rounded.CheckCircle,
                                     contentDescription = "Selected",
-                                    tint = styleColors.minimalistPrimary,
+                                    tint = styleColors.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -718,14 +724,14 @@ fun ColorToolPanel(
                         Icon(
                             Icons.Rounded.Refresh,
                             contentDescription = "Default Color",
-                            tint = if (isDefaultState) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface,
+                            tint = styleColors.ink,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             "Default",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDefaultState) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                            color = styleColors.ink
                         )
                     }
                 }
@@ -777,7 +783,7 @@ fun ColorToolPanel(
                     Icon(
                         imageVector = Icons.Rounded.Colorize,
                         contentDescription = "Pick Color from Screen",
-                        tint = styleColors.minimalistPrimary,
+                        tint = styleColors.ink,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1106,7 +1112,7 @@ fun ColorPalettePickerDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, colors = studioTextButtonColors()) {
                 Text("Cancel")
             }
         }
@@ -1200,7 +1206,7 @@ fun TextureToolPanel(
                             Icon(
                                 imageVector = Icons.Rounded.PhotoLibrary,
                                 contentDescription = "Texture",
-                                tint = StudioAzure,
+                                tint = style.ink,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1217,7 +1223,7 @@ fun TextureToolPanel(
                         Text(
                             text = if (fillStyle.fillMediaEnabled) "Masked inside layer" else "Disabled",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (fillStyle.fillMediaEnabled) StudioTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = style.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1238,7 +1244,7 @@ fun TextureToolPanel(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Remove Texture",
-                            tint = StudioCoral,
+                            tint = style.ink,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1274,6 +1280,7 @@ fun TextureToolPanel(
                 FilterChip(
                     selected = isEditingFillMedia,
                     onClick = { onSetEditingFillMedia(!isEditingFillMedia) },
+                    colors = studioFilterChipColors(),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
@@ -1296,6 +1303,7 @@ fun TextureToolPanel(
                 OutlinedButton(
                     onClick = onResetTextureTransform,
                     shape = RoundedCornerShape(999.dp),
+                    colors = studioOutlinedButtonColors(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -1318,7 +1326,7 @@ fun TextureToolPanel(
                     "Use sliders below or tap Adjust on Canvas to zoom and position your texture."
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isEditingFillMedia) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                color = style.ink
             )
 
             // 1. Zoom (0.2x..8x)

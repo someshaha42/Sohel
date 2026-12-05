@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -44,7 +48,11 @@ data class StudioStyleColors(
     val neuShadow: Color,
     val minimalistPrimary: Color,
     val minimalistSecondary: Color
-)
+) {
+    /** Pure White in Dark Mode, pure Black in Light Mode for icons and labels. */
+    val ink: Color
+        get() = if (isDark) Color.White else Color.Black
+}
 
 val DarkStudioStyleColors = StudioStyleColors(
     isDark = true,
@@ -95,6 +103,53 @@ object StudioStyleTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalStudioStyleColors.current
+}
+
+@Composable
+fun studioFilterChipColors(
+    selectedContainerColor: Color = StudioStyleTheme.colors.minimalistPrimary.copy(
+        alpha = if (StudioStyleTheme.colors.isDark) 0.28f else 0.16f
+    )
+): SelectableChipColors {
+    val ink = StudioStyleTheme.colors.ink
+    return FilterChipDefaults.filterChipColors(
+        containerColor = Color.Transparent,
+        labelColor = ink,
+        iconColor = ink,
+        selectedContainerColor = selectedContainerColor,
+        selectedLabelColor = ink,
+        selectedLeadingIconColor = ink,
+        selectedTrailingIconColor = ink
+    )
+}
+
+@Composable
+fun studioOutlinedButtonColors(): ButtonColors {
+    val ink = StudioStyleTheme.colors.ink
+    return ButtonDefaults.outlinedButtonColors(
+        contentColor = ink,
+        disabledContentColor = ink.copy(alpha = 0.40f)
+    )
+}
+
+@Composable
+fun studioTextButtonColors(): ButtonColors {
+    val ink = StudioStyleTheme.colors.ink
+    return ButtonDefaults.textButtonColors(
+        contentColor = ink,
+        disabledContentColor = ink.copy(alpha = 0.40f)
+    )
+}
+
+@Composable
+fun studioTonalButtonColors(): ButtonColors {
+    val style = StudioStyleTheme.colors
+    val ink = style.ink
+    return ButtonDefaults.filledTonalButtonColors(
+        containerColor = style.minimalistPrimary.copy(alpha = if (style.isDark) 0.24f else 0.14f),
+        contentColor = ink,
+        disabledContentColor = ink.copy(alpha = 0.40f)
+    )
 }
 
 /**

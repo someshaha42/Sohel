@@ -70,7 +70,7 @@ fun BackgroundSettingsPanel(
                 Icon(
                     imageVector = Icons.Rounded.Palette,
                     contentDescription = "Background",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = styleColors.ink,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -92,7 +92,7 @@ fun BackgroundSettingsPanel(
                     text = "Transparent",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = styleColors.minimalistPrimary
+                    color = styleColors.ink
                 )
             }
 

@@ -98,14 +98,15 @@ fun CanvasSettingsPanel(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
+                val headerStyle = StudioStyleTheme.colors
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = StudioEmerald.copy(alpha = 0.16f)
+                    color = headerStyle.neuRecessed
                 ) {
                     Text(
                         text = "${canvas.label} • ${canvas.pixelLabel}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = StudioEmerald,
+                        color = headerStyle.ink,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
@@ -285,20 +286,21 @@ private fun CanvasPresetCard(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = styleColors.ink,
             modifier = Modifier.size(24.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
+            color = styleColors.ink,
             maxLines = 1
         )
         if (selected) {
             Icon(
                 imageVector = Icons.Rounded.CheckCircle,
                 contentDescription = "Selected",
-                tint = styleColors.minimalistPrimary,
+                tint = styleColors.ink,
                 modifier = Modifier.size(14.dp)
             )
         } else {

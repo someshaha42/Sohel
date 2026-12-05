@@ -71,7 +71,7 @@ import com.example.ui.theme.CheckerDark1
 import com.example.ui.theme.CheckerDark2
 import com.example.ui.theme.StudioAtmosphericBackground
 import com.example.ui.theme.StudioAzure
-import com.example.ui.theme.StudioTeal
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
@@ -199,7 +199,7 @@ fun SavedMediaScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.PermMedia,
                                     contentDescription = null,
-                                    tint = StudioTeal,
+                                    tint = StudioStyleTheme.colors.ink,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
@@ -313,7 +313,7 @@ private fun SavedMediaListCard(
                         Text(
                             text = formatByteSize(item.sizeBytes),
                             style = MaterialTheme.typography.labelSmall,
-                            color = StudioAzure
+                            color = StudioStyleTheme.colors.ink
                         )
                     }
                 }

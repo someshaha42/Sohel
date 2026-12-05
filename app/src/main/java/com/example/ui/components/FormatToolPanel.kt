@@ -65,8 +65,8 @@ fun FormatToolPanel(
     val textEnabled = !textLayer.locked
     val styleColors = StudioStyleTheme.colors
     val activeSegmentBg = styleColors.minimalistPrimary.copy(alpha = if (styleColors.isDark) 0.28f else 0.16f)
-    val activeTextTint = if (styleColors.isDark) Color.White else styleColors.minimalistPrimary
-    val inactiveTextTint = MaterialTheme.colorScheme.onSurface
+    val activeTextTint = styleColors.ink
+    val inactiveTextTint = styleColors.ink
     val disabledAlpha = 0.35f
 
     Column(

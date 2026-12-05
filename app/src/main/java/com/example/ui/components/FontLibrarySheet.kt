@@ -92,6 +92,8 @@ import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
+import com.example.ui.theme.studioFilterChipColors
+import com.example.ui.theme.studioTextButtonColors
 import kotlin.math.roundToInt
 
 private enum class FontFilterCategory(val label: String) {
@@ -189,6 +191,7 @@ fun FontLibrarySheet(
                     FilterChip(
                         selected = activeFilter == cat,
                         onClick = { activeFilter = cat },
+                        colors = studioFilterChipColors(),
                         label = { Text(cat.label) }
                     )
                 }
@@ -228,10 +231,13 @@ fun FontLibrarySheet(
                                 Text(
                                     text = importProgress.summaryMessage.orEmpty(),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = StudioTeal,
+                                    color = styleColors.ink,
                                     modifier = Modifier.weight(1f)
                                 )
-                                TextButton(onClick = onClearImportStatus) {
+                                TextButton(
+                                    onClick = onClearImportStatus,
+                                    colors = studioTextButtonColors()
+                                ) {
                                     Text("OK")
                                 }
                             }
@@ -346,7 +352,7 @@ private fun FontPreviewCard(
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = "Selected",
-                            tint = StudioAzure,
+                            tint = styleColors.ink,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -367,20 +373,20 @@ private fun FontPreviewCard(
                         Text(
                             text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = badgeColor,
+                            color = styleColors.ink,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                     IconButton(onClick = onInspect, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.Info, contentDescription = "Inspect", tint = StudioAzure, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Info, contentDescription = "Inspect", tint = styleColors.ink, modifier = Modifier.size(18.dp))
                     }
                     if (onDelete != null) {
                         IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete",
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = styleColors.ink,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -502,7 +508,7 @@ private fun FontDetailZoomDialog(
                     Text(
                         text = "Vector Outlines",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTeal
+                        color = styleColors.ink
                     )
                 }
                 InfiniteSlider(
@@ -525,6 +531,7 @@ private fun FontDetailZoomDialog(
                                 zoomPercent = pct.toFloat()
                                 panOffset = Offset.Zero
                             },
+                            colors = studioFilterChipColors(),
                             label = { Text("${pct}%") }
                         )
                     }
@@ -589,7 +596,7 @@ private fun FontDetailZoomDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss, colors = studioTextButtonColors()) { Text("Close") }
         }
     )
 }

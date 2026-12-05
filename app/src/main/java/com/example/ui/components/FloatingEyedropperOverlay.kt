@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
+import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
 import kotlin.math.roundToInt
 
@@ -184,12 +185,12 @@ fun FloatingEyedropperOverlay(
             Icon(
                 imageVector = Icons.Rounded.Colorize,
                 contentDescription = "Eyedropper Crosshair",
-                tint = StudioAzure,
+                tint = StudioStyleTheme.colors.ink,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.92f))
+                    .background(StudioStyleTheme.colors.glassFillStrong)
                     .padding(3.dp)
             )
         }

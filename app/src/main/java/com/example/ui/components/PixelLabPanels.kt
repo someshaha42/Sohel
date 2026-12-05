@@ -95,6 +95,8 @@ import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
+import com.example.ui.theme.studioFilterChipColors
+import com.example.ui.theme.studioOutlinedButtonColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -197,7 +199,7 @@ fun PixelLabElementsPanel(
                     ElementsSubTab.SHAPES -> Icons.Rounded.Category
                     ElementsSubTab.DRAW -> Icons.Rounded.Brush
                 }
-                val tint = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                val tint = styleColors.ink
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -252,6 +254,7 @@ fun PixelLabElementsPanel(
                         FilterChip(
                             selected = stickerCategoryIdx == idx,
                             onClick = { stickerCategoryIdx = idx },
+                            colors = studioFilterChipColors(),
                             label = { Text(catName, fontSize = 12.sp) },
                             modifier = Modifier.testTag("sticker_cat_$idx")
                         )
@@ -329,6 +332,7 @@ fun PixelLabElementsPanel(
                         FilterChip(
                             selected = selectedShape == shape,
                             onClick = { selectedShape = shape },
+                            colors = studioFilterChipColors(),
                             label = { Text(shape.label, fontSize = 12.sp) },
                             modifier = Modifier.testTag("shape_kind_${shape.name.lowercase()}")
                         )
@@ -432,7 +436,7 @@ fun PixelLabElementsPanel(
                 Text(
                     text = "Draw freely on the canvas above, then tap Done.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = StudioAzure
+                    color = styleColors.ink
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -484,6 +488,7 @@ fun PixelLabElementsPanel(
                     FilterChip(
                         selected = drawIsEraser,
                         onClick = { onSetDrawEraser(!drawIsEraser) },
+                        colors = studioFilterChipColors(),
                         label = { Text("Eraser", fontSize = 12.sp) },
                         modifier = Modifier.testTag("draw_eraser_chip")
                     )
@@ -538,6 +543,7 @@ fun PixelLabElementsPanel(
                     OutlinedButton(
                         onClick = onCancelDrawing,
                         shape = RoundedCornerShape(999.dp),
+                        colors = studioOutlinedButtonColors(),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -870,6 +876,7 @@ fun PixelLabBackgroundPanel(
                             onUpdateBackground { it.copy(mode = mode) }
                         }
                     },
+                    colors = studioFilterChipColors(),
                     leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text(mode.label, fontWeight = FontWeight.SemiBold) },
                     modifier = Modifier.testTag("bg_tab_${mode.name.lowercase()}")
@@ -878,6 +885,7 @@ fun PixelLabBackgroundPanel(
 
             OutlinedButton(
                 onClick = onOpenCanvasSize,
+                colors = studioOutlinedButtonColors(),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -935,12 +943,12 @@ fun PixelLabBackgroundPanel(
                             .size(30.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.5.dp, StudioAzure, CircleShape)
+                            .border(1.5.dp, StudioStyleTheme.colors.ink.copy(alpha = 0.45f), CircleShape)
                             .clickable(onClick = onLaunchEyedropper)
                             .testTag("bg_color_eyedropper"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Colorize, contentDescription = "Pick Background Color", tint = StudioAzure, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Colorize, contentDescription = "Pick Background Color", tint = StudioStyleTheme.colors.ink, modifier = Modifier.size(16.dp))
                     }
 
                     Box(
@@ -1034,6 +1042,7 @@ fun PixelLabBackgroundPanel(
 
                     OutlinedButton(
                         onClick = { editingGradientStart = true },
+                        colors = studioOutlinedButtonColors(),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
@@ -1041,6 +1050,7 @@ fun PixelLabBackgroundPanel(
                     }
                     OutlinedButton(
                         onClick = { editingGradientStart = false },
+                        colors = studioOutlinedButtonColors(),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
@@ -1101,6 +1111,7 @@ fun PixelLabBackgroundPanel(
                         OutlinedButton(
                             onClick = onClearBackgroundImage,
                             shape = RoundedCornerShape(999.dp),
+                            colors = studioOutlinedButtonColors(),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("bg_clear_image_button")

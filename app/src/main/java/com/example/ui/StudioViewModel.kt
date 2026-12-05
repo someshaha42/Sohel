@@ -2708,7 +2708,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             is GroupLayer -> {
                 val requiresOffscreen = !target.transform3D.isIdentity() ||
-                    !target.liveCrop.isFull() ||
+                    !target.effectiveLiveCrop.isFull() ||
                     target.blendMode != LayerBlendMode.NORMAL ||
                     target.fillStyle.hasFill() ||
                     target.effectStyle.hasEffects()
@@ -2728,8 +2728,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         uB = maxOf(uB, cy + cb.bottom)
                     }
                     if (uL.isFinite() && uR > uL && uT.isFinite() && uB > uT) {
-                        val sx = target.scale * target.stretchX
-                        val sy = target.scale * target.stretchY
+                        val sx = target.scale * target.stretchX * if (target.flipHorizontal) -1f else 1f
+                        val sy = target.scale * target.stretchY * if (target.flipVertical) -1f else 1f
                         val rad = Math.toRadians(target.rotationDeg.toDouble())
                         val cosR = cos(rad).toFloat()
                         val sinR = sin(rad).toFloat()
@@ -2751,8 +2751,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         return RectF(minRx, minRy, maxRx, maxRy)
                     }
                 }
-                val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
-                bp to bp
+                val doc = _document.value
+                val gm = LayerEffectsHelper.computeGroupBoxMetrics(
+                    group = target,
+                    canvasWpx = safeW,
+                    canvasHpx = safeH,
+                    baseUnitPx = baseUnitPx,
+                    density = density.coerceAtLeast(1f),
+                    fontRenderEngine = fontRenderEngine,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    imageSizeProvider = { img ->
+                        val b = _imageBitmaps.value[img.uriString]
+                        (b?.width ?: img.originalWidth.coerceAtLeast(1)) to (b?.height ?: img.originalHeight.coerceAtLeast(1))
+                    },
+                    imageOpaqueNormProvider = { img ->
+                        _imageBitmaps.value[img.uriString]?.let { b ->
+                            LayerEffectsHelper.computeTightOpaqueBoundsNorm(b, img.crop.normalized(), img.cropShape)
+                        }
+                    }
+                )
+                contentNorm = gm.contentNorm
+                gm.boxW to gm.boxH
             }
         }
 
@@ -2969,8 +2989,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 bw to bh
             }
             is GroupLayer -> {
-                val bp = (baseUnitPx * 0.64f).coerceAtLeast(24f)
-                bp to bp
+                val doc = _document.value
+                val gm = LayerEffectsHelper.computeGroupBoxMetrics(
+                    group = target,
+                    canvasWpx = safeW,
+                    canvasHpx = safeH,
+                    baseUnitPx = baseUnitPx,
+                    density = density.coerceAtLeast(1f),
+                    fontRenderEngine = fontRenderEngine,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    imageSizeProvider = { img ->
+                        val b = _imageBitmaps.value[img.uriString]
+                        (b?.width ?: img.originalWidth.coerceAtLeast(1)) to (b?.height ?: img.originalHeight.coerceAtLeast(1))
+                    },
+                    imageOpaqueNormProvider = { img ->
+                        _imageBitmaps.value[img.uriString]?.let { b ->
+                            LayerEffectsHelper.computeTightOpaqueBoundsNorm(b, img.crop.normalized(), img.cropShape)
+                        }
+                    }
+                )
+                contentNorm = gm.contentNorm
+                gm.boxW to gm.boxH
             }
         }
 
@@ -4968,7 +5008,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 measured.widthPx.coerceAtLeast(48f) to measured.heightPx.coerceAtLeast(48f)
             }
             is GroupLayer -> {
-                (baseUnitPx * 0.64f).coerceAtLeast(48f) to (baseUnitPx * 0.64f).coerceAtLeast(48f)
+                val gm = LayerEffectsHelper.computeGroupBoxMetrics(
+                    group = layer,
+                    canvasWpx = vpW,
+                    canvasHpx = vpH,
+                    baseUnitPx = baseUnitPx,
+                    density = density,
+                    fontRenderEngine = fontRenderEngine,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    imageSizeProvider = { img ->
+                        val b = resolveBitmap(img.uriString)
+                        (b?.width ?: img.originalWidth.coerceAtLeast(1)) to (b?.height ?: img.originalHeight.coerceAtLeast(1))
+                    },
+                    imageOpaqueNormProvider = { img ->
+                        resolveBitmap(img.uriString)?.let { b ->
+                            LayerEffectsHelper.computeTightOpaqueBoundsNorm(b, img.crop.normalized(), img.cropShape)
+                        }
+                    }
+                )
+                gm.boxW.coerceAtLeast(48f) to gm.boxH.coerceAtLeast(48f)
             }
         }
 
@@ -5111,79 +5170,102 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val boxW = measured.widthPx.coerceAtLeast(48f)
             val boxH = measured.heightPx.coerceAtLeast(48f)
             val texScale = minOf(1.5f, 960f / maxOf(boxW, boxH).coerceAtLeast(1f)).coerceAtLeast(0.5f)
-            val tw = (boxW * texScale).roundToInt().coerceIn(24, 1200)
-            val th = (boxH * texScale).roundToInt().coerceIn(24, 1200)
-            val glowBleed = if (textLayer.glowEnabled) {
-                (((textLayer.glowSpread * 0.25f) + (textLayer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
-                    .roundToInt().coerceIn(0, 220)
-            } else 0
-            val accentBleed = run {
-                val active = textLayer.accent.effectiveEnabledEffects()
-                if (active.isEmpty()) 0 else {
-                    var maxRawBleed = 0f
-                    for (effectMode in active) {
-                        val rawBleed = when (effectMode) {
-                            LayerAccentMode.OUTLINE,
-                            LayerAccentMode.REVERSE_OUTLINE -> textLayer.accent.outlineWidth * 1.7f + 8f
-                            LayerAccentMode.BACKGROUND,
-                            LayerAccentMode.REVERSE_BACKGROUND -> textLayer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                            LayerAccentMode.THREE_D ->
-                                textLayer.accent.threeDDepth.coerceAtLeast(0f) + textLayer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + textLayer.accent.threeDRimWidth * 2f + 12f
-                            LayerAccentMode.SHADOW ->
-                                textLayer.accent.shadowThickness.coerceIn(0f, 40f) + textLayer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
-                            LayerAccentMode.NONE -> 0f
-                        }
-                        maxRawBleed = maxOf(maxRawBleed, rawBleed)
-                    }
-                    (maxRawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
-                }
-            }
-            val totalBleed = maxOf(glowBleed, accentBleed)
-            val fullTw = (tw + totalBleed * 2).coerceAtMost(2048)
-            val fullTh = (th + totalBleed * 2).coerceAtMost(2048)
-            val rawTxtBmp = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888)
-            val tc = Canvas(rawTxtBmp)
-            tc.translate(fullTw * 0.5f, fullTh * 0.5f)
             val fillMediaBmp = resolveBitmap(textLayer.fillStyle.fillMediaUri)
-            fontRenderEngine.drawTextLayerOnCanvas(
-                canvas = tc,
-                layer = textLayer.copy(opacity = 1f),
-                effectiveFontSizePx = effPx * texScale,
-                maxWidthPx = maxBoxW * texScale,
-                emojiSourceMode = doc.emojiSourceMode,
-                appEmojiFontId = doc.appEmojiFontId,
-                exactWrapWidthPx = exactWrapPx?.let { it * texScale },
-                fillStyle = textLayer.fillStyle,
-                fillMediaBmp = fillMediaBmp
-            )
-            val eff = LayerEffectsHelper.applyFillAndOuterEffects(
-                sourceBmp = rawTxtBmp,
-                fillStyle = textLayer.fillStyle,
-                fillMediaBmp = fillMediaBmp,
-                effectStyle = textLayer.effectStyle,
-                applyOuterStrokeAndShadow = false,
-                effectScale = texScale,
-                applyFill = false
-            )
-            if (eff.bitmap !== rawTxtBmp) rawTxtBmp.recycle()
-            val prX = (eff.bitmap.width.toFloat() / tw.toFloat()).coerceAtLeast(1f)
-            val prY = (eff.bitmap.height.toFloat() / th.toFloat()).coerceAtLeast(1f)
-            val finalTxt = if (applyEraseMask) {
-                LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
-                    sourceBmp = eff.bitmap,
-                    eraseMaskBmp = resolveBitmap(textLayer.eraseMaskUri),
-                    padRatioX = prX,
-                    padRatioY = prY,
-                    recycleSourceOnReplace = true
+            val finalTxt: Bitmap
+            val prX: Float
+            val prY: Float
+            if (!textLayer.effectiveLiveCrop.isFull()) {
+                val croppedRes = LayerEffectsHelper.renderCroppedTextWithOuterEffects(
+                    layer = textLayer,
+                    fontRenderEngine = fontRenderEngine,
+                    effectiveFontSizePx = effPx,
+                    maxWidthPx = maxBoxW,
+                    exactWrapWidthPx = exactWrapPx,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    boxWpx = boxW,
+                    boxHpx = boxH,
+                    texScale = texScale,
+                    fillMediaBmp = fillMediaBmp,
+                    eraseMaskBmp = if (applyEraseMask) resolveBitmap(textLayer.eraseMaskUri) else null,
+                    applyEraseMask = applyEraseMask,
+                    maxPrepDim = 1200,
+                    maxOutputDim = 2048,
+                    liveCrop = textLayer.effectiveLiveCrop
                 )
-            } else eff.bitmap
+                finalTxt = croppedRes.bitmap
+                prX = croppedRes.padRatioX
+                prY = croppedRes.padRatioY
+            } else {
+                val tw = (boxW * texScale).roundToInt().coerceIn(24, 1200)
+                val th = (boxH * texScale).roundToInt().coerceIn(24, 1200)
+                val glowBleed = if (textLayer.glowEnabled) {
+                    (((textLayer.glowSpread * 0.25f) + (textLayer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
+                        .roundToInt().coerceIn(0, 220)
+                } else 0
+                val accentBleed = run {
+                    val active = textLayer.accent.effectiveEnabledEffects()
+                    if (active.isEmpty()) 0 else {
+                        var maxRawBleed = 0f
+                        for (effectMode in active) {
+                            val rawBleed = when (effectMode) {
+                                LayerAccentMode.OUTLINE,
+                                LayerAccentMode.REVERSE_OUTLINE -> textLayer.accent.outlineWidth * 1.7f + 8f
+                                LayerAccentMode.BACKGROUND,
+                                LayerAccentMode.REVERSE_BACKGROUND -> textLayer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
+                                LayerAccentMode.THREE_D ->
+                                    textLayer.accent.threeDDepth.coerceAtLeast(0f) + textLayer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + textLayer.accent.threeDRimWidth * 2f + 12f
+                                LayerAccentMode.SHADOW ->
+                                    textLayer.accent.shadowThickness.coerceIn(0f, 40f) + textLayer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                LayerAccentMode.NONE -> 0f
+                            }
+                            maxRawBleed = maxOf(maxRawBleed, rawBleed)
+                        }
+                        (maxRawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
+                    }
+                }
+                val totalBleed = maxOf(glowBleed, accentBleed)
+                val fullTw = (tw + totalBleed * 2).coerceAtMost(2048)
+                val fullTh = (th + totalBleed * 2).coerceAtMost(2048)
+                val rawTxtBmp = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888)
+                val tc = Canvas(rawTxtBmp)
+                tc.translate(fullTw * 0.5f, fullTh * 0.5f)
+                fontRenderEngine.drawTextLayerOnCanvas(
+                    canvas = tc,
+                    layer = textLayer.copy(opacity = 1f),
+                    effectiveFontSizePx = effPx * texScale,
+                    maxWidthPx = maxBoxW * texScale,
+                    emojiSourceMode = doc.emojiSourceMode,
+                    appEmojiFontId = doc.appEmojiFontId,
+                    exactWrapWidthPx = exactWrapPx?.let { it * texScale },
+                    fillStyle = textLayer.fillStyle,
+                    fillMediaBmp = fillMediaBmp
+                )
+                val eff = LayerEffectsHelper.applyFillAndOuterEffects(
+                    sourceBmp = rawTxtBmp,
+                    fillStyle = textLayer.fillStyle,
+                    fillMediaBmp = fillMediaBmp,
+                    effectStyle = textLayer.effectStyle,
+                    applyOuterStrokeAndShadow = false,
+                    effectScale = texScale,
+                    applyFill = false
+                )
+                if (eff.bitmap !== rawTxtBmp) rawTxtBmp.recycle()
+                prX = (eff.bitmap.width.toFloat() / tw.toFloat()).coerceAtLeast(1f)
+                prY = (eff.bitmap.height.toFloat() / th.toFloat()).coerceAtLeast(1f)
+                finalTxt = if (applyEraseMask) {
+                    LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                        sourceBmp = eff.bitmap,
+                        eraseMaskBmp = resolveBitmap(textLayer.eraseMaskUri),
+                        padRatioX = prX,
+                        padRatioY = prY,
+                        recycleSourceOnReplace = true
+                    )
+                } else eff.bitmap
+            }
 
             canvas.save()
             canvas.translate(-boxW * 0.5f, -boxH * 0.5f)
-            if (!textLayer.effectiveLiveCrop.isFull()) {
-                val bounds = LayerTransformMatrix.computeMeshBoundingBox(boxW, boxH, textLayer.transform3D)
-                LayerEffectsHelper.clipLiveCropRect(canvas, textLayer.effectiveLiveCrop, bounds)
-            }
             LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
                 canvas = canvas,
                 bmp = finalTxt,
@@ -5249,20 +5331,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                         is TextLayer -> {
-                            val effPx = node.fontSizeSp * density
-                            val maxBoxW = (vpW * 0.92f).coerceAtLeast(64f)
-                            val exactWrapPx = node.wrapWidthNorm?.let { (it * vpW).coerceIn(24f, maxBoxW) }
-                            fontRenderEngine.drawTextLayerOnCanvas(
-                                canvas = targetCanvas,
-                                layer = node,
-                                effectiveFontSizePx = effPx,
-                                maxWidthPx = maxBoxW,
-                                emojiSourceMode = doc.emojiSourceMode,
-                                appEmojiFontId = doc.appEmojiFontId,
-                                exactWrapWidthPx = exactWrapPx,
-                                fillStyle = node.fillStyle,
-                                fillMediaBmp = resolveBitmap(node.fillStyle.fillMediaUri)
-                            )
+                            drawTextUnmaskedOrMasked(node, childAlpha, applyEraseMask = true)
                         }
                         is GroupLayer -> node.children.forEach { drawIntoGroupCanvas(targetCanvas, it) }
                     }

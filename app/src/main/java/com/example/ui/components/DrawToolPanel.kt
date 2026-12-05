@@ -259,12 +259,12 @@ fun DrawBottomWorkspace(
                         Icon(
                             imageVector = Icons.Rounded.Brush,
                             contentDescription = "Brush tool mode",
-                            tint = if (isToolPopup) StudioAzure else MaterialTheme.colorScheme.onSurface,
+                            tint = style.ink,
                             modifier = Modifier.size(24.dp)
                         )
                     } else {
                         EraserGlyph(
-                            tint = if (isToolPopup) StudioAzure else MaterialTheme.colorScheme.onSurface,
+                            tint = style.ink,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -354,7 +354,7 @@ fun DrawBottomWorkspace(
                         Icon(
                             imageVector = Icons.Rounded.PanTool,
                             contentDescription = "Stabilizer settings",
-                            tint = if (isStabPopup || isStabActive) StudioAzure else MaterialTheme.colorScheme.onSurface,
+                            tint = style.ink,
                             modifier = Modifier.size(22.dp)
                         )
                         if (isStabActive) {
@@ -473,12 +473,12 @@ private fun DrawToolModePopup(
                 Icon(
                     imageVector = Icons.Rounded.Brush,
                     contentDescription = "Brush",
-                    tint = if (brushSelected) StudioAzure else MaterialTheme.colorScheme.onSurface,
+                    tint = StudioStyleTheme.colors.ink,
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = "Brush",
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = StudioStyleTheme.colors.ink,
                     fontSize = 12.sp,
                     fontWeight = if (brushSelected) FontWeight.Bold else FontWeight.Medium
                 )
@@ -506,12 +506,12 @@ private fun DrawToolModePopup(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 EraserGlyph(
-                    tint = if (eraserSelected) StudioAzure else MaterialTheme.colorScheme.onSurface,
+                    tint = StudioStyleTheme.colors.ink,
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = "Eraser",
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = StudioStyleTheme.colors.ink,
                     fontSize = 12.sp,
                     fontWeight = if (eraserSelected) FontWeight.Bold else FontWeight.Medium
                 )
@@ -598,7 +598,7 @@ private fun DrawBrushPresetPopup(
                     ) {
                         Text(
                             text = preset.displayName,
-                            color = if (isSelected) StudioAzure else MaterialTheme.colorScheme.onSurface,
+                            color = StudioStyleTheme.colors.ink,
                             fontSize = 13.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
@@ -695,12 +695,17 @@ private fun DrawStabilizerPopup(
                         } else {
                             "draw_stabilizer_method_after"
                         }
+                        val stabInk = StudioStyleTheme.colors.ink
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxSize()
                                 .background(
-                                    if (selected) Color.White else Color.Transparent
+                                    if (selected) {
+                                        MinimalistRoyalBlue.copy(alpha = if (StudioStyleTheme.colors.isDark) 0.34f else 0.16f)
+                                    } else {
+                                        Color.Transparent
+                                    }
                                 )
                                 .clickable {
                                     onUpdateStabilizer { it.copy(method = method) }
@@ -710,7 +715,7 @@ private fun DrawStabilizerPopup(
                         ) {
                             Text(
                                 text = method.label,
-                                color = if (selected) Color(0xFF0E1320) else MaterialTheme.colorScheme.onSurface,
+                                color = stabInk,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -731,7 +736,7 @@ private fun DrawStabilizerPopup(
                     )
                     Text(
                         text = if (config.constantLevel <= 0) "OFF" else "${config.constantLevel}",
-                        color = if (config.constantLevel > 0) StudioAzure else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = StudioStyleTheme.colors.ink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.testTag("draw_stabilizer_constant_value")
@@ -766,7 +771,7 @@ private fun DrawStabilizerPopup(
                     )
                     Text(
                         text = if (config.fastStrokesLevel <= 0) "OFF" else "${config.fastStrokesLevel}",
-                        color = if (config.fastStrokesLevel > 0) StudioAzure else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = StudioStyleTheme.colors.ink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.testTag("draw_stabilizer_fast_value")
@@ -1175,15 +1180,16 @@ private fun DrawColorPickerPopup(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
+                        val tabInk = StudioStyleTheme.colors.ink
                         Icon(
                             imageVector = icon,
                             contentDescription = tab.label,
-                            tint = if (selected) StudioAzure else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = tabInk,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = tab.label,
-                            color = if (selected) StudioAzure else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = tabInk,
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )

@@ -70,7 +70,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -111,12 +113,14 @@ import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Composable
 fun EditorCanvasViewport(
@@ -1137,8 +1141,26 @@ private fun RenderCanvasLayerNode(
                 tight.widthPx to tight.heightPx
             }
             is GroupLayer -> {
-                val bp = baseUnitPx * 0.64f
-                bp to bp
+                val gm = LayerEffectsHelper.computeGroupBoxMetrics(
+                    group = layer,
+                    canvasWpx = canvasWpx,
+                    canvasHpx = canvasHpx,
+                    baseUnitPx = baseUnitPx,
+                    density = density,
+                    fontRenderEngine = fontRenderEngine,
+                    emojiSourceMode = document.emojiSourceMode,
+                    appEmojiFontId = document.appEmojiFontId,
+                    imageSizeProvider = { img ->
+                        val b = imageBitmaps[img.uriString]
+                        (b?.width ?: img.originalWidth.coerceAtLeast(1)) to (b?.height ?: img.originalHeight.coerceAtLeast(1))
+                    },
+                    imageOpaqueNormProvider = { img ->
+                        imageBitmaps[img.uriString]?.let { b ->
+                            LayerEffectsHelper.computeTightOpaqueBoundsNorm(b, img.crop.normalized(), img.cropShape)
+                        }
+                    }
+                )
+                (gm.contentNorm.width().coerceAtLeast(0.1f) * gm.boxW) to (gm.contentNorm.height().coerceAtLeast(0.1f) * gm.boxH)
             }
         }
         val visW = approxBaseSize.first * sxEff
@@ -1248,14 +1270,58 @@ private fun RenderCanvasLayerNode(
                         layer.effectStyle.hasEffects() ||
                         !layer.eraseMaskUri.isNullOrBlank()
                     )
-                val boxPx = baseUnitPx * 0.64f
-                val boxDp = with(LocalDensity.current) { boxPx.toDp() }
+                val groupMetrics = remember(
+                    layer.children,
+                    canvasWpx,
+                    canvasHpx,
+                    baseUnitPx,
+                    density,
+                    document.emojiSourceMode,
+                    document.appEmojiFontId,
+                    imageBitmaps
+                ) {
+                    LayerEffectsHelper.computeGroupBoxMetrics(
+                        group = layer,
+                        canvasWpx = canvasWpx,
+                        canvasHpx = canvasHpx,
+                        baseUnitPx = baseUnitPx,
+                        density = density,
+                        fontRenderEngine = fontRenderEngine,
+                        emojiSourceMode = document.emojiSourceMode,
+                        appEmojiFontId = document.appEmojiFontId,
+                        imageSizeProvider = { img ->
+                            val b = imageBitmaps[img.uriString]
+                            (b?.width ?: img.originalWidth.coerceAtLeast(1)) to (b?.height ?: img.originalHeight.coerceAtLeast(1))
+                        },
+                        imageOpaqueNormProvider = { img ->
+                            imageBitmaps[img.uriString]?.let { b ->
+                                LayerEffectsHelper.computeTightOpaqueBoundsNorm(b, img.crop.normalized(), img.cropShape)
+                            }
+                        }
+                    )
+                }
+                val boxWpx = groupMetrics.boxW
+                val boxHpx = groupMetrics.boxH
+                val boxWdp = with(LocalDensity.current) { boxWpx.toDp() }
+                val boxHdp = with(LocalDensity.current) { boxHpx.toDp() }
 
-                val groupOriginX = (canvasWpx - boxPx) * 0.5f
-                val groupOriginY = (canvasHpx - boxPx) * 0.5f
+                val groupOriginX = (canvasWpx - boxWpx) * 0.5f
+                val groupOriginY = (canvasHpx - boxHpx) * 0.5f
+                val effectiveLiveCrop = layer.effectiveLiveCrop
+                val groupEffNorm = remember(groupMetrics.contentNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
+                    computeEffectiveNormalizedRect(groupMetrics.contentNorm, effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
+                }
+                val groupEffLocalRect = remember(groupEffNorm, boxWpx, boxHpx) {
+                    RectF(
+                        groupEffNorm.left * boxWpx,
+                        groupEffNorm.top * boxHpx,
+                        groupEffNorm.right * boxWpx,
+                        groupEffNorm.bottom * boxHpx
+                    )
+                }
 
                 if (useOffscreenGroup) {
-                    val padRatio = 2.2f
+                    val padRatio = groupMetrics.offscreenPadRatio
                     val rawZoom = (layer.scale * parentScale * canvasZoom).coerceIn(0.5f, 3f)
                     val uniformZoom = when {
                         rawZoom <= 1.2f -> 1f
@@ -1264,8 +1330,8 @@ private fun RenderCanvasLayerNode(
                         else -> 3f
                     }
                     val texScale = uniformZoom
-                        .coerceAtMost(1024f / (boxPx * padRatio).coerceAtLeast(1f))
-                        .coerceAtLeast(0.5f)
+                        .coerceAtMost(1024f / (maxOf(boxWpx, boxHpx) * padRatio).coerceAtLeast(1f))
+                        .coerceAtLeast(0.35f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
                     val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
                     val preparedGroupPair = remember(
@@ -1276,6 +1342,8 @@ private fun RenderCanvasLayerNode(
                         canvasWpx,
                         canvasHpx,
                         baseUnitPx,
+                        boxWpx,
+                        boxHpx,
                         texScale,
                         density,
                         layer.fillStyle,
@@ -1284,8 +1352,8 @@ private fun RenderCanvasLayerNode(
                         layer.eraseMaskUri,
                         eraseMaskBmp
                     ) {
-                        val tw = (boxPx * padRatio * texScale).roundToInt().coerceIn(48, 1200)
-                        val th = (boxPx * padRatio * texScale).roundToInt().coerceIn(48, 1200)
+                        val tw = (boxWpx * padRatio * texScale).roundToInt().coerceIn(48, 1200)
+                        val th = (boxHpx * padRatio * texScale).roundToInt().coerceIn(48, 1200)
                         val rawGroupBmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888).also { bmp ->
                             val gc = AndroidCanvas(bmp)
                             gc.translate(tw / 2f, th / 2f)
@@ -1332,29 +1400,17 @@ private fun RenderCanvasLayerNode(
                     val effPadRatioX = preparedGroupPair.second
                     val effPadRatioY = preparedGroupPair.third
 
-                    val effectiveLiveCrop = layer.effectiveLiveCrop
-                    val groupEffNorm = remember(effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical) {
-                        computeEffectiveNormalizedRect(RectF(0f, 0f, 1f, 1f), effectiveLiveCrop, isBeingCropped, layer.flipHorizontal, layer.flipVertical)
+                    val meshBounds = remember(boxWpx, boxHpx, layer.transform3D) {
+                        LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D)
                     }
-                    val groupEffLocalRect = remember(groupEffNorm, boxPx) {
-                        RectF(
-                            groupEffNorm.left * boxPx,
-                            groupEffNorm.top * boxPx,
-                            groupEffNorm.right * boxPx,
-                            groupEffNorm.bottom * boxPx
-                        )
-                    }
-                    val meshBounds = remember(boxPx, layer.transform3D) {
-                        LayerTransformMatrix.computeMeshBoundingBox(boxPx, boxPx, layer.transform3D)
-                    }
-                    val hitBounds = remember(groupEffLocalRect, boxPx, layer.transform3D) {
+                    val hitBounds = remember(groupEffLocalRect, boxWpx, boxHpx, layer.transform3D) {
                         val effQuad = LayerTransformMatrix.mapQuadForRect(
                             left = groupEffLocalRect.left,
                             top = groupEffLocalRect.top,
                             right = groupEffLocalRect.right,
                             bottom = groupEffLocalRect.bottom,
-                            boxW = boxPx,
-                            boxH = boxPx,
+                            boxW = boxWpx,
+                            boxH = boxHpx,
                             transform3D = layer.transform3D
                         )
                         LayerTransformMatrix.computeQuadBoundingBox(effQuad, paddingPx = 0f)
@@ -1364,7 +1420,7 @@ private fun RenderCanvasLayerNode(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .size(boxDp)
+                                .size(width = boxWdp, height = boxHdp)
                                 .graphicsLayer {
                                     scaleX = if (layer.flipHorizontal) -1f else 1f
                                     scaleY = if (layer.flipVertical) -1f else 1f
@@ -1446,8 +1502,8 @@ private fun RenderCanvasLayerNode(
                         if (isBeingStretched) {
                             StretchHandlesOverlay(
                                 targetLayer = layer,
-                                boxWpx = boxPx,
-                                boxHpx = boxPx,
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
                                 originX = groupOriginX,
                                 originY = groupOriginY,
                                 localRect = groupEffLocalRect,
@@ -1461,9 +1517,30 @@ private fun RenderCanvasLayerNode(
                                 onAnchoredStretch = onAnchoredStretch
                             )
                         } else if (showDots && !effectiveLocked) {
+                            val visSilhouetteRect = remember(
+                                groupEffLocalRect,
+                                boxWpx,
+                                boxHpx,
+                                effPadRatioX,
+                                effPadRatioY,
+                                layer.transform3D,
+                                layer.flipHorizontal,
+                                layer.flipVertical
+                            ) {
+                                computeVisualSilhouetteLocalRect(
+                                    boxWpx = boxWpx,
+                                    boxHpx = boxHpx,
+                                    contentLocalRect = groupEffLocalRect,
+                                    padRatioX = effPadRatioX,
+                                    padRatioY = effPadRatioY,
+                                    transform3D = layer.transform3D,
+                                    flipH = layer.flipHorizontal,
+                                    flipV = layer.flipVertical
+                                )
+                            }
                             SelectionDotHandlesOverlay(
-                                boxWpx = boxPx,
-                                boxHpx = boxPx,
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
                                 originX = groupOriginX,
                                 originY = groupOriginY,
                                 localRect = groupEffLocalRect,
@@ -1471,7 +1548,44 @@ private fun RenderCanvasLayerNode(
                                 targetLayer = layer,
                                 parentScale = parentScale,
                                 canvasZoom = canvasZoom,
-                                hideVisuals = hideSelectionVisuals
+                                hideVisuals = hideSelectionVisuals,
+                                silhouetteLocalRect = visSilhouetteRect,
+                                silhouetteKey = listOf(
+                                    styledGroupBmp,
+                                    effectiveLiveCrop,
+                                    isBeingCropped,
+                                    layer.transform3D,
+                                    layer.flipHorizontal,
+                                    layer.flipVertical
+                                ),
+                                silhouetteDrawer = { nc, _, _ ->
+                                    nc.save()
+                                    nc.translate(-visSilhouetteRect.left, -visSilhouetteRect.top)
+                                    if (layer.flipHorizontal || layer.flipVertical) {
+                                        nc.scale(
+                                            if (layer.flipHorizontal) -1f else 1f,
+                                            if (layer.flipVertical) -1f else 1f,
+                                            boxWpx * 0.5f,
+                                            boxHpx * 0.5f
+                                        )
+                                    }
+                                    if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
+                                        val localBounds = LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D)
+                                        LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
+                                    }
+                                    LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                                        canvas = nc,
+                                        bmp = styledGroupBmp,
+                                        boxW = boxWpx,
+                                        boxH = boxHpx,
+                                        transform3D = layer.transform3D,
+                                        blendMode = LayerBlendMode.NORMAL,
+                                        alphaInt = 255,
+                                        padRatioX = effPadRatioX,
+                                        padRatioY = effPadRatioY
+                                    )
+                                    nc.restore()
+                                }
                             )
                         }
 
@@ -1479,6 +1593,23 @@ private fun RenderCanvasLayerNode(
                 } else {
                     val filterExpandedChildren = isCreatorViewActive && !isPreviewMirror && layer.isExpanded && primarySelectedId != layer.id
                     Box(modifier = Modifier.fillMaxSize()) {
+                        if (!layer.isExpanded) {
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            (groupOriginX + groupEffLocalRect.left).roundToInt(),
+                                            (groupOriginY + groupEffLocalRect.top).roundToInt()
+                                        )
+                                    }
+                                    .size(
+                                        width = with(LocalDensity.current) { groupEffLocalRect.width().coerceAtLeast(1f).toDp() },
+                                        height = with(LocalDensity.current) { groupEffLocalRect.height().coerceAtLeast(1f).toDp() }
+                                    )
+                                    .then(bodyGestureModifier)
+                                    .testTag("layer_hit_box_${layer.id}")
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1536,11 +1667,11 @@ private fun RenderCanvasLayerNode(
                         if (!layer.isExpanded && isBeingStretched) {
                             StretchHandlesOverlay(
                                 targetLayer = layer,
-                                boxWpx = boxPx,
-                                boxHpx = boxPx,
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
                                 originX = groupOriginX,
                                 originY = groupOriginY,
-                                localRect = RectF(0f, 0f, boxPx, boxPx),
+                                localRect = groupEffLocalRect,
                                 parentScale = parentScale,
                                 canvasZoom = canvasZoom,
                                 canvasWpx = canvasWpx,
@@ -1551,16 +1682,75 @@ private fun RenderCanvasLayerNode(
                                 onAnchoredStretch = onAnchoredStretch
                             )
                         } else if (!layer.isExpanded && showDots && !effectiveLocked) {
+                            val visSilhouetteRect = remember(
+                                groupEffLocalRect,
+                                boxWpx,
+                                boxHpx,
+                                baseUnitPx
+                            ) {
+                                computeVisualSilhouetteLocalRect(
+                                    boxWpx = boxWpx,
+                                    boxHpx = boxHpx,
+                                    contentLocalRect = groupEffLocalRect,
+                                    padRatioX = 1f,
+                                    padRatioY = 1f,
+                                    transform3D = layer.transform3D,
+                                    flipH = layer.flipHorizontal,
+                                    flipV = layer.flipVertical,
+                                    extraPadPx = maxOf(boxWpx, boxHpx) * 0.14f
+                                )
+                            }
                             SelectionDotHandlesOverlay(
-                                boxWpx = boxPx,
-                                boxHpx = boxPx,
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
                                 originX = groupOriginX,
                                 originY = groupOriginY,
+                                localRect = groupEffLocalRect,
                                 dotColor = dotAccent,
                                 targetLayer = layer,
                                 parentScale = parentScale,
                                 canvasZoom = canvasZoom,
-                                hideVisuals = hideSelectionVisuals
+                                hideVisuals = hideSelectionVisuals,
+                                silhouetteLocalRect = visSilhouetteRect,
+                                silhouetteKey = listOf(
+                                    layer.children,
+                                    canvasWpx,
+                                    canvasHpx,
+                                    baseUnitPx,
+                                    density,
+                                    layer.flipHorizontal,
+                                    layer.flipVertical,
+                                    imageBitmaps.size
+                                ),
+                                silhouetteDrawer = { nc, _, _ ->
+                                    nc.save()
+                                    nc.translate(-visSilhouetteRect.left, -visSilhouetteRect.top)
+                                    if (layer.flipHorizontal || layer.flipVertical) {
+                                        nc.scale(
+                                            if (layer.flipHorizontal) -1f else 1f,
+                                            if (layer.flipVertical) -1f else 1f,
+                                            boxWpx * 0.5f,
+                                            boxHpx * 0.5f
+                                        )
+                                    }
+                                    nc.translate(boxWpx * 0.5f, boxHpx * 0.5f)
+                                    layer.children.forEach { child ->
+                                        renderGroupChildToAndroidCanvas(
+                                            canvas = nc,
+                                            layer = child,
+                                            document = document,
+                                            imageBitmaps = imageBitmaps,
+                                            fontRenderEngine = fontRenderEngine,
+                                            canvasWpx = canvasWpx,
+                                            canvasHpx = canvasHpx,
+                                            baseUnitPx = baseUnitPx,
+                                            density = density,
+                                            parentOpacity = 1f,
+                                            parentScale = parentScale * layer.scale
+                                        )
+                                    }
+                                    nc.restore()
+                                }
                             )
                         }
                     }
@@ -1812,6 +2002,27 @@ private fun RenderCanvasLayerNode(
                                     onAnchoredStretch = onAnchoredStretch
                                 )
                             } else if (showDots && parentGroup == null) {
+                                val visSilhouetteRect = remember(
+                                    imgEffLocalRect,
+                                    boxWpx,
+                                    boxHpx,
+                                    prX,
+                                    prY,
+                                    layer.transform3D,
+                                    layer.flipHorizontal,
+                                    layer.flipVertical
+                                ) {
+                                    computeVisualSilhouetteLocalRect(
+                                        boxWpx = boxWpx,
+                                        boxHpx = boxHpx,
+                                        contentLocalRect = imgEffLocalRect,
+                                        padRatioX = prX,
+                                        padRatioY = prY,
+                                        transform3D = layer.transform3D,
+                                        flipH = layer.flipHorizontal,
+                                        flipV = layer.flipVertical
+                                    )
+                                }
                                 SelectionDotHandlesOverlay(
                                     boxWpx = boxWpx,
                                     boxHpx = boxHpx,
@@ -1822,7 +2033,44 @@ private fun RenderCanvasLayerNode(
                                     targetLayer = layer,
                                     parentScale = parentScale,
                                     canvasZoom = canvasZoom,
-                                    hideVisuals = hideSelectionVisuals
+                                    hideVisuals = hideSelectionVisuals,
+                                    silhouetteLocalRect = visSilhouetteRect,
+                                    silhouetteKey = listOf(
+                                        styledBmp,
+                                        effectiveLiveCrop,
+                                        isBeingCropped,
+                                        layer.transform3D,
+                                        layer.flipHorizontal,
+                                        layer.flipVertical
+                                    ),
+                                    silhouetteDrawer = { nc, _, _ ->
+                                        nc.save()
+                                        nc.translate(-visSilhouetteRect.left, -visSilhouetteRect.top)
+                                        if (layer.flipHorizontal || layer.flipVertical) {
+                                            nc.scale(
+                                                if (layer.flipHorizontal) -1f else 1f,
+                                                if (layer.flipVertical) -1f else 1f,
+                                                boxWpx * 0.5f,
+                                                boxHpx * 0.5f
+                                            )
+                                        }
+                                        if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
+                                            val localBounds = LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D)
+                                            LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
+                                        }
+                                        LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                                            canvas = nc,
+                                            bmp = styledBmp,
+                                            boxW = boxWpx,
+                                            boxH = boxHpx,
+                                            transform3D = layer.transform3D,
+                                            blendMode = LayerBlendMode.NORMAL,
+                                            alphaInt = 255,
+                                            padRatioX = prX,
+                                            padRatioY = prY
+                                        )
+                                        nc.restore()
+                                    }
                                 )
                             }
 
@@ -1953,6 +2201,18 @@ private fun RenderCanvasLayerNode(
                                     onAnchoredStretch = onAnchoredStretch
                                 )
                             } else if (showDots && parentGroup == null) {
+                                val visSilhouetteRect = remember(imgEffLocalRect, boxWpx, boxHpx) {
+                                    computeVisualSilhouetteLocalRect(
+                                        boxWpx = boxWpx,
+                                        boxHpx = boxHpx,
+                                        contentLocalRect = imgEffLocalRect,
+                                        padRatioX = 1f,
+                                        padRatioY = 1f,
+                                        transform3D = layer.transform3D,
+                                        flipH = layer.flipHorizontal,
+                                        flipV = layer.flipVertical
+                                    )
+                                }
                                 SelectionDotHandlesOverlay(
                                     boxWpx = boxWpx,
                                     boxHpx = boxHpx,
@@ -1963,7 +2223,43 @@ private fun RenderCanvasLayerNode(
                                     targetLayer = layer,
                                     parentScale = parentScale,
                                     canvasZoom = canvasZoom,
-                                    hideVisuals = hideSelectionVisuals
+                                    hideVisuals = hideSelectionVisuals,
+                                    silhouetteLocalRect = visSilhouetteRect,
+                                    silhouetteKey = listOf(
+                                        bmp,
+                                        cropNorm,
+                                        layer.cropShape,
+                                        layer.flipHorizontal,
+                                        layer.flipVertical
+                                    ),
+                                    silhouetteDrawer = { nc, _, _ ->
+                                        nc.save()
+                                        nc.translate(-visSilhouetteRect.left, -visSilhouetteRect.top)
+                                        if (layer.flipHorizontal || layer.flipVertical) {
+                                            nc.scale(
+                                                if (layer.flipHorizontal) -1f else 1f,
+                                                if (layer.flipVertical) -1f else 1f,
+                                                boxWpx * 0.5f,
+                                                boxHpx * 0.5f
+                                            )
+                                        }
+                                        val dst = RectF(0f, 0f, boxWpx, boxHpx)
+                                        if (layer.cropShape == ImageCropShape.CIRCLE) {
+                                            val oval = android.graphics.Path().apply {
+                                                addOval(dst, android.graphics.Path.Direction.CW)
+                                            }
+                                            nc.clipPath(oval)
+                                        }
+                                        val srcRect = AndroidRect(
+                                            (cropNorm.left * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0)),
+                                            (cropNorm.top * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0)),
+                                            (cropNorm.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
+                                            (cropNorm.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
+                                        )
+                                        val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+                                        nc.drawBitmap(bmp, srcRect, dst, p)
+                                        nc.restore()
+                                    }
                                 )
                             }
                         }
@@ -2083,6 +2379,7 @@ private fun RenderCanvasLayerNode(
                         .coerceAtLeast(0.25f)
                     val fillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
                     val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
+                    val bakeCroppedTextEffects = !isBeingCropped && !effectiveLiveCrop.isFull()
                     val preparedTextPair = remember(
                         layer.text,
                         layer.fontId,
@@ -2112,79 +2409,103 @@ private fun RenderCanvasLayerNode(
                         fillMediaBmp,
                         layer.eraseMaskUri,
                         eraseMaskBmp,
+                        bakeCroppedTextEffects,
+                        effectiveLiveCrop,
                         document.emojiSourceMode,
                         document.appEmojiFontId,
                         boxWpx,
                         boxHpx,
                         texScale
                     ) {
-                        val tw = (boxWpx * texScale).roundToInt().coerceIn(24, 1200)
-                        val th = (boxHpx * texScale).roundToInt().coerceIn(24, 1200)
-                        val glowBleed = if (layer.glowEnabled) {
-                            (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
-                                .roundToInt().coerceIn(0, 220)
-                        } else 0
-                        val accentBleed = run {
-                            val active = layer.accent.effectiveEnabledEffects()
-                            if (active.isEmpty()) 0 else {
-                                var maxRawBleed = 0f
-                                for (effectMode in active) {
-                                    val rawBleed = when (effectMode) {
-                                        com.example.model.LayerAccentMode.OUTLINE,
-                                        com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
-                                        com.example.model.LayerAccentMode.BACKGROUND,
-                                        com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                                        com.example.model.LayerAccentMode.THREE_D ->
-                                            layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
-                                        com.example.model.LayerAccentMode.SHADOW ->
-                                            layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
-                                        com.example.model.LayerAccentMode.NONE -> 0f
-                                    }
-                                    maxRawBleed = maxOf(maxRawBleed, rawBleed)
-                                }
-                                (maxRawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
-                            }
-                        }
-                        val totalBleed = maxOf(glowBleed, accentBleed)
-                        val fullTw = (tw + totalBleed * 2).coerceAtMost(2048)
-                        val fullTh = (th + totalBleed * 2).coerceAtMost(2048)
-                        val rawTxtBmp = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888).also { bmp ->
-                            val tc = AndroidCanvas(bmp)
-                            tc.translate(fullTw / 2f, fullTh / 2f)
-                            fontRenderEngine.drawTextLayerOnCanvas(
-                                canvas = tc,
-                                layer = layer.copy(opacity = 1f),
-                                effectiveFontSizePx = effPx * texScale,
-                                maxWidthPx = maxBoxW * texScale,
+                        if (bakeCroppedTextEffects) {
+                            val croppedRes = LayerEffectsHelper.renderCroppedTextWithOuterEffects(
+                                layer = layer,
+                                fontRenderEngine = fontRenderEngine,
+                                effectiveFontSizePx = effPx,
+                                maxWidthPx = maxBoxW,
+                                exactWrapWidthPx = exactWrapPx,
                                 emojiSourceMode = document.emojiSourceMode,
                                 appEmojiFontId = document.appEmojiFontId,
-                                exactWrapWidthPx = exactWrapPx?.let { it * texScale },
-                                fillStyle = layer.fillStyle,
-                                fillMediaBmp = fillMediaBmp
+                                boxWpx = boxWpx,
+                                boxHpx = boxHpx,
+                                texScale = texScale,
+                                fillMediaBmp = fillMediaBmp,
+                                eraseMaskBmp = eraseMaskBmp,
+                                applyEraseMask = true,
+                                maxPrepDim = 1200,
+                                maxOutputDim = 2048,
+                                liveCrop = effectiveLiveCrop
                             )
+                            Triple(croppedRes.bitmap, croppedRes.padRatioX, croppedRes.padRatioY)
+                        } else {
+                            val tw = (boxWpx * texScale).roundToInt().coerceIn(24, 1200)
+                            val th = (boxHpx * texScale).roundToInt().coerceIn(24, 1200)
+                            val glowBleed = if (layer.glowEnabled) {
+                                (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
+                                    .roundToInt().coerceIn(0, 220)
+                            } else 0
+                            val accentBleed = run {
+                                val active = layer.accent.effectiveEnabledEffects()
+                                if (active.isEmpty()) 0 else {
+                                    var maxRawBleed = 0f
+                                    for (effectMode in active) {
+                                        val rawBleed = when (effectMode) {
+                                            com.example.model.LayerAccentMode.OUTLINE,
+                                            com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
+                                            com.example.model.LayerAccentMode.BACKGROUND,
+                                            com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
+                                            com.example.model.LayerAccentMode.THREE_D ->
+                                                layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
+                                            com.example.model.LayerAccentMode.SHADOW ->
+                                                layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                            com.example.model.LayerAccentMode.NONE -> 0f
+                                        }
+                                        maxRawBleed = maxOf(maxRawBleed, rawBleed)
+                                    }
+                                    (maxRawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
+                                }
+                            }
+                            val totalBleed = maxOf(glowBleed, accentBleed)
+                            val fullTw = (tw + totalBleed * 2).coerceAtMost(2048)
+                            val fullTh = (th + totalBleed * 2).coerceAtMost(2048)
+                            val rawTxtBmp = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888).also { bmp ->
+                                val tc = AndroidCanvas(bmp)
+                                tc.translate(fullTw / 2f, fullTh / 2f)
+                                fontRenderEngine.drawTextLayerOnCanvas(
+                                    canvas = tc,
+                                    layer = layer.copy(opacity = 1f),
+                                    effectiveFontSizePx = effPx * texScale,
+                                    maxWidthPx = maxBoxW * texScale,
+                                    emojiSourceMode = document.emojiSourceMode,
+                                    appEmojiFontId = document.appEmojiFontId,
+                                    exactWrapWidthPx = exactWrapPx?.let { it * texScale },
+                                    fillStyle = layer.fillStyle,
+                                    fillMediaBmp = fillMediaBmp
+                                )
+                            }
+                            val eff = LayerEffectsHelper.applyFillAndOuterEffects(
+                                sourceBmp = rawTxtBmp,
+                                fillStyle = layer.fillStyle,
+                                fillMediaBmp = fillMediaBmp,
+                                effectStyle = layer.effectStyle,
+                                applyOuterStrokeAndShadow = false,
+                                effectScale = texScale,
+                                applyFill = false
+                            )
+                            if (eff.bitmap !== rawTxtBmp) {
+                                rawTxtBmp.recycle()
+                            }
+                            val prX = eff.bitmap.width.toFloat() / tw.toFloat()
+                            val prY = eff.bitmap.height.toFloat() / th.toFloat()
+                            val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                                sourceBmp = eff.bitmap,
+                                eraseMaskBmp = eraseMaskBmp,
+                                padRatioX = prX,
+                                padRatioY = prY,
+                                recycleSourceOnReplace = true
+                            )
+                            Triple(finalTxtBmp, prX, prY)
                         }
-                        val eff = LayerEffectsHelper.applyFillAndOuterEffects(
-                            sourceBmp = rawTxtBmp,
-                            fillStyle = layer.fillStyle,
-                            fillMediaBmp = fillMediaBmp,
-                            effectStyle = layer.effectStyle,
-                            applyOuterStrokeAndShadow = false,
-                            effectScale = texScale,
-                            applyFill = false
-                        )
-                        if (eff.bitmap !== rawTxtBmp) {
-                            rawTxtBmp.recycle()
-                        }
-                        val prX = eff.bitmap.width.toFloat() / tw.toFloat()
-                        val prY = eff.bitmap.height.toFloat() / th.toFloat()
-                        val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
-                            sourceBmp = eff.bitmap,
-                            eraseMaskBmp = eraseMaskBmp,
-                            padRatioX = prX,
-                            padRatioY = prY,
-                            recycleSourceOnReplace = true
-                        )
-                        Triple(finalTxtBmp, prX, prY)
                     }
                     val styledTextBmp = preparedTextPair.first
                     val prX = preparedTextPair.second
@@ -2224,7 +2545,7 @@ private fun RenderCanvasLayerNode(
                                         size.height,
                                         layer.transform3D
                                     )
-                                    val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull()) {
+                                    val sc = if (!isBeingCropped && !effectiveLiveCrop.isFull() && !bakeCroppedTextEffects) {
                                         nc.save().also {
                                             LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
                                         }
@@ -2307,6 +2628,27 @@ private fun RenderCanvasLayerNode(
                                 onAnchoredStretch = onAnchoredStretch
                             )
                         } else if (showDots && parentGroup == null) {
+                            val visSilhouetteRect = remember(
+                                textEffLocalRect,
+                                boxWpx,
+                                boxHpx,
+                                prX,
+                                prY,
+                                layer.transform3D,
+                                layer.flipHorizontal,
+                                layer.flipVertical
+                            ) {
+                                computeVisualSilhouetteLocalRect(
+                                    boxWpx = boxWpx,
+                                    boxHpx = boxHpx,
+                                    contentLocalRect = textEffLocalRect,
+                                    padRatioX = prX,
+                                    padRatioY = prY,
+                                    transform3D = layer.transform3D,
+                                    flipH = layer.flipHorizontal,
+                                    flipV = layer.flipVertical
+                                )
+                            }
                             TextSelectionHandlesOverlay(
                                 boxWpx = boxWpx,
                                 boxHpx = boxHpx,
@@ -2317,7 +2659,45 @@ private fun RenderCanvasLayerNode(
                                 targetLayer = layer,
                                 parentScale = parentScale,
                                 canvasZoom = canvasZoom,
-                                hideVisuals = hideSelectionVisuals
+                                hideVisuals = hideSelectionVisuals,
+                                silhouetteLocalRect = visSilhouetteRect,
+                                silhouetteKey = listOf(
+                                    styledTextBmp,
+                                    effectiveLiveCrop,
+                                    isBeingCropped,
+                                    bakeCroppedTextEffects,
+                                    layer.transform3D,
+                                    layer.flipHorizontal,
+                                    layer.flipVertical
+                                ),
+                                silhouetteDrawer = { nc, _, _ ->
+                                    nc.save()
+                                    nc.translate(-visSilhouetteRect.left, -visSilhouetteRect.top)
+                                    if (layer.flipHorizontal || layer.flipVertical) {
+                                        nc.scale(
+                                            if (layer.flipHorizontal) -1f else 1f,
+                                            if (layer.flipVertical) -1f else 1f,
+                                            boxWpx * 0.5f,
+                                            boxHpx * 0.5f
+                                        )
+                                    }
+                                    if (!isBeingCropped && !effectiveLiveCrop.isFull() && !bakeCroppedTextEffects) {
+                                        val localBounds = LayerTransformMatrix.computeMeshBoundingBox(boxWpx, boxHpx, layer.transform3D)
+                                        LayerEffectsHelper.clipLiveCropRect(nc, effectiveLiveCrop, localBounds)
+                                    }
+                                    LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                                        canvas = nc,
+                                        bmp = styledTextBmp,
+                                        boxW = boxWpx,
+                                        boxH = boxHpx,
+                                        transform3D = layer.transform3D,
+                                        blendMode = LayerBlendMode.NORMAL,
+                                        alphaInt = 255,
+                                        padRatioX = prX,
+                                        padRatioY = prY
+                                    )
+                                    nc.restore()
+                                }
                             )
                         }
 
@@ -2399,6 +2779,27 @@ private fun RenderCanvasLayerNode(
                                 onAnchoredStretch = onAnchoredStretch
                             )
                         } else if (showDots && parentGroup == null) {
+                            val extraGlowPad = if (layer.glowEnabled) {
+                                ((layer.glowSize + layer.glowSpread) * (effPx / 36f) * 0.9f + 12f).coerceIn(8f, 160f)
+                            } else 6f
+                            val visSilhouetteRect = remember(
+                                textEffLocalRect,
+                                boxWpx,
+                                boxHpx,
+                                extraGlowPad
+                            ) {
+                                computeVisualSilhouetteLocalRect(
+                                    boxWpx = boxWpx,
+                                    boxHpx = boxHpx,
+                                    contentLocalRect = RectF(0f, 0f, boxWpx, boxHpx),
+                                    padRatioX = 1f,
+                                    padRatioY = 1f,
+                                    transform3D = layer.transform3D,
+                                    flipH = layer.flipHorizontal,
+                                    flipV = layer.flipVertical,
+                                    extraPadPx = extraGlowPad
+                                )
+                            }
                             TextSelectionHandlesOverlay(
                                 boxWpx = boxWpx,
                                 boxHpx = boxHpx,
@@ -2409,7 +2810,67 @@ private fun RenderCanvasLayerNode(
                                 targetLayer = layer,
                                 parentScale = parentScale,
                                 canvasZoom = canvasZoom,
-                                hideVisuals = hideSelectionVisuals
+                                hideVisuals = hideSelectionVisuals,
+                                silhouetteLocalRect = visSilhouetteRect,
+                                silhouetteKey = listOf(
+                                    layer.text,
+                                    layer.fontId,
+                                    layer.fontSizeSp,
+                                    layer.isBold,
+                                    layer.isItalic,
+                                    layer.isUnderline,
+                                    layer.isStrikethrough,
+                                    layer.strokeWidth,
+                                    layer.bgPillEnabled,
+                                    layer.glowEnabled,
+                                    layer.glowSpread,
+                                    layer.glowSize,
+                                    layer.letterSpacing,
+                                    layer.wordSpacing,
+                                    layer.spacingEnabled,
+                                    layer.lineSpacingMultiplier,
+                                    layer.align,
+                                    layer.wrapWidthNorm,
+                                    layer.accent,
+                                    layer.preset,
+                                    layer.effectiveLiveCrop,
+                                    layer.flipHorizontal,
+                                    layer.flipVertical,
+                                    boxWpx,
+                                    boxHpx
+                                ),
+                                silhouetteDrawer = { nc, _, _ ->
+                                    nc.save()
+                                    nc.translate(-visSilhouetteRect.left, -visSilhouetteRect.top)
+                                    if (layer.flipHorizontal || layer.flipVertical) {
+                                        nc.scale(
+                                            if (layer.flipHorizontal) -1f else 1f,
+                                            if (layer.flipVertical) -1f else 1f,
+                                            boxWpx * 0.5f,
+                                            boxHpx * 0.5f
+                                        )
+                                    }
+                                    if (!layer.effectiveLiveCrop.isFull()) {
+                                        LayerEffectsHelper.clipLiveCropRect(
+                                            nc,
+                                            layer.effectiveLiveCrop,
+                                            LayerTransformMatrix.LocalBounds(0f, 0f, boxWpx, boxHpx)
+                                        )
+                                    }
+                                    nc.translate(boxWpx * 0.5f, boxHpx * 0.5f)
+                                    fontRenderEngine.drawTextLayerOnCanvas(
+                                        canvas = nc,
+                                        layer = layer.copy(opacity = 1f),
+                                        effectiveFontSizePx = effPx,
+                                        maxWidthPx = maxBoxW,
+                                        emojiSourceMode = document.emojiSourceMode,
+                                        appEmojiFontId = document.appEmojiFontId,
+                                        exactWrapWidthPx = exactWrapPx,
+                                        fillStyle = layer.fillStyle,
+                                        fillMediaBmp = null
+                                    )
+                                    nc.restore()
+                                }
                             )
                         }
                     }
@@ -2422,7 +2883,7 @@ private fun RenderCanvasLayerNode(
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = "Locked",
-                tint = StudioAmber,
+                tint = StudioStyleTheme.colors.ink,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
@@ -2848,7 +3309,7 @@ private fun renderGroupChildToAndroidCanvas(
             val useOffscreenChildText = !layer.transform3D.isIdentity() ||
                 layer.blendMode != LayerBlendMode.NORMAL ||
                 layer.fillStyle.hasFill() ||
-                !layer.liveCrop.isFull() ||
+                !layer.effectiveLiveCrop.isFull() ||
                 !layer.eraseMaskUri.isNullOrBlank()
 
             val childFillMediaBmp = layer.fillStyle.fillMediaUri?.let { imageBitmaps[it] }
@@ -2867,92 +3328,121 @@ private fun renderGroupChildToAndroidCanvas(
             } else {
                 val bw = measured.widthPx.coerceAtLeast(48f)
                 val bh = measured.heightPx.coerceAtLeast(48f)
-                val tw = bw.roundToInt().coerceIn(24, 960)
-                val th = bh.roundToInt().coerceIn(24, 960)
-                val glowBleed = if (layer.glowEnabled) {
-                    (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * 1.4f)
-                        .roundToInt().coerceIn(0, 180)
-                } else 0
-                val accentBleed = run {
-                    val active = layer.accent.effectiveEnabledEffects()
-                    if (active.isEmpty()) 0 else {
-                        var maxRawBleed = 0f
-                        for (effectMode in active) {
-                            val rawBleed = when (effectMode) {
-                                com.example.model.LayerAccentMode.OUTLINE,
-                                com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
-                                com.example.model.LayerAccentMode.BACKGROUND,
-                                com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
-                                com.example.model.LayerAccentMode.THREE_D ->
-                                    layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
-                                com.example.model.LayerAccentMode.SHADOW ->
-                                    layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
-                                com.example.model.LayerAccentMode.NONE -> 0f
-                            }
-                            maxRawBleed = maxOf(maxRawBleed, rawBleed)
-                        }
-                        (maxRawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 360)
-                    }
-                }
-                val totalBleed = maxOf(glowBleed, accentBleed)
-                val fullTw = (tw + totalBleed * 2).coerceAtMost(1600)
-                val fullTh = (th + totalBleed * 2).coerceAtMost(1600)
-                val tb = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888)
-                val tc = AndroidCanvas(tb)
-                tc.translate(fullTw / 2f, fullTh / 2f)
-                fontRenderEngine.drawTextLayerOnCanvas(
-                    canvas = tc,
-                    layer = layer.copy(opacity = 1f),
-                    effectiveFontSizePx = effPx,
-                    maxWidthPx = (measured.widthPx + 4f).coerceAtMost(maxBoxW),
-                    emojiSourceMode = document.emojiSourceMode,
-                    appEmojiFontId = document.appEmojiFontId,
-                    exactWrapWidthPx = exactWrapPx,
-                    fillStyle = layer.fillStyle,
-                    fillMediaBmp = childFillMediaBmp
-                )
-                val eff = LayerEffectsHelper.applyFillAndOuterEffects(
-                    sourceBmp = tb,
-                    fillStyle = layer.fillStyle,
-                    fillMediaBmp = childFillMediaBmp,
-                    effectStyle = layer.effectStyle,
-                    applyOuterStrokeAndShadow = false,
-                    effectScale = 1f,
-                    applyFill = false
-                )
-                val prX = eff.bitmap.width.toFloat() / tw.toFloat()
-                val prY = eff.bitmap.height.toFloat() / th.toFloat()
                 val eraseMaskBmp = layer.eraseMaskUri?.let { imageBitmaps[it] }
-                val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
-                    sourceBmp = eff.bitmap,
-                    eraseMaskBmp = eraseMaskBmp,
-                    padRatioX = prX,
-                    padRatioY = prY,
-                    recycleSourceOnReplace = (eff.bitmap !== tb)
-                )
-                canvas.save()
-                canvas.translate(-bw / 2f, -bh / 2f)
-                if (!layer.liveCrop.isFull()) {
-                    LayerEffectsHelper.clipLiveCropRect(
-                        canvas,
-                        layer.liveCrop,
-                        LayerTransformMatrix.computeMeshBoundingBox(bw, bh, layer.transform3D)
+                if (!layer.effectiveLiveCrop.isFull()) {
+                    val croppedRes = LayerEffectsHelper.renderCroppedTextWithOuterEffects(
+                        layer = layer,
+                        fontRenderEngine = fontRenderEngine,
+                        effectiveFontSizePx = effPx,
+                        maxWidthPx = (measured.widthPx + 4f).coerceAtMost(maxBoxW),
+                        exactWrapWidthPx = exactWrapPx,
+                        emojiSourceMode = document.emojiSourceMode,
+                        appEmojiFontId = document.appEmojiFontId,
+                        boxWpx = bw,
+                        boxHpx = bh,
+                        texScale = 1f,
+                        fillMediaBmp = childFillMediaBmp,
+                        eraseMaskBmp = eraseMaskBmp,
+                        applyEraseMask = true,
+                        maxPrepDim = 960,
+                        maxOutputDim = 1600,
+                        liveCrop = layer.effectiveLiveCrop
                     )
+                    canvas.save()
+                    canvas.translate(-bw / 2f, -bh / 2f)
+                    LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                        canvas = canvas,
+                        bmp = croppedRes.bitmap,
+                        boxW = bw,
+                        boxH = bh,
+                        transform3D = layer.transform3D,
+                        blendMode = layer.blendMode,
+                        alphaInt = alphaInt,
+                        padRatioX = croppedRes.padRatioX,
+                        padRatioY = croppedRes.padRatioY
+                    )
+                    canvas.restore()
+                    if (!croppedRes.bitmap.isRecycled) croppedRes.bitmap.recycle()
+                } else {
+                    val tw = bw.roundToInt().coerceIn(24, 960)
+                    val th = bh.roundToInt().coerceIn(24, 960)
+                    val glowBleed = if (layer.glowEnabled) {
+                        (((layer.glowSpread * 0.25f) + (layer.glowSize * 0.75f) + 6f) * (effPx / 36f) * 1.4f)
+                            .roundToInt().coerceIn(0, 180)
+                    } else 0
+                    val accentBleed = run {
+                        val active = layer.accent.effectiveEnabledEffects()
+                        if (active.isEmpty()) 0 else {
+                            var maxRawBleed = 0f
+                            for (effectMode in active) {
+                                val rawBleed = when (effectMode) {
+                                    com.example.model.LayerAccentMode.OUTLINE,
+                                    com.example.model.LayerAccentMode.REVERSE_OUTLINE -> layer.accent.outlineWidth * 1.7f + 8f
+                                    com.example.model.LayerAccentMode.BACKGROUND,
+                                    com.example.model.LayerAccentMode.REVERSE_BACKGROUND -> layer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
+                                    com.example.model.LayerAccentMode.THREE_D ->
+                                        layer.accent.threeDDepth.coerceAtLeast(0f) + layer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + layer.accent.threeDRimWidth * 2f + 12f
+                                    com.example.model.LayerAccentMode.SHADOW ->
+                                        layer.accent.shadowThickness.coerceIn(0f, 40f) + layer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                    com.example.model.LayerAccentMode.NONE -> 0f
+                                }
+                                maxRawBleed = maxOf(maxRawBleed, rawBleed)
+                            }
+                            (maxRawBleed * (effPx / 36f)).roundToInt().coerceIn(0, 360)
+                        }
+                    }
+                    val totalBleed = maxOf(glowBleed, accentBleed)
+                    val fullTw = (tw + totalBleed * 2).coerceAtMost(1600)
+                    val fullTh = (th + totalBleed * 2).coerceAtMost(1600)
+                    val tb = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888)
+                    val tc = AndroidCanvas(tb)
+                    tc.translate(fullTw / 2f, fullTh / 2f)
+                    fontRenderEngine.drawTextLayerOnCanvas(
+                        canvas = tc,
+                        layer = layer.copy(opacity = 1f),
+                        effectiveFontSizePx = effPx,
+                        maxWidthPx = (measured.widthPx + 4f).coerceAtMost(maxBoxW),
+                        emojiSourceMode = document.emojiSourceMode,
+                        appEmojiFontId = document.appEmojiFontId,
+                        exactWrapWidthPx = exactWrapPx,
+                        fillStyle = layer.fillStyle,
+                        fillMediaBmp = childFillMediaBmp
+                    )
+                    val eff = LayerEffectsHelper.applyFillAndOuterEffects(
+                        sourceBmp = tb,
+                        fillStyle = layer.fillStyle,
+                        fillMediaBmp = childFillMediaBmp,
+                        effectStyle = layer.effectStyle,
+                        applyOuterStrokeAndShadow = false,
+                        effectScale = 1f,
+                        applyFill = false
+                    )
+                    val prX = eff.bitmap.width.toFloat() / tw.toFloat()
+                    val prY = eff.bitmap.height.toFloat() / th.toFloat()
+                    val finalTxtBmp = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                        sourceBmp = eff.bitmap,
+                        eraseMaskBmp = eraseMaskBmp,
+                        padRatioX = prX,
+                        padRatioY = prY,
+                        recycleSourceOnReplace = (eff.bitmap !== tb)
+                    )
+                    canvas.save()
+                    canvas.translate(-bw / 2f, -bh / 2f)
+                    LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                        canvas = canvas,
+                        bmp = finalTxtBmp,
+                        boxW = bw,
+                        boxH = bh,
+                        transform3D = layer.transform3D,
+                        blendMode = layer.blendMode,
+                        alphaInt = alphaInt,
+                        padRatioX = prX,
+                        padRatioY = prY
+                    )
+                    canvas.restore()
+                    if (finalTxtBmp !== tb && !finalTxtBmp.isRecycled) finalTxtBmp.recycle()
+                    tb.recycle()
                 }
-                LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
-                    canvas = canvas,
-                    bmp = finalTxtBmp,
-                    boxW = bw,
-                    boxH = bh,
-                    transform3D = layer.transform3D,
-                    blendMode = layer.blendMode,
-                    alphaInt = alphaInt,
-                    padRatioX = prX,
-                    padRatioY = prY
-                )
-                canvas.restore()
-                if (finalTxtBmp !== tb && !finalTxtBmp.isRecycled) finalTxtBmp.recycle()
-                tb.recycle()
             }
         }
     }
@@ -3026,11 +3516,6 @@ private fun buildPreparedImageBitmap(
     return out
 }
 
-/**
- * Visual-Only Selection Bounding Box Overlay (Image / Group):
- * Draws a crisp, scale-compensated indicator frame strictly to show which object is touched/selected.
- * Has zero pointerInput, zero interactive handles, and never restricts/clips effects or object motion.
- */
 @Composable
 private fun SelectionDotHandlesOverlay(
     boxWpx: Float,
@@ -3042,7 +3527,10 @@ private fun SelectionDotHandlesOverlay(
     targetLayer: EditorLayer,
     parentScale: Float = 1f,
     canvasZoom: Float = 1f,
-    hideVisuals: Boolean = false
+    hideVisuals: Boolean = false,
+    silhouetteLocalRect: RectF = localRect,
+    silhouetteKey: Any? = null,
+    silhouetteDrawer: ((AndroidCanvas, Float, Float) -> Unit)? = null
 ) {
     if (hideVisuals) return
     val liveLayer by rememberUpdatedState(targetLayer)
@@ -3056,13 +3544,16 @@ private fun SelectionDotHandlesOverlay(
         transform3D = liveLayer.transform3D,
         effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.001f),
         effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.001f),
-        frameColor = dotColor
+        frameColor = dotColor,
+        silhouetteLocalRect = silhouetteLocalRect,
+        silhouetteKey = silhouetteKey,
+        silhouetteDrawer = silhouetteDrawer
     )
 }
 
 /**
- * Visual-Only Selection Bounding Box Overlay (Text):
- * Draws a crisp, scale-compensated indicator frame strictly to show which text object is touched/selected.
+ * Visual-Only Selection Boundary Overlay (Text):
+ * Draws a crisp, smooth Shape-Aware Selection Boundary strictly around the visible text shape.
  * Has zero pointerInput, zero interactive handles, and never restricts/clips effects or text bounds.
  */
 @Composable
@@ -3076,7 +3567,10 @@ private fun TextSelectionHandlesOverlay(
     targetLayer: TextLayer,
     parentScale: Float = 1f,
     canvasZoom: Float = 1f,
-    hideVisuals: Boolean = false
+    hideVisuals: Boolean = false,
+    silhouetteLocalRect: RectF = localRect,
+    silhouetteKey: Any? = null,
+    silhouetteDrawer: ((AndroidCanvas, Float, Float) -> Unit)? = null
 ) {
     if (hideVisuals) return
     val liveLayer by rememberUpdatedState(targetLayer)
@@ -3090,7 +3584,259 @@ private fun TextSelectionHandlesOverlay(
         transform3D = liveLayer.transform3D,
         effectiveScaleX = (liveLayer.scale * liveLayer.stretchX * parentScale * canvasZoom).coerceAtLeast(0.001f),
         effectiveScaleY = (liveLayer.scale * liveLayer.stretchY * parentScale * canvasZoom).coerceAtLeast(0.001f),
-        frameColor = dotColor
+        frameColor = dotColor,
+        silhouetteLocalRect = silhouetteLocalRect,
+        silhouetteKey = silhouetteKey,
+        silhouetteDrawer = silhouetteDrawer
+    )
+}
+
+private fun computeVisualSilhouetteLocalRect(
+    boxWpx: Float,
+    boxHpx: Float,
+    contentLocalRect: RectF,
+    padRatioX: Float,
+    padRatioY: Float,
+    transform3D: com.example.model.Layer3DTransform,
+    flipH: Boolean,
+    flipV: Boolean,
+    extraPadPx: Float = 0f
+): RectF {
+    val safeW = boxWpx.coerceAtLeast(1f)
+    val safeH = boxHpx.coerceAtLeast(1f)
+    val padX = ((padRatioX - 1f).coerceAtLeast(0f) * 0.5f) * safeW
+    val padY = ((padRatioY - 1f).coerceAtLeast(0f) * 0.5f) * safeH
+    val hasExtra = padX > 0.5f || padY > 0.5f || !transform3D.isIdentity()
+    val rawRect = if (!hasExtra) {
+        RectF(contentLocalRect)
+    } else {
+        val baseL = minOf(contentLocalRect.left, -padX)
+        val baseT = minOf(contentLocalRect.top, -padY)
+        val baseR = maxOf(contentLocalRect.right, safeW + padX)
+        val baseB = maxOf(contentLocalRect.bottom, safeH + padY)
+        val mapped = if (transform3D.isIdentity()) {
+            RectF(baseL, baseT, baseR, baseB)
+        } else {
+            val quad = LayerTransformMatrix.mapQuadForRect(
+                left = baseL,
+                top = baseT,
+                right = baseR,
+                bottom = baseB,
+                boxW = safeW,
+                boxH = safeH,
+                transform3D = transform3D
+            )
+            val bb = LayerTransformMatrix.computeQuadBoundingBox(quad, paddingPx = 0f)
+            RectF(bb.minX, bb.minY, bb.maxX, bb.maxY)
+        }
+        val fl = if (flipH) safeW - mapped.right else mapped.left
+        val fr = if (flipH) safeW - mapped.left else mapped.right
+        val ft = if (flipV) safeH - mapped.bottom else mapped.top
+        val fb = if (flipV) safeH - mapped.top else mapped.bottom
+        RectF(minOf(fl, fr), minOf(ft, fb), maxOf(fl, fr), maxOf(ft, fb))
+    }
+    if (extraPadPx > 0.1f) {
+        rawRect.inset(-extraPadPx, -extraPadPx)
+    }
+    return rawRect
+}
+
+internal data class ShapeAwareContourResult(
+    val bitmap: Bitmap,
+    val marginScreenX: Float,
+    val marginScreenY: Float
+)
+
+private fun edt1D(
+    f: FloatArray,
+    d: FloatArray,
+    v: IntArray,
+    z: FloatArray,
+    len: Int
+) {
+    var k = 0
+    v[0] = 0
+    z[0] = Float.NEGATIVE_INFINITY
+    z[1] = Float.POSITIVE_INFINITY
+    for (q in 1 until len) {
+        var s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2f * q - 2f * v[k])
+        while (s <= z[k] && k > 0) {
+            k--
+            s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2f * q - 2f * v[k])
+        }
+        k++
+        v[k] = q
+        z[k] = s
+        z[k + 1] = Float.POSITIVE_INFINITY
+    }
+    k = 0
+    for (q in 0 until len) {
+        while (z[k + 1] < q) {
+            k++
+        }
+        val dx = (q - v[k]).toFloat()
+        d[q] = dx * dx + f[v[k]]
+    }
+}
+
+private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val denom = (edge1 - edge0).coerceAtLeast(1e-4f)
+    val t = ((x - edge0) / denom).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+internal fun buildShapeAwareSelectionOutlineBitmap(
+    visWpx: Float,
+    visHpx: Float,
+    sx: Float,
+    sy: Float,
+    densityPx: Float,
+    frameColorArgb: Int,
+    drawer: (AndroidCanvas, Float, Float) -> Unit
+): ShapeAwareContourResult? {
+    val screenW = (visWpx * sx).coerceAtLeast(2f)
+    val screenH = (visHpx * sy).coerceAtLeast(2f)
+    val maxScreenSide = maxOf(screenW, screenH).coerceAtLeast(1f)
+    val maxCoreDim = 320f
+    val bufScale = minOf(1f, maxCoreDim / maxScreenSide).coerceAtLeast(0.08f)
+
+    val coreW = (screenW * bufScale).roundToInt().coerceIn(8, 320)
+    val coreH = (screenH * bufScale).roundToInt().coerceIn(8, 320)
+    val scaleXToBuf = coreW.toFloat() / visWpx.coerceAtLeast(1f)
+    val scaleYToBuf = coreH.toFloat() / visHpx.coerceAtLeast(1f)
+    val effBufPerScreen = (coreW.toFloat() / screenW).coerceAtLeast(0.05f)
+
+    val gapScreenPx = 4.5f * densityPx
+    val strokeScreenPx = maxOf(2.0f * densityPx, 1.25f / effBufPerScreen)
+    val glowScreenPx = maxOf(4.2f * densityPx, 2.2f / effBufPerScreen)
+    val maxEffectReachScreen = gapScreenPx + strokeScreenPx + glowScreenPx * 1.9f
+    val marginBuf = ceil(maxOf(maxEffectReachScreen * effBufPerScreen, 4f) + 2f).toInt().coerceIn(6, 72)
+
+    val totalW = coreW + marginBuf * 2
+    val totalH = coreH + marginBuf * 2
+    val totalPixels = totalW * totalH
+
+    val srcBmp = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
+    val sc = AndroidCanvas(srcBmp)
+    sc.translate(marginBuf.toFloat(), marginBuf.toFloat())
+    sc.scale(scaleXToBuf, scaleYToBuf)
+    drawer(sc, visWpx, visHpx)
+
+    val pixels = IntArray(totalPixels)
+    srcBmp.getPixels(pixels, 0, totalW, 0, 0, totalW, totalH)
+    srcBmp.recycle()
+
+    val inside = BooleanArray(totalPixels)
+    var anyOpaque = false
+    for (i in 0 until totalPixels) {
+        val alpha = (pixels[i] ushr 24) and 0xFF
+        if (alpha >= 20) {
+            inside[i] = true
+            anyOpaque = true
+        }
+    }
+    if (!anyOpaque) return null
+
+    // Flood-fill strictly from exterior border so enclosed interior holes ("o", "e", center loops)
+    // do not receive distracting inner rings, while exterior concavities & multi-object gaps curve cleanly.
+    val exterior = BooleanArray(totalPixels)
+    val queue = IntArray(totalPixels)
+    var qHead = 0
+    var qTail = 0
+    fun enqueue(idx: Int) {
+        if (!inside[idx] && !exterior[idx]) {
+            exterior[idx] = true
+            queue[qTail++] = idx
+        }
+    }
+    for (x in 0 until totalW) {
+        enqueue(x)
+        enqueue((totalH - 1) * totalW + x)
+    }
+    for (y in 1 until (totalH - 1)) {
+        enqueue(y * totalW)
+        enqueue(y * totalW + (totalW - 1))
+    }
+    while (qHead < qTail) {
+        val cur = queue[qHead++]
+        val cx = cur % totalW
+        val cy = cur / totalW
+        if (cx > 0) enqueue(cur - 1)
+        if (cx + 1 < totalW) enqueue(cur + 1)
+        if (cy > 0) enqueue(cur - totalW)
+        if (cy + 1 < totalH) enqueue(cur + totalW)
+    }
+
+    val inf = 4_000_000f
+    val colDistSq = FloatArray(totalPixels)
+    val distSq = FloatArray(totalPixels)
+    val maxSide = maxOf(totalW, totalH)
+    val fBuf = FloatArray(maxSide)
+    val dBuf = FloatArray(maxSide)
+    val vBuf = IntArray(maxSide)
+    val zBuf = FloatArray(maxSide + 1)
+
+    for (x in 0 until totalW) {
+        for (y in 0 until totalH) {
+            fBuf[y] = if (!exterior[y * totalW + x]) 0f else inf
+        }
+        edt1D(fBuf, dBuf, vBuf, zBuf, totalH)
+        for (y in 0 until totalH) {
+            colDistSq[y * totalW + x] = dBuf[y]
+        }
+    }
+    for (y in 0 until totalH) {
+        val rowOff = y * totalW
+        for (x in 0 until totalW) {
+            fBuf[x] = colDistSq[rowOff + x]
+        }
+        edt1D(fBuf, dBuf, vBuf, zBuf, totalW)
+        for (x in 0 until totalW) {
+            distSq[rowOff + x] = dBuf[x]
+        }
+    }
+
+    val aaScreenPx = maxOf(1.15f / effBufPerScreen, 1.0f)
+    val glowR = (frameColorArgb ushr 16) and 0xFF
+    val glowG = (frameColorArgb ushr 8) and 0xFF
+    val glowB = frameColorArgb and 0xFF
+    val coreR = (glowR + ((255 - glowR) * 0.45f)).roundToInt().coerceIn(0, 255)
+    val coreG = (glowG + ((255 - glowG) * 0.45f)).roundToInt().coerceIn(0, 255)
+    val coreB = (glowB + ((255 - glowB) * 0.45f)).roundToInt().coerceIn(0, 255)
+
+    val ringMidScreen = gapScreenPx + strokeScreenPx * 0.5f
+    val glowReach = glowScreenPx * 1.85f
+    val outPixels = IntArray(totalPixels)
+    for (i in 0 until totalPixels) {
+        if (!exterior[i]) continue
+        val dScreen = sqrt(distSq[i]) / effBufPerScreen
+        val innerEdge = smoothstep(-aaScreenPx * 0.65f, aaScreenPx * 0.65f, dScreen - gapScreenPx)
+        val outerEdge = smoothstep(-aaScreenPx * 0.65f, aaScreenPx * 0.65f, (gapScreenPx + strokeScreenPx) - dScreen)
+        val coreAlpha = (innerEdge * outerEdge).coerceIn(0f, 1f)
+
+        val distFromRing = (abs(dScreen - ringMidScreen) - strokeScreenPx * 0.45f).coerceAtLeast(0f)
+        val glowAlpha = if (distFromRing < glowReach) {
+            val t = 1f - (distFromRing / glowReach)
+            t * t * 0.62f
+        } else 0f
+
+        val outA = (glowAlpha + coreAlpha * (1f - glowAlpha)).coerceIn(0f, 1f)
+        if (outA > 0.004f) {
+            val coreMix = (coreAlpha / outA).coerceIn(0f, 1f)
+            val r = (glowR + (coreR - glowR) * coreMix).roundToInt().coerceIn(0, 255)
+            val g = (glowG + (coreG - glowG) * coreMix).roundToInt().coerceIn(0, 255)
+            val b = (glowB + (coreB - glowB) * coreMix).roundToInt().coerceIn(0, 255)
+            val aInt = (outA * 255f).roundToInt().coerceIn(0, 255)
+            outPixels[i] = (aInt shl 24) or (r shl 16) or (g shl 8) or b
+        }
+    }
+
+    val outBmp = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
+    outBmp.setPixels(outPixels, 0, totalW, 0, 0, totalW, totalH)
+    return ShapeAwareContourResult(
+        bitmap = outBmp,
+        marginScreenX = marginBuf * (screenW / coreW.toFloat()),
+        marginScreenY = marginBuf * (screenH / coreH.toFloat())
     )
 }
 
@@ -3105,99 +3851,118 @@ private fun VisualOnlySelectionFrameOverlay(
     transform3D: com.example.model.Layer3DTransform,
     effectiveScaleX: Float,
     effectiveScaleY: Float,
-    frameColor: Color
+    frameColor: Color,
+    silhouetteLocalRect: RectF = localRect,
+    silhouetteKey: Any? = null,
+    silhouetteDrawer: ((AndroidCanvas, Float, Float) -> Unit)? = null
 ) {
+    val densityPx = LocalDensity.current.density
+    val sx = effectiveScaleX.coerceAtLeast(0.001f)
+    val sy = effectiveScaleY.coerceAtLeast(0.001f)
+    val qSx = ((sx * 12f).roundToInt().coerceAtLeast(1)) / 12f
+    val qSy = ((sy * 12f).roundToInt().coerceAtLeast(1)) / 12f
+    val frameArgb = frameColor.toArgb()
+
+    val contourResult = remember(
+        silhouetteKey,
+        silhouetteLocalRect,
+        qSx,
+        qSy,
+        densityPx,
+        frameArgb
+    ) {
+        silhouetteDrawer?.let { drawer ->
+            buildShapeAwareSelectionOutlineBitmap(
+                visWpx = silhouetteLocalRect.width().coerceAtLeast(1f),
+                visHpx = silhouetteLocalRect.height().coerceAtLeast(1f),
+                sx = qSx,
+                sy = qSy,
+                densityPx = densityPx,
+                frameColorArgb = frameArgb,
+                drawer = drawer
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .testTag("selection_bounding_box_$layerId")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val sx = effectiveScaleX.coerceAtLeast(0.001f)
-            val sy = effectiveScaleY.coerceAtLeast(0.001f)
-            val padPx = 5.dp.toPx()
-            val haloW = 3.dp.toPx()
-            val strokeW = 1.6.dp.toPx()
-            val cornerLen = 8.dp.toPx()
-            val cornerW = 2.6.dp.toPx()
-
-            val corners: List<Offset> = if (transform3D.isIdentity()) {
-                val sl = (originX + localRect.left) * sx - padPx
-                val st = (originY + localRect.top) * sy - padPx
-                val sr = (originX + localRect.right) * sx + padPx
-                val sb = (originY + localRect.bottom) * sy + padPx
-                listOf(
-                    Offset(sl, st),
-                    Offset(sr, st),
-                    Offset(sr, sb),
-                    Offset(sl, sb)
-                )
-            } else {
-                val quad = LayerTransformMatrix.mapQuadForRect(
-                    left = localRect.left,
-                    top = localRect.top,
-                    right = localRect.right,
-                    bottom = localRect.bottom,
-                    boxW = boxWpx.coerceAtLeast(1f),
-                    boxH = boxHpx.coerceAtLeast(1f),
-                    transform3D = transform3D
-                )
-                val raw = (0 until 4).map { i ->
-                    Offset((originX + quad[i * 2]) * sx, (originY + quad[i * 2 + 1]) * sy)
-                }
-                val cx = raw.sumOf { it.x.toDouble() }.toFloat() * 0.25f
-                val cy = raw.sumOf { it.y.toDouble() }.toFloat() * 0.25f
-                raw.map { pt ->
-                    val vx = pt.x - cx
-                    val vy = pt.y - cy
-                    val len = hypot(vx, vy).coerceAtLeast(1f)
-                    Offset(pt.x + (vx / len) * (padPx * 1.4f), pt.y + (vy / len) * (padPx * 1.4f))
-                }
-            }
-
-            val outlinePath = Path().apply {
-                moveTo(corners[0].x, corners[0].y)
-                lineTo(corners[1].x, corners[1].y)
-                lineTo(corners[2].x, corners[2].y)
-                lineTo(corners[3].x, corners[3].y)
-                close()
-            }
-
             drawContext.canvas.save()
             drawContext.canvas.scale(1f / sx, 1f / sy)
-            drawPath(
-                path = outlinePath,
-                color = Color.Black.copy(alpha = 0.45f),
-                style = Stroke(width = haloW)
-            )
-            drawPath(
-                path = outlinePath,
-                color = frameColor.copy(alpha = 0.95f),
-                style = Stroke(width = strokeW)
-            )
-            for (i in 0 until 4) {
-                val p = corners[i]
-                val prev = corners[(i + 3) % 4]
-                val next = corners[(i + 1) % 4]
-                val dPrev = Offset(prev.x - p.x, prev.y - p.y)
-                val dNext = Offset(next.x - p.x, next.y - p.y)
-                val lenPrev = hypot(dPrev.x, dPrev.y).coerceAtLeast(1f)
-                val lenNext = hypot(dNext.x, dNext.y).coerceAtLeast(1f)
-                val armPrev = min(cornerLen, lenPrev * 0.35f)
-                val armNext = min(cornerLen, lenNext * 0.35f)
-                val tickEndPrev = Offset(p.x + (dPrev.x / lenPrev) * armPrev, p.y + (dPrev.y / lenPrev) * armPrev)
-                val tickEndNext = Offset(p.x + (dNext.x / lenNext) * armNext, p.y + (dNext.y / lenNext) * armNext)
-                drawLine(
-                    color = frameColor,
-                    start = tickEndPrev,
-                    end = p,
-                    strokeWidth = cornerW
+            if (contourResult != null) {
+                val dstLeft = (originX + silhouetteLocalRect.left) * sx - contourResult.marginScreenX
+                val dstTop = (originY + silhouetteLocalRect.top) * sy - contourResult.marginScreenY
+                val dstRight = (originX + silhouetteLocalRect.right) * sx + contourResult.marginScreenX
+                val dstBottom = (originY + silhouetteLocalRect.bottom) * sy + contourResult.marginScreenY
+                val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawBitmap(
+                        contourResult.bitmap,
+                        null,
+                        RectF(dstLeft, dstTop, dstRight, dstBottom),
+                        paint
+                    )
+                }
+            } else {
+                val gapPx = 4.5.dp.toPx()
+                val glowW = 5.5.dp.toPx()
+                val strokeW = 1.9.dp.toPx()
+                val sl = (originX + localRect.left) * sx - gapPx
+                val st = (originY + localRect.top) * sy - gapPx
+                val sr = (originX + localRect.right) * sx + gapPx
+                val sb = (originY + localRect.bottom) * sy + gapPx
+                val fallbackPath = Path().apply {
+                    if (transform3D.isIdentity()) {
+                        addRoundRect(
+                            androidx.compose.ui.geometry.RoundRect(
+                                left = sl,
+                                top = st,
+                                right = sr,
+                                bottom = sb,
+                                radiusX = gapPx * 1.4f,
+                                radiusY = gapPx * 1.4f
+                            )
+                        )
+                    } else {
+                        val quad = LayerTransformMatrix.mapQuadForRect(
+                            left = localRect.left,
+                            top = localRect.top,
+                            right = localRect.right,
+                            bottom = localRect.bottom,
+                            boxW = boxWpx.coerceAtLeast(1f),
+                            boxH = boxHpx.coerceAtLeast(1f),
+                            transform3D = transform3D
+                        )
+                        val raw = (0 until 4).map { i ->
+                            Offset((originX + quad[i * 2]) * sx, (originY + quad[i * 2 + 1]) * sy)
+                        }
+                        val cx = raw.sumOf { it.x.toDouble() }.toFloat() * 0.25f
+                        val cy = raw.sumOf { it.y.toDouble() }.toFloat() * 0.25f
+                        val expanded = raw.map { pt ->
+                            val vx = pt.x - cx
+                            val vy = pt.y - cy
+                            val len = hypot(vx, vy).coerceAtLeast(1f)
+                            Offset(pt.x + (vx / len) * (gapPx * 1.3f), pt.y + (vy / len) * (gapPx * 1.3f))
+                        }
+                        moveTo(expanded[0].x, expanded[0].y)
+                        lineTo(expanded[1].x, expanded[1].y)
+                        lineTo(expanded[2].x, expanded[2].y)
+                        lineTo(expanded[3].x, expanded[3].y)
+                        close()
+                    }
+                }
+                drawPath(
+                    path = fallbackPath,
+                    color = frameColor.copy(alpha = 0.35f),
+                    style = Stroke(width = glowW)
                 )
-                drawLine(
-                    color = frameColor,
-                    start = p,
-                    end = tickEndNext,
-                    strokeWidth = cornerW
+                drawPath(
+                    path = fallbackPath,
+                    color = lerp(frameColor, Color.White, 0.38f),
+                    style = Stroke(width = strokeW)
                 )
             }
             drawContext.canvas.restore()

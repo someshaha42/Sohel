@@ -183,6 +183,10 @@ import com.example.ui.theme.StudioTeal
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
+import com.example.ui.theme.studioFilterChipColors
+import com.example.ui.theme.studioOutlinedButtonColors
+import com.example.ui.theme.studioTextButtonColors
+import com.example.ui.theme.studioTonalButtonColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -214,14 +218,14 @@ private fun LayerMiniThumbnail(
                     Icon(
                         imageVector = Icons.Rounded.FolderCopy,
                         contentDescription = layer.name,
-                        tint = StudioPurple,
+                        tint = StudioStyleTheme.colors.ink,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "${layer.children.size}",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
                         fontWeight = FontWeight.Bold,
-                        color = StudioPurple,
+                        color = StudioStyleTheme.colors.ink,
                         maxLines = 1
                     )
                 }
@@ -376,7 +380,7 @@ fun LayersSideDrawer(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = StudioAzure, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = StudioStyleTheme.colors.ink, modifier = Modifier.size(16.dp))
                     Text(
                         text = "Layers (${layers.size})",
                         style = MaterialTheme.typography.titleSmall,
@@ -405,7 +409,7 @@ fun LayersSideDrawer(
                 },
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
-                color = if (isMergeCheckMode) StudioPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = StudioStyleTheme.colors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -594,6 +598,7 @@ fun LayersSideDrawer(
 
                 // Floating bottom Merge Tool inside the Layers Drawer
                 if (layers.isNotEmpty()) {
+                    val drawerStyle = StudioStyleTheme.colors
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -609,7 +614,7 @@ fun LayersSideDrawer(
                                     isMergeCheckMode = true
                                 },
                                 shape = CircleShape,
-                                color = Color.White,
+                                color = drawerStyle.neuSurface,
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(46.dp)
@@ -619,7 +624,7 @@ fun LayersSideDrawer(
                                     Icon(
                                         imageVector = Icons.Rounded.Checklist,
                                         contentDescription = "Select Layers to Merge",
-                                        tint = Color(0xFF1F242D),
+                                        tint = drawerStyle.ink,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -632,7 +637,7 @@ fun LayersSideDrawer(
                                     mergeCheckedIds = emptySet()
                                 },
                                 shape = CircleShape,
-                                color = Color.White,
+                                color = drawerStyle.neuSurface,
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(42.dp)
@@ -642,7 +647,7 @@ fun LayersSideDrawer(
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Cancel Merge Selection",
-                                        tint = Color(0xFF1F242D),
+                                        tint = drawerStyle.ink,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -658,7 +663,7 @@ fun LayersSideDrawer(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = Color.White,
+                                color = drawerStyle.neuSurface,
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(44.dp)
@@ -668,7 +673,7 @@ fun LayersSideDrawer(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.MergeType,
                                         contentDescription = "Merge Selected Layers",
-                                        tint = if (mergeCheckedIds.size >= 2) StudioPurple else Color(0xFF6B7280),
+                                        tint = drawerStyle.ink,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -684,7 +689,7 @@ fun LayersSideDrawer(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = if (mergeCheckedIds.size >= 2) Color(0xFF00A896) else Color.White,
+                                color = if (mergeCheckedIds.size >= 2) Color(0xFF00A896) else drawerStyle.neuSurface,
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(44.dp)
@@ -694,7 +699,7 @@ fun LayersSideDrawer(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "Confirm Merge to Group",
-                                        tint = if (mergeCheckedIds.size >= 2) Color.White else Color(0xFF9CA3AF),
+                                        tint = if (mergeCheckedIds.size >= 2) Color.White else drawerStyle.ink,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -836,7 +841,7 @@ private fun DrawerLayerRow(
                             Icon(
                                 imageVector = if ((layer as GroupLayer).isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = "Expand/Collapse",
-                                tint = StudioPurple,
+                                tint = styleColors.ink,
                                 modifier = Modifier
                                     .size(22.dp)
                                     .clickable(onClick = onToggleGroupExpand)
@@ -846,7 +851,7 @@ private fun DrawerLayerRow(
                             Icon(
                                 imageVector = Icons.Rounded.LayersClear,
                                 contentDescription = "Ungroup",
-                                tint = StudioPurple,
+                                tint = styleColors.ink,
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clickable(onClick = onUngroup)
@@ -905,7 +910,7 @@ private fun DrawerLayerRow(
                                 Icon(
                                     imageVector = if (layer.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                                     contentDescription = "Hide",
-                                    tint = if (!layer.visible) StudioAmber else MaterialTheme.colorScheme.onSurface,
+                                    tint = styleColors.ink,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -920,7 +925,7 @@ private fun DrawerLayerRow(
                                 Icon(
                                     imageVector = if (layer.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                     contentDescription = "Lock",
-                                    tint = if (layer.locked) StudioAmber else MaterialTheme.colorScheme.onSurface,
+                                    tint = styleColors.ink,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -935,7 +940,7 @@ private fun DrawerLayerRow(
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "Delete Layer",
-                                    tint = StudioCoral,
+                                    tint = styleColors.ink,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -1032,7 +1037,7 @@ private fun DrawerLayerRow(
                         DrawerPopupActionItem(
                             icon = Icons.Rounded.DeleteOutline,
                             label = "Delete",
-                            tint = StudioCoral,
+                            tint = popupInk,
                             testTag = "drawer_popup_delete_${layer.id}",
                             onClick = onDeleteLayer
                         )
@@ -1097,7 +1102,7 @@ private fun DrawerTextureSubRow(
                 Icon(
                     imageVector = Icons.Rounded.PhotoLibrary,
                     contentDescription = "Layer Texture",
-                    tint = StudioAzure,
+                    tint = styleColors.ink,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -1119,11 +1124,7 @@ private fun DrawerTextureSubRow(
                     else -> "Tap to adjust"
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = when {
-                    !texEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    isTextureEditing -> StudioAmber
-                    else -> StudioTeal
-                },
+                color = styleColors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1152,7 +1153,7 @@ private fun DrawerTextureSubRow(
                     Icon(
                         imageVector = if (texEnabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                         contentDescription = if (texEnabled) "Disable Texture" else "Enable Texture",
-                        tint = if (!texEnabled) StudioAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = styleColors.ink,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -1168,7 +1169,7 @@ private fun DrawerTextureSubRow(
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Remove Texture",
-                        tint = StudioCoral,
+                        tint = styleColors.ink,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -1251,6 +1252,7 @@ fun CropToolPanel(
                 OutlinedButton(
                     onClick = onResetCrop,
                     shape = RoundedCornerShape(999.dp),
+                    colors = studioOutlinedButtonColors(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("crop_reset_button")
                 ) {
@@ -1363,6 +1365,7 @@ fun TextToolPanel(
                         onNewTextDraft?.let { action ->
                             FilledTonalButton(
                                 onClick = action,
+                                colors = studioTonalButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_new_draft_chip")
                             ) {
@@ -1374,6 +1377,7 @@ fun TextToolPanel(
                         onOpenColorDrawer?.let { action ->
                             FilledTonalButton(
                                 onClick = action,
+                                colors = studioTonalButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_quick_color_chip")
                             ) {
@@ -1385,6 +1389,7 @@ fun TextToolPanel(
                         onOpenFontDrawer?.let { action ->
                             FilledTonalButton(
                                 onClick = action,
+                                colors = studioTonalButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_quick_font_chip")
                             ) {
@@ -1396,6 +1401,7 @@ fun TextToolPanel(
                         onDuplicateSelected?.let { action ->
                             OutlinedButton(
                                 onClick = action,
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_duplicate_chip")
                             ) {
@@ -1407,6 +1413,7 @@ fun TextToolPanel(
                         onToFront?.let { action ->
                             OutlinedButton(
                                 onClick = action,
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_to_front_chip")
                             ) {
@@ -1418,6 +1425,7 @@ fun TextToolPanel(
                         onToBack?.let { action ->
                             OutlinedButton(
                                 onClick = action,
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_to_back_chip")
                             ) {
@@ -1429,6 +1437,7 @@ fun TextToolPanel(
                         onDeleteSelected?.let { action ->
                             OutlinedButton(
                                 onClick = action,
+                                colors = studioOutlinedButtonColors(),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("text_delete_chip")
                             ) {
@@ -1450,6 +1459,7 @@ fun TextToolPanel(
                 ) {
             FilledTonalButton(
                 onClick = onOpenFontLibrary,
+                colors = studioTonalButtonColors(),
                 modifier = Modifier.testTag("text_panel_font_button")
             ) {
                 Icon(Icons.Rounded.FontDownload, contentDescription = "Font", modifier = Modifier.size(16.dp))
@@ -1470,6 +1480,7 @@ fun TextToolPanel(
                         activeSubOption = TextSubOption.NONE
                     }
                 },
+                colors = studioFilterChipColors(),
                 label = { Text("Stroke") },
                 modifier = Modifier.testTag("text_stroke_chip")
             )
@@ -1477,12 +1488,14 @@ fun TextToolPanel(
             FilterChip(
                 selected = activeStyle.isBold,
                 onClick = { onUpdateTextLayer { it.copy(isBold = !it.isBold) } },
+                colors = studioFilterChipColors(),
                 label = { Icon(Icons.Rounded.FormatBold, contentDescription = "Bold") },
                 modifier = Modifier.testTag("text_bold_chip")
             )
 
             FilledTonalButton(
                 onClick = onCycleTextCase,
+                colors = studioTonalButtonColors(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier.testTag("text_case_aa_button")
             ) {
@@ -1492,12 +1505,14 @@ fun TextToolPanel(
             FilterChip(
                 selected = activeStyle.isItalic,
                 onClick = { onUpdateTextLayer { it.copy(isItalic = !it.isItalic) } },
+                colors = studioFilterChipColors(),
                 label = { Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic") }
             )
 
             FilterChip(
                 selected = activeStyle.bgPillEnabled,
                 onClick = { onUpdateTextLayer { it.copy(bgPillEnabled = !it.bgPillEnabled) } },
+                colors = studioFilterChipColors(),
                 label = { Text("Pill") }
             )
         }
@@ -1519,10 +1534,13 @@ fun TextToolPanel(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
-                        TextButton(onClick = {
-                            onUpdateTextLayer { it.copy(strokeWidth = 0f) }
-                            activeSubOption = TextSubOption.NONE
-                        }) {
+                        TextButton(
+                            onClick = {
+                                onUpdateTextLayer { it.copy(strokeWidth = 0f) }
+                                activeSubOption = TextSubOption.NONE
+                            },
+                            colors = studioTextButtonColors()
+                        ) {
                             Text("Off")
                         }
                     }
@@ -1632,7 +1650,10 @@ fun AdjustToolPanel(
                 onPickPhoto?.let { pick ->
                     Button(
                         onClick = pick,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioAzure),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MinimalistRoyalBlue,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("adjust_import_photo_button")
@@ -1670,11 +1691,7 @@ fun AdjustToolPanel(
                 ) {
                     pageParams.forEach { param ->
                         val isParamSelected = activeParam == param
-                        val tint = if (isParamSelected) {
-                            styleColors.minimalistPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
+                        val tint = styleColors.ink
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1745,11 +1762,7 @@ fun AdjustToolPanel(
                         ) {
                             pageParams.forEach { param ->
                                 val isParamSelected = activeParam == param
-                                val tint = if (isParamSelected) {
-                                    styleColors.minimalistPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                                val tint = styleColors.ink
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -1798,8 +1811,8 @@ fun AdjustToolPanel(
                                     .size(if (isCur) 7.dp else 5.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isCur) StudioAzure
-                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                        if (isCur) styleColors.ink
+                                        else styleColors.ink.copy(alpha = 0.35f)
                                     )
                                     .clickable {
                                         val delta = dotIdx - currentRealPage
@@ -1827,7 +1840,10 @@ fun AdjustToolPanel(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
-                TextButton(onClick = onResetAdjustments) {
+                TextButton(
+                    onClick = onResetAdjustments,
+                    colors = studioTextButtonColors()
+                ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Reset", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Reset")
@@ -2177,7 +2193,7 @@ private fun TransformActionIconTile(
     iconContent: @Composable (tint: Color) -> Unit
 ) {
     val styleColors = StudioStyleTheme.colors
-    val activeColor = if (selected) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+    val activeColor = styleColors.ink
     val contentTint = if (enabled) activeColor else activeColor.copy(alpha = 0.35f)
     Column(
         modifier = Modifier
@@ -2525,7 +2541,7 @@ fun EmojiSettingsPanel(
                             text = "${idx + 1}. ${mode.label}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (selected) StudioAzure else MaterialTheme.colorScheme.onSurface
+                            color = StudioStyleTheme.colors.ink
                         )
                     }
                 }
@@ -2597,7 +2613,7 @@ fun EmojiSettingsPanel(
                                     )
                                 }
                                 if (isSelected) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Active", tint = StudioAzure)
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Active", tint = StudioStyleTheme.colors.ink)
                                 }
                             }
                         }
@@ -2665,7 +2681,7 @@ fun MyProjectsSideDrawer(
                     Icon(
                         imageVector = Icons.Rounded.FolderCopy,
                         contentDescription = null,
-                        tint = StudioAzure,
+                        tint = StudioStyleTheme.colors.ink,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -2771,7 +2787,7 @@ fun MyProjectsSideDrawer(
                                     Icon(
                                         imageVector = Icons.Rounded.FolderCopy,
                                         contentDescription = project.title,
-                                        tint = StudioAzure,
+                                        tint = styleColors.ink,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -2853,7 +2869,7 @@ fun SaveExportDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Save, contentDescription = null, tint = StudioAzure)
+                Icon(Icons.Rounded.Save, contentDescription = null, tint = StudioStyleTheme.colors.ink)
                 Text("Save Image", fontWeight = FontWeight.Bold)
             }
         },
@@ -2881,6 +2897,7 @@ fun SaveExportDialog(
                                         onRequestPreview(fmt, selectedCropMode)
                                     }
                                 },
+                                colors = studioFilterChipColors(),
                                 label = {
                                     Text(
                                         text = if (fmt == ExportImageFormat.PNG) "PNG (Default)" else "JPG",
@@ -2915,6 +2932,7 @@ fun SaveExportDialog(
                                         onRequestPreview(selectedFormat, mode)
                                     }
                                 },
+                                colors = studioFilterChipColors(),
                                 label = {
                                     Text(
                                         text = if (mode == ExportCropMode.AUTOMATIC) "Automatic (Auto-Crop)" else "Manual (Canvas)",
@@ -2942,6 +2960,7 @@ fun SaveExportDialog(
                         FilterChip(
                             selected = true,
                             onClick = {},
+                            colors = studioFilterChipColors(),
                             label = {
                                 Text(
                                     text = "5K Ultra HD",
@@ -2974,7 +2993,7 @@ fun SaveExportDialog(
                                 text = "Preview (${selectedCropMode.label})",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = StudioAzure
+                                color = StudioStyleTheme.colors.ink
                             )
                             if (exportPreview is ExportPreviewState.Ready) {
                                 Text(
@@ -3086,7 +3105,7 @@ fun SaveExportDialog(
                         }
                     }
                     is ExportFeedbackState.Success -> {
-                        Text(exportFeedback.message, color = StudioTeal, fontWeight = FontWeight.SemiBold)
+                        Text(exportFeedback.message, color = StudioStyleTheme.colors.ink, fontWeight = FontWeight.SemiBold)
                     }
                     is ExportFeedbackState.Error -> {
                         Text(exportFeedback.message, color = MaterialTheme.colorScheme.error)
@@ -3095,7 +3114,7 @@ fun SaveExportDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, colors = studioTextButtonColors()) {
                 Text(if (exportFeedback is ExportFeedbackState.Success) "Close" else "Cancel")
             }
         },
@@ -3171,6 +3190,7 @@ fun SpacingToolPanel(
             OutlinedButton(
                 onClick = onResetSpacing,
                 shape = RoundedCornerShape(999.dp),
+                colors = studioOutlinedButtonColors(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("spacing_reset_button")
             ) {
@@ -3181,7 +3201,7 @@ fun SpacingToolPanel(
             Button(
                 onClick = onDone,
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue),
+                colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("spacing_done_button")
             ) {
@@ -3202,7 +3222,7 @@ fun SpacingToolPanel(
                 Triple(SpacingSubMode.WORD, "Word Spacing", "spacing_mode_word_chip")
             ).forEach { (mode, label, tag) ->
                 val selected = spacingMode == mode
-                val tint = if (selected) spacingStyleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+                val tint = spacingStyleColors.ink
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -3337,16 +3357,16 @@ fun RotateTransformPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            OutlinedButton(onClick = { onRotateBy(-90f); onEndTransaction() }) {
+            OutlinedButton(onClick = { onRotateBy(-90f); onEndTransaction() }, colors = studioOutlinedButtonColors()) {
                 Text("-90°")
             }
-            OutlinedButton(onClick = { onRotateBy(-15f); onEndTransaction() }) {
+            OutlinedButton(onClick = { onRotateBy(-15f); onEndTransaction() }, colors = studioOutlinedButtonColors()) {
                 Text("-15°")
             }
-            OutlinedButton(onClick = { onRotateBy(15f); onEndTransaction() }) {
+            OutlinedButton(onClick = { onRotateBy(15f); onEndTransaction() }, colors = studioOutlinedButtonColors()) {
                 Text("+15°")
             }
-            OutlinedButton(onClick = { onRotateBy(90f); onEndTransaction() }) {
+            OutlinedButton(onClick = { onRotateBy(90f); onEndTransaction() }, colors = studioOutlinedButtonColors()) {
                 Text("+90°")
             }
         }
@@ -3483,13 +3503,7 @@ private fun PositionBottomActionItem(
     iconContent: @Composable (Color) -> Unit
 ) {
     val styleColors = StudioStyleTheme.colors
-    val tint = if (!enabled) {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    } else if (selected) {
-        styleColors.minimalistPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
+    val tint = if (enabled) styleColors.ink else styleColors.ink.copy(alpha = 0.35f)
     val tileMod = if (selected) {
         modifier.neumorphicRaised(
             cornerRadius = 12.dp,
@@ -3632,7 +3646,7 @@ private fun PositionAlignCircleButton(
     onClick: () -> Unit
 ) {
     val styleColors = StudioStyleTheme.colors
-    val iconTint = if (enabled) styleColors.minimalistPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+    val iconTint = if (enabled) styleColors.ink else styleColors.ink.copy(alpha = 0.35f)
     Box(
         modifier = Modifier
             .size(54.dp)
@@ -3777,6 +3791,7 @@ fun StretchToolPanel(
                     onClick = onReset,
                     enabled = enabled && (kotlin.math.abs(sx - 1f) > 0.005f || kotlin.math.abs(sy - 1f) > 0.005f),
                     shape = RoundedCornerShape(999.dp),
+                    colors = studioOutlinedButtonColors(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("stretch_reset_button")
                 ) {

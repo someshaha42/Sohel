@@ -57,6 +57,7 @@ import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.neumorphicRecessed
+import com.example.ui.theme.studioOutlinedButtonColors
 import kotlin.math.roundToInt
 
 @Composable
@@ -111,6 +112,7 @@ fun BgRemoveToolPanel(
                 onClick = onImportClick,
                 enabled = !isImporting,
                 shape = RoundedCornerShape(999.dp),
+                colors = studioOutlinedButtonColors(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -121,7 +123,7 @@ fun BgRemoveToolPanel(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = MinimalistRoyalBlue
+                        color = style.ink
                     )
                 } else {
                     Icon(
@@ -187,9 +189,9 @@ fun BgRemoveToolPanel(
                     imageVector = Icons.Rounded.AutoFixOff,
                     contentDescription = "Eraser",
                     tint = if (hasSelectedImage && !isRemoving && !isImporting) {
-                        MaterialTheme.colorScheme.onSurface
+                        style.ink
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        style.ink.copy(alpha = 0.40f)
                     }
                 )
             }
@@ -218,7 +220,7 @@ fun BgRemoveToolPanel(
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (isRemoving) StudioAmber else MaterialTheme.colorScheme.onSurface,
+                    color = style.ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -232,7 +234,7 @@ fun BgRemoveToolPanel(
                         text = "Matte $pct%",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = StudioEmerald,
+                        color = style.ink,
                         modifier = Modifier.padding(start = 8.dp)
                     )
                 }
@@ -344,11 +346,7 @@ fun BgRemoveToolPanel(
                                         Icons.Rounded.AutoFixHigh
                                     },
                                     contentDescription = model.role.label,
-                                    tint = when {
-                                        model.role == BgModelRole.DETECTOR -> StudioAzure
-                                        isSelected -> MinimalistRoyalBlue
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    },
+                                    tint = style.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -378,7 +376,7 @@ fun BgRemoveToolPanel(
                                 Text(
                                     text = if (model.isBuiltIn) "• Default" else "• ${model.targetCategory.label}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                    color = if (model.isBuiltIn) MinimalistRoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = style.ink,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -407,14 +405,14 @@ fun BgRemoveToolPanel(
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = "Cycle Normalization",
-                                    tint = MinimalistRoyalBlue,
+                                    tint = style.ink,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
                                     text = model.normalization.label,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MinimalistRoyalBlue
+                                    color = style.ink
                                 )
                             }
                         }
@@ -423,7 +421,7 @@ fun BgRemoveToolPanel(
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = if (isSelected) "Selected" else "Applied",
-                                tint = if (isSelected) MinimalistRoyalBlue else StudioEmerald,
+                                tint = style.ink,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -438,7 +436,7 @@ fun BgRemoveToolPanel(
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "Delete ${model.displayName}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = style.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

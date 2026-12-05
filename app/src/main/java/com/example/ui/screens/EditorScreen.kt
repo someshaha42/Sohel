@@ -205,6 +205,7 @@ import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.glassSurface
 import com.example.ui.theme.neumorphicRaised
 import com.example.ui.theme.rememberUiMotionSpecs
+import com.example.ui.theme.studioOutlinedButtonColors
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1366,6 +1367,7 @@ fun EditorScreen(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
+                                                    val dotInk = StudioStyleTheme.colors.ink
                                                     repeat(realPageCount) { dotIdx ->
                                                         val isCur = currentRealPage == dotIdx
                                                         Box(
@@ -1373,8 +1375,8 @@ fun EditorScreen(
                                                                 .size(if (isCur) 7.dp else 5.dp)
                                                                 .clip(CircleShape)
                                                                 .background(
-                                                                    if (isCur) StudioAzure
-                                                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                                                    if (isCur) dotInk
+                                                                    else dotInk.copy(alpha = 0.38f)
                                                                 )
                                                                 .clickable {
                                                                     val delta = dotIdx - currentRealPage
@@ -1533,6 +1535,7 @@ fun EditorScreen(
                                 OutlinedButton(
                                     onClick = { pendingHideTab = null },
                                     shape = RoundedCornerShape(999.dp),
+                                    colors = studioOutlinedButtonColors(),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("hide_tab_cancel_button")
@@ -1808,21 +1811,20 @@ private fun FloatingCanvasCornerButton(
 ) {
     val styleColors = StudioStyleTheme.colors
     val btnShape = RoundedCornerShape(14.dp)
-    val contentColor = when {
-        highlighted -> Color.Black
-        styleColors.isDark -> Color.White
-        else -> Color.Black
-    }
+    val contentColor = styleColors.ink
     Box(
         modifier = modifier
             .glassSurface(
                 shape = btnShape,
                 strong = true,
                 tintOverride = when {
-                    highlighted -> StudioAmber.copy(alpha = 0.92f)
+                    highlighted -> StudioAmber.copy(alpha = if (styleColors.isDark) 0.30f else 0.24f)
                     styleColors.isDark -> Color(0xFF121B3A).copy(alpha = 0.82f)
                     else -> styleColors.glassFillStrong
                 }
+            )
+            .then(
+                if (highlighted) Modifier.border(1.5.dp, StudioAmber, btnShape) else Modifier
             )
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
@@ -2200,12 +2202,8 @@ private fun TopActionItem(
     onClick: () -> Unit
 ) {
     val style = StudioStyleTheme.colors
-    val barInk = if (style.isDark) Color.White else Color.Black
-    val tint = when {
-        !enabled -> barInk.copy(alpha = 0.38f)
-        highlighted -> highlightColor
-        else -> barInk
-    }
+    val barInk = style.ink
+    val tint = if (!enabled) barInk.copy(alpha = 0.38f) else barInk
     val containerColor = when {
         highlighted -> highlightColor.copy(alpha = 0.22f)
         enabled -> barInk.copy(alpha = if (style.isDark) 0.12f else 0.08f)
@@ -2265,7 +2263,7 @@ private fun BottomToolItem(
     onClick: () -> Unit
 ) {
     val style = StudioStyleTheme.colors
-    val tint = if (selected) style.minimalistPrimary else MaterialTheme.colorScheme.onSurface
+    val tint = style.ink
     val surfaceColor = when {
         selected -> style.minimalistPrimary.copy(alpha = if (style.isDark) 0.24f else 0.14f)
         style.isDark -> Color.White.copy(alpha = 0.08f)

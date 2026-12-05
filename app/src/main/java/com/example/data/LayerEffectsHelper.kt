@@ -16,13 +16,21 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
+import com.example.fonts.FontRenderEngine
+import com.example.model.EditorLayer
+import com.example.model.EmojiSourceMode
+import com.example.model.GroupLayer
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
+import com.example.model.ImageLayer
 import com.example.model.Layer3DTransform
 import com.example.model.LayerAccentMode
+import com.example.model.LayerAccentStyle
 import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
+import com.example.model.TextLayer
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -192,7 +200,8 @@ object LayerEffectsHelper {
         applyOuterStrokeAndShadow: Boolean,
         effectScale: Float = 1f,
         maxOutputDim: Int = 2400,
-        applyFill: Boolean = true
+        applyFill: Boolean = true,
+        useTightOpaqueBoundsForBg: Boolean = false
     ): EffectBitmapResult {
         val hasFill = applyFill && fillStyle.hasFill()
         val hasStroke = applyOuterStrokeAndShadow && effectStyle.strokeWidth > 0.05f
@@ -226,11 +235,17 @@ object LayerEffectsHelper {
             if (LayerAccentMode.REVERSE_OUTLINE !in activeEffects && accent.outlineWidth <= 0.05f) 0f
             else (accent.outlineWidth * effectScale).coerceIn(0.5f, 120f)
         } else 0f
+        val bgPadL = (accent.effectiveBgPaddingLeft * effectScale).coerceIn(0f, 280f)
+        val bgPadR = (accent.effectiveBgPaddingRight * effectScale).coerceIn(0f, 280f)
+        val bgPadT = (accent.effectiveBgPaddingTop * 0.62f * effectScale).coerceIn(0f, 280f)
+        val bgPadB = (accent.effectiveBgPaddingBottom * 0.62f * effectScale).coerceIn(0f, 280f)
         val accentBgPadPx = if (applyOuterStrokeAndShadow &&
             (LayerAccentMode.BACKGROUND in activeEffects || LayerAccentMode.REVERSE_BACKGROUND in activeEffects)
         ) {
             if (LayerAccentMode.REVERSE_BACKGROUND in activeEffects) {
                 (accent.bgPadding * effectScale).coerceIn(2f, 240f)
+            } else if (useTightOpaqueBoundsForBg) {
+                maxOf(bgPadL, bgPadR, bgPadT, bgPadB).coerceIn(0f, 280f)
             } else {
                 (accent.bgPadding * effectScale).coerceIn(0f, 280f)
             }
@@ -351,69 +366,87 @@ object LayerEffectsHelper {
         var hideForegroundForReverseAccent = false
         if (hasAccent && alphaMask != null) {
             val accentColorInt = accent.accentColorArgb.toInt()
+            val accentOpacity = accent.accentOpacity.coerceIn(0f, 1f)
+            val effectiveAccentAlpha = (Color.alpha(accentColorInt) * accentOpacity).roundToInt().coerceIn(0, 255)
+            val accentColorWithOpacity = (accentColorInt and 0x00FFFFFF) or (effectiveAccentAlpha shl 24)
             if (applyOuterStrokeAndShadow) {
                 // 1) Background / Reverse Background
                 if (LayerAccentMode.REVERSE_BACKGROUND in activeEffects) {
-                    val dilatedMask = Bitmap.createBitmap(outW, outH, Bitmap.Config.ALPHA_8)
-                    val dc = Canvas(dilatedMask)
-                    val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                    val ringSteps = 16
-                    for (i in 0 until ringSteps) {
-                        val angle = (2.0 * Math.PI * i) / ringSteps
-                        val ox = (Math.cos(angle) * accentBgPadPx).toFloat()
-                        val oy = (Math.sin(angle) * accentBgPadPx).toFloat()
-                        dc.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, stampPaint)
-                    }
-                    if (accentBgPadPx > 5f) {
-                        val midR = accentBgPadPx * 0.55f
-                        for (i in 0 until 8) {
-                            val angle = (2.0 * Math.PI * i) / 8.0
-                            val ox = (Math.cos(angle) * midR).toFloat()
-                            val oy = (Math.sin(angle) * midR).toFloat()
+                    hideForegroundForReverseAccent = true
+                    if (effectiveAccentAlpha > 0) {
+                        val dilatedMask = Bitmap.createBitmap(outW, outH, Bitmap.Config.ALPHA_8)
+                        val dc = Canvas(dilatedMask)
+                        val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                        val ringSteps = 16
+                        for (i in 0 until ringSteps) {
+                            val angle = (2.0 * Math.PI * i) / ringSteps
+                            val ox = (Math.cos(angle) * accentBgPadPx).toFloat()
+                            val oy = (Math.sin(angle) * accentBgPadPx).toFloat()
                             dc.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, stampPaint)
                         }
-                    }
-                    dc.drawBitmap(alphaMask, nomLeft, nomTop, stampPaint)
-
-                    val smoothRad = (accent.bgCornerRadius * effectScale * 0.35f).coerceIn(0f, 24f)
-                    if (smoothRad > 1.2f) {
-                        val blurredTmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                        val bc = Canvas(blurredTmp)
-                        val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            color = Color.BLACK
-                            maskFilter = BlurMaskFilter(smoothRad, BlurMaskFilter.Blur.NORMAL)
+                        if (accentBgPadPx > 5f) {
+                            val midR = accentBgPadPx * 0.55f
+                            for (i in 0 until 8) {
+                                val angle = (2.0 * Math.PI * i) / 8.0
+                                val ox = (Math.cos(angle) * midR).toFloat()
+                                val oy = (Math.sin(angle) * midR).toFloat()
+                                dc.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, stampPaint)
+                            }
                         }
-                        bc.drawBitmap(dilatedMask, 0f, 0f, blurPaint)
+                        dc.drawBitmap(alphaMask, nomLeft, nomTop, stampPaint)
 
-                        val targetA = Color.alpha(accentColorInt).toFloat()
-                        val alphaSlope = 14f * (targetA / 255f)
-                        val alphaBias = -1540f * (targetA / 255f)
-                        val thresholdPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            colorFilter = ColorMatrixColorFilter(
-                                ColorMatrix(
-                                    floatArrayOf(
-                                        0f, 0f, 0f, 0f, Color.red(accentColorInt).toFloat(),
-                                        0f, 0f, 0f, 0f, Color.green(accentColorInt).toFloat(),
-                                        0f, 0f, 0f, 0f, Color.blue(accentColorInt).toFloat(),
-                                        0f, 0f, 0f, alphaSlope, alphaBias
+                        val smoothRad = (accent.bgCornerRadius * effectScale * 0.35f).coerceIn(0f, 24f)
+                        if (smoothRad > 1.2f) {
+                            val blurredTmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                            val bc = Canvas(blurredTmp)
+                            val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                color = Color.BLACK
+                                maskFilter = BlurMaskFilter(smoothRad, BlurMaskFilter.Blur.NORMAL)
+                            }
+                            bc.drawBitmap(dilatedMask, 0f, 0f, blurPaint)
+
+                            val targetA = effectiveAccentAlpha.toFloat()
+                            val alphaSlope = 14f * (targetA / 255f)
+                            val alphaBias = -1540f * (targetA / 255f)
+                            val thresholdPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                colorFilter = ColorMatrixColorFilter(
+                                    ColorMatrix(
+                                        floatArrayOf(
+                                            0f, 0f, 0f, 0f, Color.red(accentColorInt).toFloat(),
+                                            0f, 0f, 0f, 0f, Color.green(accentColorInt).toFloat(),
+                                            0f, 0f, 0f, 0f, Color.blue(accentColorInt).toFloat(),
+                                            0f, 0f, 0f, alphaSlope, alphaBias
+                                        )
                                     )
                                 )
-                            )
+                            }
+                            canvas.drawBitmap(blurredTmp, 0f, 0f, thresholdPaint)
+                            blurredTmp.recycle()
+                        } else {
+                            val contourPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                colorFilter = PorterDuffColorFilter(accentColorWithOpacity, PorterDuff.Mode.SRC_IN)
+                            }
+                            canvas.drawBitmap(dilatedMask, 0f, 0f, contourPaint)
                         }
-                        canvas.drawBitmap(blurredTmp, 0f, 0f, thresholdPaint)
-                        blurredTmp.recycle()
-                    } else {
-                        val contourPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            colorFilter = PorterDuffColorFilter(accentColorInt, PorterDuff.Mode.SRC_IN)
-                        }
-                        canvas.drawBitmap(dilatedMask, 0f, 0f, contourPaint)
+                        dilatedMask.recycle()
                     }
-                    dilatedMask.recycle()
-                } else if (LayerAccentMode.BACKGROUND in activeEffects) {
-                    var left = nomLeft - accentBgPadPx
-                    var top = nomTop - accentBgPadPx
-                    var right = nomLeft + w + accentBgPadPx
-                    var bottom = nomTop + h + accentBgPadPx
+                } else if (LayerAccentMode.BACKGROUND in activeEffects && effectiveAccentAlpha > 0) {
+                    var left: Float
+                    var top: Float
+                    var right: Float
+                    var bottom: Float
+                    if (useTightOpaqueBoundsForBg) {
+                        val tight = computeTightOpaqueBoundsNorm(filledSrc)
+                        left = nomLeft + tight.left * w - bgPadL
+                        top = nomTop + tight.top * h - bgPadT
+                        right = nomLeft + tight.right * w + bgPadR
+                        bottom = nomTop + tight.bottom * h + bgPadB
+                    } else {
+                        left = nomLeft - accentBgPadPx
+                        top = nomTop - accentBgPadPx
+                        right = nomLeft + w + accentBgPadPx
+                        bottom = nomTop + h + accentBgPadPx
+                    }
                     if (right - left < 4f) {
                         val mid = (left + right) * 0.5f
                         left = mid - 2f; right = mid + 2f
@@ -424,7 +457,7 @@ object LayerEffectsHelper {
                     }
                     val bgRect = RectF(left, top, right, bottom)
                     val corner = (accent.bgCornerRadius * effectScale).coerceIn(0f, min(bgRect.width(), bgRect.height()) * 0.5f)
-                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColorInt }
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColorWithOpacity }
                     canvas.drawRoundRect(bgRect, corner, corner, bgPaint)
                 }
 
@@ -578,32 +611,30 @@ object LayerEffectsHelper {
                 // 5) Outline / Reverse Outline
                 if (LayerAccentMode.REVERSE_OUTLINE in activeEffects) {
                     hideForegroundForReverseAccent = true
-                    val accentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        colorFilter = PorterDuffColorFilter(accentColorInt, PorterDuff.Mode.SRC_IN)
-                    }
-                    val steps = 16
-                    for (i in 0 until steps) {
-                        val angle = (2.0 * Math.PI * i) / steps
-                        val ox = (Math.cos(angle) * accentOutlinePx).toFloat()
-                        val oy = (Math.sin(angle) * accentOutlinePx).toFloat()
-                        canvas.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, accentStrokePaint)
-                    }
-                    if (accentOutlinePx > 4f) {
-                        val innerR = accentOutlinePx * 0.55f
-                        for (i in 0 until 8) {
-                            val angle = (2.0 * Math.PI * i) / 8.0
-                            val ox = (Math.cos(angle) * innerR).toFloat()
-                            val oy = (Math.sin(angle) * innerR).toFloat()
+                    if (effectiveAccentAlpha > 0) {
+                        val accentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            colorFilter = PorterDuffColorFilter(accentColorWithOpacity, PorterDuff.Mode.SRC_IN)
+                        }
+                        val steps = 16
+                        for (i in 0 until steps) {
+                            val angle = (2.0 * Math.PI * i) / steps
+                            val ox = (Math.cos(angle) * accentOutlinePx).toFloat()
+                            val oy = (Math.sin(angle) * accentOutlinePx).toFloat()
                             canvas.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, accentStrokePaint)
                         }
+                        if (accentOutlinePx > 4f) {
+                            val innerR = accentOutlinePx * 0.55f
+                            for (i in 0 until 8) {
+                                val angle = (2.0 * Math.PI * i) / 8.0
+                                val ox = (Math.cos(angle) * innerR).toFloat()
+                                val oy = (Math.sin(angle) * innerR).toFloat()
+                                canvas.drawBitmap(alphaMask, nomLeft + ox, nomTop + oy, accentStrokePaint)
+                            }
+                        }
                     }
-                    val revFillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        colorFilter = PorterDuffColorFilter(contrastingFillForAccent(accentColorInt), PorterDuff.Mode.SRC_IN)
-                    }
-                    canvas.drawBitmap(filledSrc, nomLeft, nomTop, revFillPaint)
-                } else if (LayerAccentMode.OUTLINE in activeEffects && accentOutlinePx > 0.05f) {
+                } else if (LayerAccentMode.OUTLINE in activeEffects && accentOutlinePx > 0.05f && effectiveAccentAlpha > 0) {
                     val accentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                        colorFilter = PorterDuffColorFilter(accentColorInt, PorterDuff.Mode.SRC_IN)
+                        colorFilter = PorterDuffColorFilter(accentColorWithOpacity, PorterDuff.Mode.SRC_IN)
                     }
                     val steps = 16
                     for (i in 0 until steps) {
@@ -648,8 +679,13 @@ object LayerEffectsHelper {
             }
         }
 
-        // 4. Foreground filled content (omitted for Reverse Outline or Emboss replacement)
-        if (!hideForegroundForReverseAccent) {
+        // 4. Foreground filled content (replaced with contrasting color for Reverse Outline / Reverse Background)
+        if (hideForegroundForReverseAccent && hasAccent) {
+            val revFillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = PorterDuffColorFilter(contrastingFillForAccent(accent.accentColorArgb.toInt()), PorterDuff.Mode.SRC_IN)
+            }
+            canvas.drawBitmap(filledSrc, nomLeft, nomTop, revFillPaint)
+        } else {
             canvas.drawBitmap(filledSrc, nomLeft, nomTop, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
 
@@ -725,5 +761,355 @@ object LayerEffectsHelper {
         val b = bounds.minY + norm.bottom * bounds.height
         canvas.clipRect(l, t, r, b)
         return true
+    }
+
+    data class PaddedBitmapResult(
+        val bitmap: Bitmap,
+        val padRatioX: Float,
+        val padRatioY: Float
+    )
+
+    /**
+     * Renders a cropped [TextLayer] so the cropped/visible shape is treated as the complete text object
+     * and ALL outer effects (Outline, Reverse Outline, Background, Reverse Background, Shadow, 3D,
+     * Glow, Stroke, bgPill) are generated cleanly around the cropped perimeter — including along cut edges.
+     */
+    fun renderCroppedTextWithOuterEffects(
+        layer: TextLayer,
+        fontRenderEngine: FontRenderEngine,
+        effectiveFontSizePx: Float,
+        maxWidthPx: Float,
+        exactWrapWidthPx: Float?,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?,
+        boxWpx: Float,
+        boxHpx: Float,
+        texScale: Float,
+        fillMediaBmp: Bitmap?,
+        eraseMaskBmp: Bitmap?,
+        applyEraseMask: Boolean = true,
+        maxPrepDim: Int = 1600,
+        maxOutputDim: Int = 2400,
+        liveCrop: ImageCropRect = layer.effectiveLiveCrop
+    ): PaddedBitmapResult {
+        val safeBoxW = boxWpx.coerceAtLeast(24f)
+        val safeBoxH = boxHpx.coerceAtLeast(24f)
+        val safeMaxPrep = maxPrepDim.coerceIn(64, 2400)
+        val desiredMax = maxOf(safeBoxW * texScale, safeBoxH * texScale).coerceAtLeast(1f)
+        val prepClamp = minOf(1f, safeMaxPrep.toFloat() / desiredMax)
+        val effTexScale = (texScale * prepClamp).coerceAtLeast(0.05f)
+        val tw = (safeBoxW * effTexScale).roundToInt().coerceIn(24, safeMaxPrep)
+        val th = (safeBoxH * effTexScale).roundToInt().coerceIn(24, safeMaxPrep)
+        val scaledFontPx = effectiveFontSizePx * effTexScale
+
+        val plainLayer = layer.copy(
+            opacity = 1f,
+            glowEnabled = false,
+            strokeWidth = 0f,
+            bgPillEnabled = false,
+            accent = LayerAccentStyle()
+        )
+        val croppedFg = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888).also { bmp ->
+            val tc = Canvas(bmp)
+            tc.save()
+            clipLiveCropRect(
+                canvas = tc,
+                liveCrop = liveCrop,
+                bounds = LayerTransformMatrix.LocalBounds(0f, 0f, tw.toFloat(), th.toFloat())
+            )
+            tc.translate(tw * 0.5f, th * 0.5f)
+            fontRenderEngine.drawTextLayerOnCanvas(
+                canvas = tc,
+                layer = plainLayer,
+                effectiveFontSizePx = scaledFontPx,
+                maxWidthPx = maxWidthPx * effTexScale,
+                emojiSourceMode = emojiSourceMode,
+                appEmojiFontId = appEmojiFontId,
+                exactWrapWidthPx = exactWrapWidthPx?.let { it * effTexScale },
+                fillStyle = layer.fillStyle,
+                fillMediaBmp = fillMediaBmp
+            )
+            tc.restore()
+        }
+
+        val fgWithPill: Bitmap = if (layer.bgPillEnabled) {
+            val tight = computeTightOpaqueBoundsNorm(croppedFg)
+            val padX = scaledFontPx * 0.275f
+            val padY = scaledFontPx * 0.175f
+            val expand = ceil(maxOf(padX, padY) + 4f).roundToInt().coerceIn(2, 240)
+            val pw = (tw + expand * 2).coerceAtMost(maxOutputDim)
+            val ph = (th + expand * 2).coerceAtMost(maxOutputDim)
+            val pillBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            val pc = Canvas(pillBmp)
+            val pillRect = RectF(
+                expand + tight.left * tw - padX,
+                expand + tight.top * th - padY,
+                expand + tight.right * tw + padX,
+                expand + tight.bottom * th + padY
+            )
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = layer.bgPillColorArgb.toInt()
+            }
+            val r = scaledFontPx * 0.35f
+            pc.drawRoundRect(pillRect, r, r, pillPaint)
+            pc.drawBitmap(croppedFg, expand.toFloat(), expand.toFloat(), null)
+            croppedFg.recycle()
+            pillBmp
+        } else {
+            croppedFg
+        }
+
+        // Note: FontRenderEngine draws strokeWidth at half outward; match outer width nicely here
+        val adjustedEffectStyle = if (layer.strokeWidth > 0.05f) {
+            layer.effectStyle.copy(strokeWidth = layer.strokeWidth * 0.5f)
+        } else {
+            layer.effectStyle
+        }
+        val effScale = (scaledFontPx / 36f).coerceAtLeast(0.15f)
+        val eff = applyFillAndOuterEffects(
+            sourceBmp = fgWithPill,
+            fillStyle = LayerFillStyle(),
+            fillMediaBmp = null,
+            effectStyle = adjustedEffectStyle,
+            applyOuterStrokeAndShadow = true,
+            effectScale = effScale,
+            maxOutputDim = maxOutputDim,
+            applyFill = false,
+            useTightOpaqueBoundsForBg = true
+        )
+        if (eff.bitmap !== fgWithPill) {
+            fgWithPill.recycle()
+        }
+        val prX = (eff.bitmap.width.toFloat() / tw.toFloat()).coerceAtLeast(1f)
+        val prY = (eff.bitmap.height.toFloat() / th.toFloat()).coerceAtLeast(1f)
+        val finalBmp = if (applyEraseMask) {
+            applyEraseMaskToPaddedBitmap(
+                sourceBmp = eff.bitmap,
+                eraseMaskBmp = eraseMaskBmp,
+                padRatioX = prX,
+                padRatioY = prY,
+                recycleSourceOnReplace = true
+            )
+        } else {
+            eff.bitmap
+        }
+        return PaddedBitmapResult(finalBmp, prX, prY)
+    }
+
+    data class GroupBoxMetrics(
+        val boxW: Float,
+        val boxH: Float,
+        val contentNorm: RectF,
+        val tightUnionLocal: RectF
+    ) {
+        val offscreenPadRatio: Float
+            get() = 1.35f
+    }
+
+    /**
+     * Computes the combined union bounding box of all visible descendants inside [group]
+     * in group-local coordinates centered at (0, 0), and derives a symmetric local box
+     * [boxW] x [boxH] plus normalized tight [contentNorm] for accurate selection, hit testing,
+     * stretching, cropping, erasing, and offscreen group capture.
+     */
+    fun computeGroupBoxMetrics(
+        group: GroupLayer,
+        canvasWpx: Float,
+        canvasHpx: Float,
+        baseUnitPx: Float,
+        density: Float,
+        fontRenderEngine: FontRenderEngine,
+        emojiSourceMode: EmojiSourceMode,
+        appEmojiFontId: String?,
+        imageSizeProvider: (ImageLayer) -> Pair<Int, Int>,
+        imageOpaqueNormProvider: (ImageLayer) -> RectF? = { null }
+    ): GroupBoxMetrics {
+        val safeW = canvasWpx.coerceAtLeast(1f)
+        val safeH = canvasHpx.coerceAtLeast(1f)
+        val safeBase = baseUnitPx.coerceAtLeast(24f)
+        val safeDensity = density.coerceAtLeast(0.5f)
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+
+        fun expandWithPoints(pts: FloatArray) {
+            var i = 0
+            while (i + 1 < pts.size) {
+                val x = pts[i]
+                val y = pts[i + 1]
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                i += 2
+            }
+        }
+
+        fun visitChildren(children: List<EditorLayer>, parentMatrix: Matrix) {
+            for (child in children) {
+                if (!child.visible) continue
+                val childMatrix = Matrix(parentMatrix)
+                childMatrix.preTranslate(child.offsetXNorm * safeW, child.offsetYNorm * safeH)
+                childMatrix.preRotate(child.rotationDeg)
+                childMatrix.preScale(
+                    child.scale * child.stretchX * if (child.flipHorizontal) -1f else 1f,
+                    child.scale * child.stretchY * if (child.flipVertical) -1f else 1f
+                )
+                when (child) {
+                    is GroupLayer -> {
+                        visitChildren(child.children, childMatrix)
+                    }
+                    is ImageLayer -> {
+                        val (rawW, rawH) = imageSizeProvider(child)
+                        if (rawW > 0 && rawH > 0) {
+                            val cropNorm = child.crop.normalized()
+                            val srcW = ((cropNorm.right - cropNorm.left) * rawW).roundToInt().coerceAtLeast(1)
+                            val srcH = ((cropNorm.bottom - cropNorm.top) * rawH).roundToInt().coerceAtLeast(1)
+                            val imgRatio = srcW.toFloat() / srcH.toFloat()
+                            val boxW = if (imgRatio >= 1f) safeBase * 0.85f else safeBase * 0.85f * imgRatio
+                            val boxH = if (imgRatio >= 1f) safeBase * 0.85f / imgRatio else safeBase * 0.85f
+                            val tightNorm = imageOpaqueNormProvider(child) ?: RectF(0f, 0f, 1f, 1f)
+                            val effCrop = child.effectiveLiveCrop
+                            val effNorm = if (effCrop.isFull()) {
+                                tightNorm
+                            } else {
+                                val lc = effCrop.normalized()
+                                val l = max(tightNorm.left, lc.left)
+                                val t = max(tightNorm.top, lc.top)
+                                val r = min(tightNorm.right, lc.right)
+                                val b = min(tightNorm.bottom, lc.bottom)
+                                if (r > l + 0.01f && b > t + 0.01f) RectF(l, t, r, b) else RectF(lc.left, lc.top, lc.right, lc.bottom)
+                            }
+                            val quad = if (child.transform3D.isIdentity()) {
+                                floatArrayOf(
+                                    (effNorm.left - 0.5f) * boxW, (effNorm.top - 0.5f) * boxH,
+                                    (effNorm.right - 0.5f) * boxW, (effNorm.top - 0.5f) * boxH,
+                                    (effNorm.right - 0.5f) * boxW, (effNorm.bottom - 0.5f) * boxH,
+                                    (effNorm.left - 0.5f) * boxW, (effNorm.bottom - 0.5f) * boxH
+                                )
+                            } else {
+                                LayerTransformMatrix.mapQuadForRect(
+                                    left = effNorm.left * boxW,
+                                    top = effNorm.top * boxH,
+                                    right = effNorm.right * boxW,
+                                    bottom = effNorm.bottom * boxH,
+                                    boxW = boxW.coerceAtLeast(1f),
+                                    boxH = boxH.coerceAtLeast(1f),
+                                    transform3D = child.transform3D
+                                ).also { q ->
+                                    for (i in 0 until 4) {
+                                        q[i * 2] -= boxW * 0.5f
+                                        q[i * 2 + 1] -= boxH * 0.5f
+                                    }
+                                }
+                            }
+                            childMatrix.mapPoints(quad)
+                            expandWithPoints(quad)
+                        }
+                    }
+                    is TextLayer -> {
+                        if (child.text.isNotEmpty()) {
+                            val effPx = child.fontSizeSp * safeDensity
+                            val maxBoxW = (safeW * 0.92f).coerceAtLeast(64f)
+                            val exactWrapPx = child.wrapWidthNorm?.let { (it * safeW).coerceIn(24f, maxBoxW) }
+                            val measured = fontRenderEngine.measureTextLayerBounds(
+                                layer = child,
+                                effectiveFontSizePx = effPx,
+                                maxWidthPx = maxBoxW,
+                                emojiSourceMode = emojiSourceMode,
+                                appEmojiFontId = appEmojiFontId,
+                                exactWrapWidthPx = exactWrapPx
+                            )
+                            val tight = fontRenderEngine.measureTightTextBounds(
+                                layer = child,
+                                effectiveFontSizePx = effPx,
+                                maxWidthPx = maxBoxW,
+                                emojiSourceMode = emojiSourceMode,
+                                appEmojiFontId = appEmojiFontId,
+                                exactWrapWidthPx = exactWrapPx
+                            )
+                            val bw = measured.widthPx.coerceAtLeast(4f)
+                            val bh = measured.heightPx.coerceAtLeast(4f)
+                            val tw = tight.widthPx.coerceIn(4f, bw)
+                            val th = tight.heightPx.coerceIn(4f, bh)
+                            val insetX = ((bw - tw) * 0.5f / bw).coerceIn(0f, 0.49f)
+                            val insetY = ((bh - th) * 0.5f / bh).coerceIn(0f, 0.49f)
+                            val tightNorm = RectF(insetX, insetY, 1f - insetX, 1f - insetY)
+                            val effCrop = child.effectiveLiveCrop
+                            val effNorm = if (effCrop.isFull()) {
+                                tightNorm
+                            } else {
+                                val lc = effCrop.normalized()
+                                val l = max(tightNorm.left, lc.left)
+                                val t = max(tightNorm.top, lc.top)
+                                val r = min(tightNorm.right, lc.right)
+                                val b = min(tightNorm.bottom, lc.bottom)
+                                if (r > l + 0.01f && b > t + 0.01f) RectF(l, t, r, b) else RectF(lc.left, lc.top, lc.right, lc.bottom)
+                            }
+                            val quad = if (child.transform3D.isIdentity()) {
+                                floatArrayOf(
+                                    (effNorm.left - 0.5f) * bw, (effNorm.top - 0.5f) * bh,
+                                    (effNorm.right - 0.5f) * bw, (effNorm.top - 0.5f) * bh,
+                                    (effNorm.right - 0.5f) * bw, (effNorm.bottom - 0.5f) * bh,
+                                    (effNorm.left - 0.5f) * bw, (effNorm.bottom - 0.5f) * bh
+                                )
+                            } else {
+                                LayerTransformMatrix.mapQuadForRect(
+                                    left = effNorm.left * bw,
+                                    top = effNorm.top * bh,
+                                    right = effNorm.right * bw,
+                                    bottom = effNorm.bottom * bh,
+                                    boxW = bw,
+                                    boxH = bh,
+                                    transform3D = child.transform3D
+                                ).also { q ->
+                                    for (i in 0 until 4) {
+                                        q[i * 2] -= bw * 0.5f
+                                        q[i * 2 + 1] -= bh * 0.5f
+                                    }
+                                }
+                            }
+                            childMatrix.mapPoints(quad)
+                            expandWithPoints(quad)
+                        }
+                    }
+                }
+            }
+        }
+
+        visitChildren(group.children, Matrix())
+
+        val validUnion = minX.isFinite() && maxX > minX && minY.isFinite() && maxY > minY
+        val minFallbackHalf = (safeBase * 0.12f).coerceAtLeast(12f)
+        val halfW = if (validUnion) {
+            maxOf(abs(minX), abs(maxX), minFallbackHalf)
+        } else {
+            (safeBase * 0.32f).coerceAtLeast(12f)
+        }
+        val halfH = if (validUnion) {
+            maxOf(abs(minY), abs(maxY), minFallbackHalf)
+        } else {
+            (safeBase * 0.32f).coerceAtLeast(12f)
+        }
+        val boxW = (halfW * 2f).coerceAtLeast(24f)
+        val boxH = (halfH * 2f).coerceAtLeast(24f)
+        val contentNorm = if (validUnion) {
+            RectF(
+                ((minX + halfW) / boxW).coerceIn(0f, 1f),
+                ((minY + halfH) / boxH).coerceIn(0f, 1f),
+                ((maxX + halfW) / boxW).coerceIn(0f, 1f),
+                ((maxY + halfH) / boxH).coerceIn(0f, 1f)
+            )
+        } else {
+            RectF(0f, 0f, 1f, 1f)
+        }
+        val unionRect = if (validUnion) RectF(minX, minY, maxX, maxY) else RectF(-halfW, -halfH, halfW, halfH)
+        return GroupBoxMetrics(
+            boxW = boxW,
+            boxH = boxH,
+            contentNorm = contentNorm,
+            tightUnionLocal = unionRect
+        )
     }
 }

@@ -209,8 +209,6 @@ object CombinedBoundsCalculator {
                     }
                     groupUnion
                 } else {
-                    val boxPx = (world.baseUnit * 0.64f).coerceAtLeast(24f)
-                    val halfOffscreenCap = boxPx * 1.1f
                     // Compute children bounds in group-local coordinates (centered at 0,0)
                     var localChildren = WorldRect.EMPTY
                     val identityM = Matrix()
@@ -228,20 +226,35 @@ object CombinedBoundsCalculator {
                         )
                         localChildren = localChildren.union(cb)
                     }
-                    val nomRect = WorldRect(-boxPx * 0.5f, -boxPx * 0.5f, boxPx * 0.5f, boxPx * 0.5f)
-                    val clampedChild = if (localChildren.isValid) {
-                        WorldRect(
-                            minX = localChildren.minX.coerceIn(-halfOffscreenCap, halfOffscreenCap),
-                            minY = localChildren.minY.coerceIn(-halfOffscreenCap, halfOffscreenCap),
-                            maxX = localChildren.maxX.coerceIn(-halfOffscreenCap, halfOffscreenCap),
-                            maxY = localChildren.maxY.coerceIn(-halfOffscreenCap, halfOffscreenCap)
-                        )
-                    } else nomRect
-
-                    val activeLocal = if (localChildren.isValid && layer.transform3D.isIdentity()) {
-                        clampedChild
-                    } else if (localChildren.isValid) {
-                        nomRect.union(clampedChild)
+                    val minFallbackHalf = (world.baseUnit * 0.12f).coerceAtLeast(12f)
+                    val boxW = if (localChildren.isValid) {
+                        (max(kotlin.math.abs(localChildren.minX), max(kotlin.math.abs(localChildren.maxX), minFallbackHalf)) * 2f).coerceAtLeast(24f)
+                    } else {
+                        (world.baseUnit * 0.64f).coerceAtLeast(24f)
+                    }
+                    val boxH = if (localChildren.isValid) {
+                        (max(kotlin.math.abs(localChildren.minY), max(kotlin.math.abs(localChildren.maxY), minFallbackHalf)) * 2f).coerceAtLeast(24f)
+                    } else {
+                        (world.baseUnit * 0.64f).coerceAtLeast(24f)
+                    }
+                    val nomRect = WorldRect(-boxW * 0.5f, -boxH * 0.5f, boxW * 0.5f, boxH * 0.5f)
+                    val activeLocal = if (localChildren.isValid) {
+                        if (layer.effectiveLiveCrop.isFull()) {
+                            localChildren
+                        } else {
+                            val lc = layer.effectiveLiveCrop.normalized()
+                            val cropLocal = WorldRect(
+                                minX = (lc.left - 0.5f) * boxW,
+                                minY = (lc.top - 0.5f) * boxH,
+                                maxX = (lc.right - 0.5f) * boxW,
+                                maxY = (lc.bottom - 0.5f) * boxH
+                            )
+                            val il = max(localChildren.minX, cropLocal.minX)
+                            val it = max(localChildren.minY, cropLocal.minY)
+                            val ir = min(localChildren.maxX, cropLocal.maxX)
+                            val ib = min(localChildren.maxY, cropLocal.maxY)
+                            if (ir > il + 1f && ib > it + 1f) WorldRect(il, it, ir, ib) else cropLocal
+                        }
                     } else {
                         nomRect
                     }
@@ -254,8 +267,8 @@ object CombinedBoundsCalculator {
 
                     mapLocalRectThroughWarpAndMatrix(
                         localCenterRect = paddedLocal,
-                        boxW = boxPx,
-                        boxH = boxPx,
+                        boxW = boxW,
+                        boxH = boxH,
                         transform3D = layer.transform3D,
                         liveCrop = layer.effectiveLiveCrop,
                         worldMatrix = layerMatrix
@@ -329,12 +342,9 @@ object CombinedBoundsCalculator {
                     maxX = (effNorm.right - 0.5f) * boxW,
                     maxY = (effNorm.bottom - 0.5f) * boxH
                 )
-                val textBleed = computeTextExtraEffectPadding(layer, effPx)
-                val withEffects = if (layer.effectiveLiveCrop.isFull()) {
-                    baseLocal.expand(textBleed.left, textBleed.top, textBleed.right, textBleed.bottom)
-                } else {
-                    baseLocal
-                }
+                val isCroppedText = !layer.effectiveLiveCrop.isFull()
+                val textBleed = computeTextExtraEffectPadding(layer, effPx, isCropped = isCroppedText)
+                val withEffects = baseLocal.expand(textBleed.left, textBleed.top, textBleed.right, textBleed.bottom)
 
                 mapLocalRectThroughWarpAndMatrix(
                     localCenterRect = withEffects,
@@ -428,7 +438,8 @@ object CombinedBoundsCalculator {
 
     private fun computeTextExtraEffectPadding(
         layer: TextLayer,
-        effectiveFontSizePx: Float
+        effectiveFontSizePx: Float,
+        isCropped: Boolean = false
     ): EffectPadding {
         val scaleRatio = (effectiveFontSizePx / 36f).coerceAtLeast(0.25f)
         // Outer glow on TextLayer is drawn around glyphs in FontRenderEngine without inflating measureTextLayerBounds
@@ -439,33 +450,57 @@ object CombinedBoundsCalculator {
             spreadW + blurRad * 1.35f + 2f
         } else 0f
 
-        var l = glowExtra
-        var t = glowExtra
-        var r = glowExtra
-        var b = glowExtra
+        val croppedStrokeExtra = if (isCropped && layer.strokeWidth > 0.05f) {
+            layer.strokeWidth * 0.5f * scaleRatio + 4f
+        } else 0f
+        val croppedPillExtra = if (isCropped && layer.bgPillEnabled) {
+            effectiveFontSizePx * 0.30f + 4f
+        } else 0f
+
+        var l = maxOf(glowExtra, croppedStrokeExtra, croppedPillExtra)
+        var t = l
+        var r = l
+        var b = l
 
         val accent = layer.accent
         for (effectMode in accent.effectiveEnabledEffects()) {
             when (effectMode) {
                 LayerAccentMode.THREE_D -> {
                     val depth = accent.threeDDepth.coerceIn(0f, 160f) * scaleRatio
+                    val blur = accent.threeDBlur.coerceIn(0f, 45f) * scaleRatio * 1.45f
+                    val rim = accent.threeDRimWidth.coerceIn(0f, 14f) * scaleRatio
                     val rad = Math.toRadians(accent.threeDAngleDeg.toDouble())
                     val dx = cos(rad).toFloat() * depth
                     val dy = sin(rad).toFloat() * depth
-                    l = max(l, (-dx).coerceAtLeast(0f))
-                    r = max(r, dx.coerceAtLeast(0f))
-                    t = max(t, (-dy).coerceAtLeast(0f))
-                    b = max(b, dy.coerceAtLeast(0f))
+                    l = max(l, (-dx).coerceAtLeast(0f) + if (isCropped) blur + rim + 4f else 0f)
+                    r = max(r, dx.coerceAtLeast(0f) + if (isCropped) blur + rim + 4f else 0f)
+                    t = max(t, (-dy).coerceAtLeast(0f) + if (isCropped) blur + rim + 4f else 0f)
+                    b = max(b, dy.coerceAtLeast(0f) + if (isCropped) blur + rim + 4f else 0f)
                 }
                 LayerAccentMode.SHADOW -> {
-                    val blurMargin = (accent.shadowDistance.coerceIn(0f, 60f) * 0.35f + 4f) * scaleRatio
+                    val blurMargin = if (isCropped) {
+                        (accent.shadowThickness.coerceIn(0f, 40f) + accent.shadowDistance.coerceIn(0f, 60f) * 1.15f + 8f) * scaleRatio
+                    } else {
+                        (accent.shadowDistance.coerceIn(0f, 60f) * 0.35f + 4f) * scaleRatio
+                    }
                     l = max(l, blurMargin); r = max(r, blurMargin)
                     t = max(t, blurMargin); b = max(b, blurMargin)
                 }
                 LayerAccentMode.OUTLINE, LayerAccentMode.REVERSE_OUTLINE -> {
-                    val strokeMargin = 3f * scaleRatio
+                    val strokeMargin = if (isCropped) {
+                        (accent.outlineWidth.coerceAtLeast(0f) * 1.45f + 4f) * scaleRatio
+                    } else {
+                        3f * scaleRatio
+                    }
                     l = max(l, strokeMargin); r = max(r, strokeMargin)
                     t = max(t, strokeMargin); b = max(b, strokeMargin)
+                }
+                LayerAccentMode.BACKGROUND, LayerAccentMode.REVERSE_BACKGROUND -> {
+                    if (isCropped) {
+                        val bgMargin = accent.bgPadding.coerceAtLeast(0f) * scaleRatio + 8f + croppedPillExtra
+                        l = max(l, bgMargin); r = max(r, bgMargin)
+                        t = max(t, bgMargin); b = max(b, bgMargin)
+                    }
                 }
                 else -> Unit
             }

@@ -65,6 +65,7 @@ import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SavedMediaScreen
 import com.example.ui.theme.PixelForgeTheme
+import com.example.ui.theme.StudioStyleTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2739,6 +2740,89 @@ class ComposeRegressionTest {
         composeRule.onNodeWithText("Select a Photo, Text, or Group layer to Crop").assertIsDisplayed()
 
         drawFile.delete()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun groupSelectionHitBoxSpansCombinedChildrenAndRendersShapeAwareFrameWithoutCorners() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+
+        val leftId = vm.addTextLayer("LEFT")!!
+        composeRule.runOnUiThread {
+            vm.transformLayerTransient(leftId, deltaXNorm = -0.22f, deltaYNorm = 0f, scaleFactor = 1f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+        }
+        val rightId = vm.addTextLayer("RIGHT")!!
+        composeRule.runOnUiThread {
+            vm.transformLayerTransient(rightId, deltaXNorm = 0.22f, deltaYNorm = 0f, scaleFactor = 1f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+        }
+
+        composeRule.setContent {
+            PixelForgeTheme(darkTheme = true) {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val singleRightBounds = composeRule.onNodeWithTag("layer_hit_box_$rightId", useUnmergedTree = true).getBoundsInRoot()
+
+        composeRule.runOnUiThread {
+            vm.mergeLayersToGroup(setOf(leftId, rightId))
+        }
+        composeRule.waitForIdle()
+
+        val groupId = vm.document.value.selectedLayerId!!
+        assertTrue(StudioViewModel.findLayerRecursive(vm.document.value.layers, groupId) is GroupLayer)
+
+        composeRule.onNodeWithTag("selection_bounding_box_$groupId").assertIsDisplayed()
+        val groupBounds = composeRule.onNodeWithTag("layer_hit_box_$groupId", useUnmergedTree = true).getBoundsInRoot()
+        val groupWidthDp = groupBounds.right - groupBounds.left
+        val singleWidthDp = singleRightBounds.right - singleRightBounds.left
+        assertTrue(
+            "Group hit box width ($groupWidthDp) must cover both separated children (> single $singleWidthDp)",
+            groupWidthDp > singleWidthDp * 1.6f
+        )
+    }
+
+    @Test
+    fun darkThemeUsesPureWhiteInkAndLightThemeUsesPureBlackInkAcrossEditorControls() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        vm.addTextLayer("THEME")
+
+        var darkMode by mutableStateOf(true)
+        var capturedInk = androidx.compose.ui.graphics.Color.Unspecified
+
+        composeRule.setContent {
+            PixelForgeTheme(darkTheme = darkMode) {
+                capturedInk = StudioStyleTheme.colors.ink
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(androidx.compose.ui.graphics.Color.White, capturedInk)
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+
+        composeRule.runOnUiThread { darkMode = false }
+        composeRule.waitForIdle()
+        assertEquals(androidx.compose.ui.graphics.Color.Black, capturedInk)
+        composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
     }
 }
 

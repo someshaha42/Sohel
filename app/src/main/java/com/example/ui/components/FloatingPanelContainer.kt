@@ -418,7 +418,7 @@ fun FloatingPreviewWindow(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    color = styleColors.minimalistPrimary
+                    color = styleColors.ink
                 )
             }
         }

@@ -231,7 +231,7 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.PermMedia,
                                     contentDescription = "Saved Media",
-                                    tint = StudioTeal,
+                                    tint = style.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -302,7 +302,7 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.History,
                                     contentDescription = null,
-                                    tint = StudioAzure
+                                    tint = style.ink
                                 )
                                 Text(
                                     text = "History",
@@ -349,7 +349,7 @@ fun HomeScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.PhotoLibrary,
                                             contentDescription = null,
-                                            tint = style.minimalistPrimary,
+                                            tint = style.ink,
                                             modifier = Modifier.size(30.dp)
                                         )
                                     }
@@ -469,7 +469,7 @@ private fun HistoryProjectCard(
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                     contentDescription = if (isSelected) "Selected" else "Select",
-                    tint = if (isSelected) style.minimalistPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = style.ink,
                     modifier = Modifier.size(26.dp)
                 )
             } else {
@@ -484,7 +484,7 @@ private fun HistoryProjectCard(
                         text = number.toString(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = StudioAzure
+                        color = style.ink
                     )
                 }
             }
@@ -565,7 +565,7 @@ private fun HistoryProjectCard(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete Selected",
-                            tint = StudioCoral
+                            tint = style.ink
                         )
                     }
                 }
@@ -580,7 +580,7 @@ private fun HistoryProjectCard(
                     Icon(
                         imageVector = Icons.Rounded.Save,
                         contentDescription = "Save Project",
-                        tint = StudioEmerald
+                        tint = style.ink
                     )
                 }
             }

@@ -33,7 +33,9 @@ import com.example.model.LayerBlendMode
 import com.example.model.LayerEffectStyle
 import com.example.model.LayerFillStyle
 import com.example.data.LayerEffectsHelper
+import com.example.export.CombinedBoundsCalculator
 import com.example.export.KotlinExportEngine
+import com.example.export.WorldReferenceSpace
 import com.example.model.ExportCropMode
 import com.example.model.ProjectDocument
 import com.example.model.TextAlignOption
@@ -45,6 +47,7 @@ import com.example.model.ThreeDStyleType
 import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
 import com.example.ui.TransformLockState
+import com.example.ui.components.buildShapeAwareSelectionOutlineBitmap
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -2608,6 +2611,236 @@ class PixelForgeEngineTest {
             repo.deleteProject(docWithImg.id)
             imgFile.delete()
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun croppedTextOuterEffectsWrapCroppedBoundaryAndIgnoreRemovedHalf() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val liveCropLeftHalf = ImageCropRect(left = 0f, top = 0f, right = 0.45f, bottom = 1f)
+            val croppedText = TextLayer(
+                text = "CROPPED",
+                fontId = repo.selectedFontId.value,
+                fontSizeSp = 48f,
+                colorArgb = 0xFFFFFFFFL,
+                liveCrop = liveCropLeftHalf,
+                accent = LayerAccentStyle(
+                    mode = LayerAccentMode.OUTLINE,
+                    enabledEffects = setOf(LayerAccentMode.OUTLINE),
+                    configuredEffects = setOf(LayerAccentMode.OUTLINE),
+                    accentColorArgb = 0xFFFF2244L,
+                    outlineWidth = 10f
+                )
+            )
+            val bounds = renderEngine.measureTextLayerBounds(
+                layer = croppedText,
+                effectiveFontSizePx = 48f,
+                maxWidthPx = 400f
+            )
+            val result = LayerEffectsHelper.renderCroppedTextWithOuterEffects(
+                layer = croppedText,
+                fontRenderEngine = renderEngine,
+                effectiveFontSizePx = 48f,
+                maxWidthPx = 400f,
+                exactWrapWidthPx = null,
+                emojiSourceMode = EmojiSourceMode.SYSTEM,
+                appEmojiFontId = null,
+                boxWpx = bounds.widthPx,
+                boxHpx = bounds.heightPx,
+                texScale = 2f,
+                fillMediaBmp = null,
+                eraseMaskBmp = null,
+                liveCrop = liveCropLeftHalf
+            )
+
+            val bmp = result.bitmap
+            assertTrue("Cropped text render must produce positive bitmap dimensions", bmp.width > 20 && bmp.height > 20)
+
+            // Verify outer red outline exists around the cropped left half (and near the cut edge around 45%),
+            // while far right side (e.g. > 72% across original width) has zero opaque pixels from cropped-away text.
+            var redOutlineNearCut = 0
+            var opaqueFarRight = 0
+            val coreW = bmp.width / result.padRatioX
+            val cutRightX = ((bmp.width - coreW) * 0.5f + coreW * 0.45f).toInt()
+            val farRightStart = ((bmp.width - coreW) * 0.5f + coreW * 0.72f).toInt().coerceIn(0, bmp.width - 1)
+            for (y in 0 until bmp.height) {
+                for (x in (cutRightX - 4).coerceAtLeast(0)..(cutRightX + 12).coerceAtMost(bmp.width - 1)) {
+                    val px = bmp.getPixel(x, y)
+                    if (Color.alpha(px) > 100 && Color.red(px) > 180 && Color.green(px) < 120) {
+                        redOutlineNearCut++
+                    }
+                }
+                for (x in farRightStart until bmp.width) {
+                    if (Color.alpha(bmp.getPixel(x, y)) > 10) {
+                        opaqueFarRight++
+                    }
+                }
+            }
+            assertTrue("Outline effect must wrap along the cut edge of cropped text ($redOutlineNearCut)", redOutlineNearCut > 10)
+            assertEquals("Cropped-away right region must have no lingering glyphs or effects", 0, opaqueFarRight)
+
+            // Also verify CombinedBoundsCalculator aligns cropped text bounds with the cropped fraction
+            val world = WorldReferenceSpace.fromAspectRatio(1f)
+            val fullText = croppedText.copy(liveCrop = ImageCropRect())
+            val fullWorld = CombinedBoundsCalculator.computeLayerWorldBounds(
+                layer = fullText,
+                document = ProjectDocument(),
+                fontRenderEngine = renderEngine,
+                world = world,
+                parentMatrix = android.graphics.Matrix(),
+                isNestedInGroup = false,
+                parentScale = 1f,
+                imageSizeProvider = { 0 to 0 },
+                opaqueScanProvider = { null }
+            )
+            val croppedWorld = CombinedBoundsCalculator.computeLayerWorldBounds(
+                layer = croppedText,
+                document = ProjectDocument(),
+                fontRenderEngine = renderEngine,
+                world = world,
+                parentMatrix = android.graphics.Matrix(),
+                isNestedInGroup = false,
+                parentScale = 1f,
+                imageSizeProvider = { 0 to 0 },
+                opaqueScanProvider = { null }
+            )
+            assertTrue(
+                "Cropped text world width (${croppedWorld.width}) must be smaller than full (${fullWorld.width})",
+                croppedWorld.width < fullWorld.width * 0.75f
+            )
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun groupLayerMetricsAndCombinedBoundsTrackUnionOfChildren() {
+        runBlocking {
+            val renderEngine = FontRenderEngine(context)
+            val repo = FontRepository(context, renderEngine)
+            repo.initialize()
+
+            val leftChild = TextLayer(
+                id = "left_child",
+                text = "L",
+                fontId = repo.selectedFontId.value,
+                fontSizeSp = 32f,
+                offsetXNorm = -0.25f,
+                offsetYNorm = -0.10f
+            )
+            val rightChild = TextLayer(
+                id = "right_child",
+                text = "R",
+                fontId = repo.selectedFontId.value,
+                fontSizeSp = 32f,
+                offsetXNorm = 0.25f,
+                offsetYNorm = 0.15f
+            )
+            val group = GroupLayer(
+                id = "grp_union",
+                children = listOf(leftChild, rightChild)
+            )
+            val singleChildGroup = GroupLayer(
+                id = "grp_single",
+                children = listOf(leftChild)
+            )
+
+            val metrics = LayerEffectsHelper.computeGroupBoxMetrics(
+                group = group,
+                canvasWpx = 1000f,
+                canvasHpx = 1000f,
+                baseUnitPx = 1000f,
+                density = 2f,
+                fontRenderEngine = renderEngine,
+                emojiSourceMode = EmojiSourceMode.SYSTEM,
+                appEmojiFontId = null,
+                imageSizeProvider = { 100 to 100 }
+            )
+            val singleMetrics = LayerEffectsHelper.computeGroupBoxMetrics(
+                group = singleChildGroup,
+                canvasWpx = 1000f,
+                canvasHpx = 1000f,
+                baseUnitPx = 1000f,
+                density = 2f,
+                fontRenderEngine = renderEngine,
+                emojiSourceMode = EmojiSourceMode.SYSTEM,
+                appEmojiFontId = null,
+                imageSizeProvider = { 100 to 100 }
+            )
+
+            assertTrue(
+                "Two spaced children group box width (${metrics.boxW}) must cover both sides (~>500px)",
+                metrics.boxW > 500f
+            )
+            assertTrue(
+                "Union tight span (${metrics.tightUnionLocal.width()}) must far exceed single child (${singleMetrics.tightUnionLocal.width()})",
+                metrics.tightUnionLocal.width() > singleMetrics.tightUnionLocal.width() * 2f
+            )
+            assertTrue(
+                "Union tight left (${metrics.tightUnionLocal.left}) and right (${metrics.tightUnionLocal.right}) must span both children",
+                metrics.tightUnionLocal.left < -200f && metrics.tightUnionLocal.right > 200f
+            )
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun shapeAwareSelectionOutlineFollowsCircleAndMergedGroupContoursWithoutCorners() {
+        // 1. Circle shape contour hugs circular silhouette cleanly (corner areas stay transparent)
+        val circleContour = buildShapeAwareSelectionOutlineBitmap(
+            visWpx = 200f,
+            visHpx = 200f,
+            sx = 1f,
+            sy = 1f,
+            densityPx = 2f,
+            frameColorArgb = 0xFF38BDF8.toInt()
+        ) { canvas, w, h ->
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+            }
+            canvas.drawCircle(w * 0.5f, h * 0.5f, minOf(w, h) * 0.42f, p)
+        }
+        assertNotNull(circleContour)
+        val cBmp = circleContour!!.bitmap
+        // Very top-left pixel outside circle contour must remain completely transparent (no rectangular box or corner dot!)
+        assertEquals(0, Color.alpha(cBmp.getPixel(2, 2)))
+        assertEquals(0, Color.alpha(cBmp.getPixel(cBmp.width - 3, cBmp.height - 3)))
+        // Near top-center just outside the circle radius must have glowing cyan stroke
+        val topMidX = cBmp.width / 2
+        var topMidGlowingPixels = 0
+        for (y in 0 until (cBmp.height / 4)) {
+            if (Color.alpha(cBmp.getPixel(topMidX, y)) > 80) topMidGlowingPixels++
+        }
+        assertTrue("Circular object must receive contour stroke near top tangent ($topMidGlowingPixels)", topMidGlowingPixels > 0)
+        cBmp.recycle()
+
+        // 2. Two grouped circles side-by-side produce pinched "peanut" waist rather than flat rectangle
+        val groupContour = buildShapeAwareSelectionOutlineBitmap(
+            visWpx = 300f,
+            visHpx = 140f,
+            sx = 1f,
+            sy = 1f,
+            densityPx = 2f,
+            frameColorArgb = 0xFF38BDF8.toInt()
+        ) { canvas, w, h ->
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+            }
+            canvas.drawCircle(w * 0.31f, h * 0.5f, h * 0.34f, p)
+            canvas.drawCircle(w * 0.69f, h * 0.5f, h * 0.34f, p)
+        }
+        assertNotNull(groupContour)
+        val gBmp = groupContour!!.bitmap
+        val leftPeakCol = (gBmp.width * 0.31f).toInt()
+        val waistMidCol = gBmp.width / 2
+        val leftTopY = (0 until gBmp.height / 2).firstOrNull { Color.alpha(gBmp.getPixel(leftPeakCol, it)) > 80 } ?: -1
+        val waistTopY = (0 until gBmp.height / 2).firstOrNull { Color.alpha(gBmp.getPixel(waistMidCol, it)) > 80 } ?: -1
+        assertTrue("Grouped circles should contour top around circles ($leftTopY vs waist $waistTopY)", leftTopY in 0 until waistTopY)
+        gBmp.recycle()
     }
 }
 
