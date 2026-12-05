@@ -378,6 +378,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val lastBgQualityScore: StateFlow<Float?> = _lastBgQualityScore.asStateFlow()
 
     private var bgRemovalJob: Job? = null
+    private var lastDetectedSourceUri: String? = null
 
     private var autoSaveThumbJob: Job? = null
     private var hasSavedCurrentProjectOnce = false
@@ -3689,6 +3690,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     var usedModel: OnnxModelMetadata? = null
                     var qualityScore: Float? = null
                     try {
+                        var detectionResult: SubjectDetectionResult? = null
                         val chosenModel = if (autoDetect && overrideModelId == null) {
                             _bgRemovalStatusText.value = "Detecting object..."
                             val detection = (backgroundRemover as? OnnxBackgroundRemover)?.detectSubject(
@@ -3696,6 +3698,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 null
                             ) ?: DynamicOnnxEngine.detectSubjectHeuristic(sourceBitmap)
                             _bgDetectionResult.value = detection
+                            lastDetectedSourceUri = sourceUri
+                            detectionResult = detection
 
                             val routed = DynamicOnnxEngine.pickBestSegmentationModel(detection.category, segModels)
                             if (routed != null) {
@@ -3707,6 +3711,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             }
                             routed
                         } else {
+                            val cachedDet = if (lastDetectedSourceUri == sourceUri) _bgDetectionResult.value else null
+                            detectionResult = cachedDet ?: run {
+                                _bgRemovalStatusText.value = "Analyzing subject..."
+                                val det = (backgroundRemover as? OnnxBackgroundRemover)?.detectSubject(
+                                    sourceBitmap,
+                                    null
+                                ) ?: DynamicOnnxEngine.detectSubjectHeuristic(sourceBitmap)
+                                _bgDetectionResult.value = det
+                                lastDetectedSourceUri = sourceUri
+                                det
+                            }
                             val manual = segModels.firstOrNull { it.id == (overrideModelId ?: _selectedBgModelId.value) }
                                 ?: segModels.firstOrNull()
                             if (manual != null) {
@@ -3719,14 +3734,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
                         usedModel = chosenModel
                         val remover = backgroundRemover
-                        val matte = if (chosenModel != null && remover is OnnxBackgroundRemover) {
-                            val (pred, score) = remover.predictForegroundMatteWithQuality(sourceBitmap, chosenModel)
+                        if (chosenModel != null && remover is OnnxBackgroundRemover) {
+                            val (pred, score) = remover.predictForegroundMatteWithQuality(sourceBitmap, chosenModel, detectionResult)
                             qualityScore = score
-                            pred
+                            cutoutBitmap = MatteCompositor.applyRefinedAlphaMaskToOriginal(sourceBitmap, pred)
                         } else {
-                            remover.predictForegroundMatte(sourceBitmap, BgRemovalModel.MODNET)
+                            val matte = remover.predictForegroundMatte(sourceBitmap, BgRemovalModel.MODNET)
+                            cutoutBitmap = MatteCompositor.applySoftAlphaMaskToOriginal(sourceBitmap, matte)
                         }
-                        cutoutBitmap = MatteCompositor.applySoftAlphaMaskToOriginal(sourceBitmap, matte)
                     } finally {
                         if (!sourceBitmap.isRecycled) {
                             sourceBitmap.recycle()

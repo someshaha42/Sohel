@@ -58,11 +58,32 @@ data class OnnxModelMetadata(
         }
 }
 
+data class NormalizedRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+    val area: Float get() = width * height
+}
+
+data class DetectedObjectBox(
+    val label: String,
+    val confidence: Float,
+    val box: NormalizedRect,
+    val category: DetectedSubjectCategory
+)
+
 data class SubjectDetectionResult(
     val category: DetectedSubjectCategory,
     val label: String,
     val confidence: Float,
-    val detectorName: String
+    val detectorName: String,
+    val primaryBox: NormalizedRect? = null,
+    val unionBox: NormalizedRect? = null,
+    val boxes: List<DetectedObjectBox> = emptyList()
 )
 
 data class ImportModelsResult(

@@ -294,6 +294,17 @@ object DynamicOnnxEngine {
         return detectSubjectHeuristic(sourceBitmap)
     }
 
+    private data class LetterboxResult(
+        val bitmap: Bitmap,
+        val targetW: Int,
+        val targetH: Int,
+        val scale: Float,
+        val padLeft: Int,
+        val padTop: Int,
+        val srcW: Int,
+        val srcH: Int
+    )
+
     private fun runOnnxDetector(
         sourceBitmap: Bitmap,
         env: OrtEnvironment,
@@ -312,12 +323,12 @@ object DynamicOnnxEngine {
         val labels = customLabels ?: COCO_LABELS
 
         val normMode = inferEffectiveNormalization(model, session.metadata.customMetadata)
-        val letterboxed = createLetterboxBitmap(sourceBitmap, targetW, targetH)
+        val lb = createLetterboxResult(sourceBitmap, targetW, targetH)
         val tensorMap = try {
-            buildInputTensors(letterboxed, env, session, inputSpec, targetW, targetH, normMode)
+            buildInputTensors(lb.bitmap, env, session, inputSpec, targetW, targetH, normMode)
         } finally {
-            if (letterboxed !== sourceBitmap && !letterboxed.isRecycled) {
-                letterboxed.recycle()
+            if (lb.bitmap !== sourceBitmap && !lb.bitmap.isRecycled) {
+                lb.bitmap.recycle()
             }
         }
         try {
@@ -326,26 +337,45 @@ object DynamicOnnxEngine {
                 val outInfo = outTensor.info
                 val shape = outInfo.shape
                 val floats = readTensorAsFloats(outTensor, outInfo)
-                val top = parseYoloTopDetection(floats, shape, labels) ?: return null
-                val (label, conf) = top
-                val lowerLabel = label.lowercase()
-                val category = when {
-                    lowerLabel.contains("anime") || lowerLabel.contains("cartoon") ||
-                        lowerLabel.contains("manga") || lowerLabel.contains("comic") -> DetectedSubjectCategory.ANIME
-                    lowerLabel == "person" || lowerLabel.contains("human") || lowerLabel.contains("face") -> {
-                        if (looksLikeFlatIllustration(sourceBitmap)) DetectedSubjectCategory.ANIME
-                        else DetectedSubjectCategory.HUMAN
-                    }
-                    else -> {
-                        if (looksLikeFlatIllustration(sourceBitmap) && conf < 0.65f) DetectedSubjectCategory.ANIME
-                        else DetectedSubjectCategory.PRODUCT_OBJECT
-                    }
-                }
+                val detections = parseYoloDetections(
+                    floats = floats,
+                    shape = shape,
+                    labels = labels,
+                    srcW = lb.srcW,
+                    srcH = lb.srcH,
+                    targetW = lb.targetW,
+                    targetH = lb.targetH,
+                    scale = lb.scale,
+                    padLeft = lb.padLeft,
+                    padTop = lb.padTop,
+                    isFlatArtwork = looksLikeFlatIllustration(sourceBitmap)
+                )
+                if (detections.isEmpty()) return null
+
+                // Pick most prominent foreground detection balancing confidence and area
+                val primary = detections.maxByOrNull { det ->
+                    det.confidence * (0.65f + 0.35f * (det.box.area / 0.55f).coerceIn(0f, 1f))
+                } ?: detections.first()
+
+                val minClusterConf = (primary.confidence * 0.55f).coerceAtLeast(0.28f)
+                val cluster = detections.filter { it.confidence >= minClusterConf }
+                val unionBox = if (cluster.isNotEmpty()) {
+                    NormalizedRect(
+                        left = cluster.minOf { it.box.left },
+                        top = cluster.minOf { it.box.top },
+                        right = cluster.maxOf { it.box.right },
+                        bottom = cluster.maxOf { it.box.bottom }
+                    )
+                } else primary.box
+
                 return SubjectDetectionResult(
-                    category = category,
-                    label = label.replaceFirstChar { it.uppercase() },
-                    confidence = conf,
-                    detectorName = "Auto Detector"
+                    category = primary.category,
+                    label = primary.label.replaceFirstChar { it.uppercase() },
+                    confidence = primary.confidence,
+                    detectorName = "Auto Detector",
+                    primaryBox = primary.box,
+                    unionBox = unionBox,
+                    boxes = detections
                 )
             }
         } finally {
@@ -353,10 +383,12 @@ object DynamicOnnxEngine {
         }
     }
 
-    private fun createLetterboxBitmap(source: Bitmap, targetW: Int, targetH: Int): Bitmap {
+    private fun createLetterboxResult(source: Bitmap, targetW: Int, targetH: Int): LetterboxResult {
         val sw = source.width.coerceAtLeast(1)
         val sh = source.height.coerceAtLeast(1)
-        if (sw == targetW && sh == targetH) return source
+        if (sw == targetW && sh == targetH) {
+            return LetterboxResult(source, targetW, targetH, 1f, 0, 0, sw, sh)
+        }
         val scale = minOf(targetW.toFloat() / sw, targetH.toFloat() / sh)
         val drawW = (sw * scale).roundToInt().coerceIn(1, targetW)
         val drawH = (sh * scale).roundToInt().coerceIn(1, targetH)
@@ -371,7 +403,178 @@ object DynamicOnnxEngine {
         } finally {
             if (scaled !== source && !scaled.isRecycled) scaled.recycle()
         }
-        return out
+        return LetterboxResult(out, targetW, targetH, scale, left, top, sw, sh)
+    }
+
+    fun parseYoloDetections(
+        floats: FloatArray,
+        shape: LongArray,
+        labels: Array<String> = COCO_LABELS,
+        srcW: Int = 640,
+        srcH: Int = 640,
+        targetW: Int = 640,
+        targetH: Int = 640,
+        scale: Float = 1f,
+        padLeft: Int = 0,
+        padTop: Int = 0,
+        isFlatArtwork: Boolean = false,
+        minConf: Float = 0.25f
+    ): List<DetectedObjectBox> {
+        if (floats.isEmpty() || shape.size < 2) return emptyList()
+
+        data class RawDet(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val conf: Float, val cls: Int)
+        val candidates = ArrayList<RawDet>(32)
+
+        fun addCandidate(raw0: Float, raw1: Float, raw2: Float, raw3: Float, conf: Float, cls: Int, isCenterFormat: Boolean) {
+            if (conf < minConf || cls !in labels.indices) return
+            val looksNormalized = maxOf(abs(raw0), abs(raw1), abs(raw2), abs(raw3)) <= 1.5f && targetW >= 32
+            val sx = if (looksNormalized) targetW.toFloat() else 1f
+            val sy = if (looksNormalized) targetH.toFloat() else 1f
+            val x1: Float
+            val y1: Float
+            val x2: Float
+            val y2: Float
+            if (isCenterFormat) {
+                val cx = raw0 * sx
+                val cy = raw1 * sy
+                val bw = raw2 * sx
+                val bh = raw3 * sy
+                x1 = cx - bw * 0.5f
+                y1 = cy - bh * 0.5f
+                x2 = cx + bw * 0.5f
+                y2 = cy + bh * 0.5f
+            } else {
+                x1 = raw0 * sx
+                y1 = raw1 * sy
+                x2 = raw2 * sx
+                y2 = raw3 * sy
+            }
+            val safeScale = scale.coerceAtLeast(1e-5f)
+            val nx1 = (((x1 - padLeft) / safeScale) / srcW.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val ny1 = (((y1 - padTop) / safeScale) / srcH.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val nx2 = (((x2 - padLeft) / safeScale) / srcW.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val ny2 = (((y2 - padTop) / safeScale) / srcH.coerceAtLeast(1)).coerceIn(0f, 1f)
+            if (nx2 - nx1 > 0.015f && ny2 - ny1 > 0.015f) {
+                candidates += RawDet(nx1, ny1, nx2, ny2, conf.coerceIn(0f, 1f), cls)
+            }
+        }
+
+        when {
+            // [1, N, 6] or [N, 6] post-NMS format: (x1, y1, x2, y2, score, classId)
+            shape.last() == 6L -> {
+                val rows = floats.size / 6
+                for (i in 0 until rows) {
+                    val off = i * 6
+                    addCandidate(
+                        floats[off], floats[off + 1], floats[off + 2], floats[off + 3],
+                        floats[off + 4], floats[off + 5].roundToInt(), isCenterFormat = false
+                    )
+                }
+            }
+            // [1, 4+C, N] (standard YOLOv8 export e.g. [1, 84, 8400])
+            shape.size == 3 && shape[1] in 5L..256L && (shape[2] > shape[1] || shape[2] !in 5L..256L) -> {
+                val channels = shape[1].toInt()
+                val anchors = shape[2].toInt()
+                val numClasses = minOf(channels - 4, labels.size)
+                for (a in 0 until anchors) {
+                    var bestC = -1
+                    var bestScore = minConf
+                    for (c in 0 until numClasses) {
+                        val idx = (4 + c) * anchors + a
+                        if (idx < floats.size) {
+                            val sc = floats[idx]
+                            if (sc >= bestScore) {
+                                bestScore = sc
+                                bestC = c
+                            }
+                        }
+                    }
+                    if (bestC >= 0 && (3 * anchors + a) < floats.size) {
+                        addCandidate(
+                            floats[a], floats[anchors + a], floats[2 * anchors + a], floats[3 * anchors + a],
+                            bestScore, bestC, isCenterFormat = true
+                        )
+                    }
+                }
+            }
+            // [1, N, 4+C] (transposed YOLOv8 export e.g. [1, 8400, 84])
+            shape.size == 3 && shape[2] in 5L..256L -> {
+                val anchors = shape[1].toInt()
+                val channels = shape[2].toInt()
+                val numClasses = minOf(channels - 4, labels.size)
+                for (a in 0 until anchors) {
+                    val base = a * channels
+                    if (base + 4 + numClasses > floats.size) break
+                    var bestC = -1
+                    var bestScore = minConf
+                    for (c in 0 until numClasses) {
+                        val sc = floats[base + 4 + c]
+                        if (sc >= bestScore) {
+                            bestScore = sc
+                            bestC = c
+                        }
+                    }
+                    if (bestC >= 0) {
+                        addCandidate(
+                            floats[base], floats[base + 1], floats[base + 2], floats[base + 3],
+                            bestScore, bestC, isCenterFormat = true
+                        )
+                    }
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) return emptyList()
+        candidates.sortByDescending { it.conf }
+
+        // IoU Non-Maximum Suppression
+        val kept = ArrayList<DetectedObjectBox>(12)
+        val suppressed = BooleanArray(candidates.size)
+        for (i in candidates.indices) {
+            if (suppressed[i]) continue
+            val a = candidates[i]
+            val label = labels[a.cls]
+            val cat = mapLabelToCategory(label, a.conf, isFlatArtwork)
+            kept += DetectedObjectBox(
+                label = label,
+                confidence = a.conf,
+                box = NormalizedRect(a.x1, a.y1, a.x2, a.y2),
+                category = cat
+            )
+            if (kept.size >= 12) break
+            val areaA = (a.x2 - a.x1) * (a.y2 - a.y1)
+            for (j in (i + 1) until candidates.size) {
+                if (suppressed[j]) continue
+                val b = candidates[j]
+                val ix1 = maxOf(a.x1, b.x1)
+                val iy1 = maxOf(a.y1, b.y1)
+                val ix2 = minOf(a.x2, b.x2)
+                val iy2 = minOf(a.y2, b.y2)
+                if (ix2 > ix1 && iy2 > iy1) {
+                    val inter = (ix2 - ix1) * (iy2 - iy1)
+                    val areaB = (b.x2 - b.x1) * (b.y2 - b.y1)
+                    val iou = inter / (areaA + areaB - inter).coerceAtLeast(1e-6f)
+                    if (iou > 0.45f) {
+                        suppressed[j] = true
+                    }
+                }
+            }
+        }
+        return kept
+    }
+
+    private fun mapLabelToCategory(label: String, conf: Float, isFlatArtwork: Boolean): DetectedSubjectCategory {
+        val lowerLabel = label.lowercase()
+        return when {
+            lowerLabel.contains("anime") || lowerLabel.contains("cartoon") ||
+                lowerLabel.contains("manga") || lowerLabel.contains("comic") -> DetectedSubjectCategory.ANIME
+            lowerLabel == "person" || lowerLabel.contains("human") || lowerLabel.contains("face") -> {
+                if (isFlatArtwork) DetectedSubjectCategory.ANIME else DetectedSubjectCategory.HUMAN
+            }
+            else -> {
+                if (isFlatArtwork && conf < 0.65f) DetectedSubjectCategory.ANIME else DetectedSubjectCategory.PRODUCT_OBJECT
+            }
+        }
     }
 
     fun parseYoloTopDetection(
@@ -461,6 +664,34 @@ object DynamicOnnxEngine {
             var flatNeighborCount = 0
             var vividSatCount = 0
 
+            // Border background color baseline for coarse saliency ROI box
+            var bgR = 0
+            var bgG = 0
+            var bgB = 0
+            var bgCount = 0
+            for (y in 0 until 72) {
+                for (x in 0 until 72) {
+                    if (x <= 2 || x >= 69 || y <= 2 || y >= 69) {
+                        val p = pixels[y * 72 + x]
+                        if (Color.alpha(p) >= 32) {
+                            bgR += Color.red(p)
+                            bgG += Color.green(p)
+                            bgB += Color.blue(p)
+                            bgCount++
+                        }
+                    }
+                }
+            }
+            val meanBgR = if (bgCount > 0) bgR / bgCount else 255
+            val meanBgG = if (bgCount > 0) bgG / bgCount else 255
+            val meanBgB = if (bgCount > 0) bgB / bgCount else 255
+
+            var salMinX = 72
+            var salMinY = 72
+            var salMaxX = -1
+            var salMaxY = -1
+            var salCount = 0
+
             for (y in 0 until 72) {
                 for (x in 0 until 72) {
                     val idx = y * 72 + x
@@ -471,7 +702,15 @@ object DynamicOnnxEngine {
                     val g = Color.green(p)
                     val b = Color.blue(p)
 
-                    // Center region skin tone heuristic
+                    val bgDist = abs(r - meanBgR) + abs(g - meanBgG) + abs(b - meanBgB)
+                    if (bgDist > 52) {
+                        if (x < salMinX) salMinX = x
+                        if (x > salMaxX) salMaxX = x
+                        if (y < salMinY) salMinY = y
+                        if (y > salMaxY) salMaxY = y
+                        salCount++
+                    }
+
                     if (x in 14..58 && y in 8..60) {
                         val maxC = maxOf(r, g, b)
                         val minC = minOf(r, g, b)
@@ -493,6 +732,15 @@ object DynamicOnnxEngine {
                 }
             }
 
+            val saliencyBox = if (salCount in (total / 25)..(total * 82 / 100) && salMaxX > salMinX + 4 && salMaxY > salMinY + 4) {
+                NormalizedRect(
+                    left = (salMinX / 72f).coerceIn(0f, 1f),
+                    top = (salMinY / 72f).coerceIn(0f, 1f),
+                    right = ((salMaxX + 1) / 72f).coerceIn(0f, 1f),
+                    bottom = ((salMaxY + 1) / 72f).coerceIn(0f, 1f)
+                )
+            } else null
+
             val skinRatio = skinLikeCount.toFloat() / (45f * 53f)
             val flatRatio = flatNeighborCount.toFloat() / total.toFloat()
             val vividRatio = vividSatCount.toFloat() / total.toFloat()
@@ -502,19 +750,25 @@ object DynamicOnnxEngine {
                     category = DetectedSubjectCategory.ANIME,
                     label = "Illustration / Anime",
                     confidence = (flatRatio * 0.85f).coerceIn(0.55f, 0.92f),
-                    detectorName = "Smart Auto"
+                    detectorName = "Smart Auto",
+                    primaryBox = saliencyBox,
+                    unionBox = saliencyBox
                 )
                 skinRatio > 0.14f -> SubjectDetectionResult(
                     category = DetectedSubjectCategory.HUMAN,
                     label = "Portrait / Person",
                     confidence = (0.55f + skinRatio).coerceIn(0.6f, 0.94f),
-                    detectorName = "Smart Auto"
+                    detectorName = "Smart Auto",
+                    primaryBox = saliencyBox,
+                    unionBox = saliencyBox
                 )
                 else -> SubjectDetectionResult(
                     category = DetectedSubjectCategory.PRODUCT_OBJECT,
                     label = "Product / Object",
                     confidence = 0.72f,
-                    detectorName = "Smart Auto"
+                    detectorName = "Smart Auto",
+                    primaryBox = saliencyBox,
+                    unionBox = saliencyBox
                 )
             }
         } finally {

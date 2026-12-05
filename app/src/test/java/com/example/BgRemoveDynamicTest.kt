@@ -14,8 +14,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.bgremove.BgModelRepository
 import com.example.bgremove.BgModelRole
+import com.example.bgremove.DetectedObjectBox
 import com.example.bgremove.DetectedSubjectCategory
 import com.example.bgremove.DynamicOnnxEngine
+import com.example.bgremove.MatteCompositor
+import com.example.bgremove.NormalizedRect
 import com.example.bgremove.OnnxModelMetadata
 import com.example.bgremove.OnnxNormalizationMode
 import com.example.model.ImageLayer
@@ -87,18 +90,18 @@ class BgRemoveDynamicTest {
     }
 
     @Test
-    fun bundledYolov8nModNetAndSiluetaExistOfflineInAssets() {
+    fun bundledYolov8nAndModNetExistOfflineAndSiluetaRemoved() {
         val assetList = context.assets.list("models")?.toSet().orEmpty()
         assertTrue("yolov8n.onnx must be bundled in assets/models", "yolov8n.onnx" in assetList)
         assertTrue(
             "modnet_photographic_portrait_matting.onnx must be bundled in assets/models",
             "modnet_photographic_portrait_matting.onnx" in assetList
         )
-        assertTrue("silueta.onnx must be bundled in assets/models", "silueta.onnx" in assetList)
+        assertTrue("silueta.onnx must be removed from assets/models", "silueta.onnx" !in assetList)
         val yoloSize = context.assets.open("models/yolov8n.onnx").use { it.readBytes().size }
-        val siluetaSize = context.assets.open("models/silueta.onnx").use { it.readBytes().size }
+        val modNetSize = context.assets.open("models/modnet_photographic_portrait_matting.onnx").use { it.readBytes().size }
         assertTrue("yolov8n.onnx expected > 10 MB, got $yoloSize", yoloSize > 10_000_000)
-        assertTrue("silueta.onnx expected > 40 MB, got $siluetaSize", siluetaSize > 40_000_000)
+        assertTrue("modnet expected > 20 MB, got $modNetSize", modNetSize > 20_000_000)
     }
 
     @Test
@@ -175,6 +178,94 @@ class BgRemoveDynamicTest {
     }
 
     @Test
+    fun parseYoloDetectionsUnletterboxesAndAppliesNms() {
+        // Original image 800x400 letterboxed into 640x640 -> scale=0.8, padLeft=0, padTop=160
+        // Box centered in letterbox (320, 320), size (320, 160) => original normalized [0.25..0.75, 0.25..0.75]
+        val anchors = 2
+        val yoloOut = FloatArray(84 * anchors)
+        // Anchor 0: person 0.90
+        yoloOut[0 * anchors + 0] = 320f
+        yoloOut[1 * anchors + 0] = 320f
+        yoloOut[2 * anchors + 0] = 320f
+        yoloOut[3 * anchors + 0] = 160f
+        yoloOut[4 * anchors + 0] = 0.90f
+        // Anchor 1: overlapping lower-confidence duplicate -> should be suppressed by NMS
+        yoloOut[0 * anchors + 1] = 324f
+        yoloOut[1 * anchors + 1] = 322f
+        yoloOut[2 * anchors + 1] = 318f
+        yoloOut[3 * anchors + 1] = 158f
+        yoloOut[4 * anchors + 1] = 0.70f
+
+        val dets = DynamicOnnxEngine.parseYoloDetections(
+            floats = yoloOut,
+            shape = longArrayOf(1L, 84L, 2L),
+            srcW = 800,
+            srcH = 400,
+            targetW = 640,
+            targetH = 640,
+            scale = 0.8f,
+            padLeft = 0,
+            padTop = 160
+        )
+        assertEquals(1, dets.size)
+        assertEquals("person", dets[0].label)
+        assertEquals(0.25f, dets[0].box.left, 0.02f)
+        assertEquals(0.25f, dets[0].box.top, 0.02f)
+        assertEquals(0.75f, dets[0].box.right, 0.02f)
+        assertEquals(0.75f, dets[0].box.bottom, 0.02f)
+    }
+
+    @Test
+    fun roiFusionAndColorGuidedFilterSnapEdgesToObjectBoundary() {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        // Crisp red square foreground in [16..47, 16..47] on white background
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val isFg = x in 16..47 && y in 16..47
+                bmp.setPixel(x, y, if (isFg) Color.rgb(210, 30, 30) else Color.WHITE)
+            }
+        }
+        // Weak half-cut global matte (diluted at boundary) + sharper ROI matte inside padded box
+        val global = FloatArray(size * size) { idx ->
+            val x = idx % size
+            val y = idx / size
+            when {
+                x in 20..43 && y in 20..43 -> 0.85f
+                x in 14..49 && y in 14..49 -> 0.45f
+                else -> 0.1f
+            }
+        }
+        val roi = FloatArray(32 * 32) { idx ->
+            val x = idx % 32
+            val y = idx / 32
+            if (x in 6..25 && y in 6..25) 0.98f else 0.02f
+        }
+        val roiBox = NormalizedRect(10f / 64f, 10f / 64f, 54f / 64f, 54f / 64f)
+        val detBox = DetectedObjectBox("bottle", 0.92f, NormalizedRect(0.25f, 0.25f, 0.75f, 0.75f), DetectedSubjectCategory.PRODUCT_OBJECT)
+
+        val fused = MatteCompositor.fuseGlobalAndRoiMatte(
+            globalAlpha = global,
+            globalW = size,
+            globalH = size,
+            roiAlpha = roi,
+            roiW = 32,
+            roiH = 32,
+            roiBox = roiBox,
+            detectedBoxes = listOf(detBox),
+            targetW = size,
+            targetH = size
+        )
+        val refined = MatteCompositor.refineMatteWithImageGuidance(bmp, fused, size, size, radius = 3, eps = 0.002f)
+
+        // Core inside square must be solid foreground, far corner must be clean background
+        assertTrue("Center pixel should be foreground", refined[32 * size + 32] > 0.9f)
+        assertTrue("Edge pixel inside boundary should stay preserved", refined[18 * size + 18] > 0.55f)
+        assertTrue("Outer background corner must be cleanly zero", refined[2 * size + 2] < 0.08f)
+        bmp.recycle()
+    }
+
+    @Test
     fun clickingRemoveOpensBottomOptionsWithDefaultModNetAndHidesYoloDetector(): Unit = runBlocking {
         val vm = StudioViewModel(context as android.app.Application)
         vm.createNewProject()
@@ -234,9 +325,7 @@ class BgRemoveDynamicTest {
         composeRule.onNodeWithTag("bg_remove_process_button").assertIsDisplayed()
         composeRule.onNodeWithTag("bg_remove_active_model_label").assertIsDisplayed()
         composeRule.onNodeWithText("MODNet (Default)").assertIsDisplayed()
-        composeRule.onNodeWithTag("bg_remove_model_list")
-            .performScrollToNode(hasTestTag("bg_model_item_builtin:SILUETA"))
-        composeRule.onNodeWithText("Silueta (Built-in)").assertIsDisplayed()
+        composeRule.onNodeWithTag("bg_model_item_builtin:SILUETA").assertDoesNotExist()
         // yolov8n detector must never appear in UI
         composeRule.onNodeWithText("yolov8n.onnx").assertDoesNotExist()
         composeRule.onNodeWithTag("bg_model_item_imported:yolov8n.onnx").assertDoesNotExist()

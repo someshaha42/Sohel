@@ -175,6 +175,102 @@ class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
         }
     }
 
+    suspend fun predictForegroundMatteWithQuality(
+        sourceBitmap: Bitmap,
+        model: OnnxModelMetadata,
+        detection: SubjectDetectionResult? = null
+    ): Pair<MattePrediction, Float> = withContext(Dispatchers.Default) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+            error("Offline ONNX background removal requires Android 7.0 (API 24) or higher.")
+        }
+
+        val globalMatte = runSinglePassMatte(sourceBitmap, model)
+
+        // Detector-guided ROI Zoomed Pass: gives the ONNX model 2x-5x finer edge resolution around detected objects
+        var roiMatte: MattePrediction? = null
+        var paddedRoiBox: NormalizedRect? = null
+        val targetBox = detection?.unionBox ?: detection?.primaryBox
+        if (targetBox != null && targetBox.area in 0.03f..0.82f && sourceBitmap.width >= 96 && sourceBitmap.height >= 96) {
+            val padW = (targetBox.width * 0.16f).coerceAtLeast(0.05f)
+            val padH = (targetBox.height * 0.16f).coerceAtLeast(0.05f)
+            val rx1 = (targetBox.left - padW).coerceIn(0f, 1f)
+            val ry1 = (targetBox.top - padH).coerceIn(0f, 1f)
+            val rx2 = (targetBox.right + padW).coerceIn(0f, 1f)
+            val ry2 = (targetBox.bottom + padH).coerceIn(0f, 1f)
+
+            val cropLeft = (rx1 * sourceBitmap.width).toInt().coerceIn(0, sourceBitmap.width - 1)
+            val cropTop = (ry1 * sourceBitmap.height).toInt().coerceIn(0, sourceBitmap.height - 1)
+            val cropRight = (rx2 * sourceBitmap.width).toInt().coerceIn(cropLeft + 1, sourceBitmap.width)
+            val cropBottom = (ry2 * sourceBitmap.height).toInt().coerceIn(cropTop + 1, sourceBitmap.height)
+            val cropW = cropRight - cropLeft
+            val cropH = cropBottom - cropTop
+
+            if (cropW >= 48 && cropH >= 48 && (cropW < sourceBitmap.width * 0.94f || cropH < sourceBitmap.height * 0.94f)) {
+                paddedRoiBox = NormalizedRect(
+                    left = cropLeft.toFloat() / sourceBitmap.width,
+                    top = cropTop.toFloat() / sourceBitmap.height,
+                    right = cropRight.toFloat() / sourceBitmap.width,
+                    bottom = cropBottom.toFloat() / sourceBitmap.height
+                )
+                val cropBmp = Bitmap.createBitmap(sourceBitmap, cropLeft, cropTop, cropW, cropH)
+                try {
+                    roiMatte = runSinglePassMatte(cropBmp, model)
+                } finally {
+                    if (!cropBmp.isRecycled) cropBmp.recycle()
+                }
+            }
+        }
+
+        // Upsample to crisp working resolution & fuse Global + ROI + RGB Color-Guided Edge Filter
+        val maxOrigSide = maxOf(sourceBitmap.width, sourceBitmap.height).coerceAtLeast(1)
+        val workMax = maxOrigSide.coerceAtMost(768)
+        val scaleWork = workMax.toFloat() / maxOrigSide.toFloat()
+        val workW = (sourceBitmap.width * scaleWork).toInt().coerceIn(16, 768)
+        val workH = (sourceBitmap.height * scaleWork).toInt().coerceIn(16, 768)
+
+        val fused = MatteCompositor.fuseGlobalAndRoiMatte(
+            globalAlpha = globalMatte.alpha,
+            globalW = globalMatte.width,
+            globalH = globalMatte.height,
+            roiAlpha = roiMatte?.alpha,
+            roiW = roiMatte?.width ?: 0,
+            roiH = roiMatte?.height ?: 0,
+            roiBox = paddedRoiBox,
+            detectedBoxes = detection?.boxes.orEmpty(),
+            targetW = workW,
+            targetH = workH
+        )
+        val guidedAlpha = MatteCompositor.refineMatteWithImageGuidance(
+            sourceBitmap = sourceBitmap,
+            alpha = fused,
+            width = workW,
+            height = workH
+        )
+        val finalMatte = MattePrediction(alpha = guidedAlpha, width = workW, height = workH)
+        val quality = DynamicOnnxEngine.computeMatteQualityScore(finalMatte.alpha, finalMatte.width, finalMatte.height)
+        finalMatte to quality
+    }
+
+    private suspend fun runSinglePassMatte(
+        bitmap: Bitmap,
+        model: OnnxModelMetadata
+    ): MattePrediction {
+        if (model.isBuiltIn && model.id == "builtin:MODNET") {
+            return predictForegroundMatte(bitmap, BgRemovalModel.MODNET)
+        }
+        val effectiveModel = if (model.isBuiltIn && model.filePath.isBlank()) {
+            val diskFile = ensureBuiltInAssetOnDisk(model.fileName)
+            model.copy(filePath = diskFile.absolutePath)
+        } else {
+            model
+        }
+        return sessionMutex.withLock {
+            val env = OrtEnvironment.getEnvironment()
+            val session = getOrCreateCustomSession(env, effectiveModel)
+            DynamicOnnxEngine.runSegmentationModel(bitmap, env, session, effectiveModel).first
+        }
+    }
+
     private fun ensureBuiltInAssetOnDisk(fileName: String): File {
         val dir = File(context.filesDir, "models")
         if (!dir.exists()) dir.mkdirs()
@@ -198,31 +294,6 @@ class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
             tmpFile.delete()
         }
         return destFile
-    }
-
-    suspend fun predictForegroundMatteWithQuality(
-        sourceBitmap: Bitmap,
-        model: OnnxModelMetadata
-    ): Pair<MattePrediction, Float> = withContext(Dispatchers.Default) {
-        if (model.isBuiltIn && model.id == "builtin:MODNET") {
-            val matte = predictForegroundMatte(sourceBitmap, BgRemovalModel.MODNET)
-            val q = DynamicOnnxEngine.computeMatteQualityScore(matte.alpha, matte.width, matte.height)
-            return@withContext matte to q
-        }
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
-            error("Offline ONNX background removal requires Android 7.0 (API 24) or higher.")
-        }
-        val effectiveModel = if (model.isBuiltIn && model.filePath.isBlank()) {
-            val diskFile = ensureBuiltInAssetOnDisk(model.fileName)
-            model.copy(filePath = diskFile.absolutePath)
-        } else {
-            model
-        }
-        sessionMutex.withLock {
-            val env = OrtEnvironment.getEnvironment()
-            val session = getOrCreateCustomSession(env, effectiveModel)
-            DynamicOnnxEngine.runSegmentationModel(sourceBitmap, env, session, effectiveModel)
-        }
     }
 
     override suspend fun predictForegroundMatte(
