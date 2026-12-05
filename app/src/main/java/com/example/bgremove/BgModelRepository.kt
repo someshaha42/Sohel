@@ -44,6 +44,13 @@ class BgModelRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun hasBuiltInSiluetaAsset(): Boolean {
+        return runCatching {
+            val list = context.assets.list("models").orEmpty()
+            "silueta.onnx" in list
+        }.getOrDefault(false)
+    }
+
     suspend fun initialize() = withContext(Dispatchers.IO) {
         refreshModels()
     }
@@ -60,12 +67,12 @@ class BgModelRepository(private val context: Context) {
     }
 
     private fun buildBuiltInList(): List<OnnxModelMetadata> {
-        if (!hasBuiltInModNetAsset()) return emptyList()
-        val assetSize = runCatching {
-            context.assets.openFd(BgRemovalModel.MODNET.assetFileName).use { it.length }
-        }.getOrElse { 25L * 1024L * 1024L }
-        return listOf(
-            OnnxModelMetadata(
+        val list = mutableListOf<OnnxModelMetadata>()
+        if (hasBuiltInModNetAsset()) {
+            val assetSize = runCatching {
+                context.assets.openFd(BgRemovalModel.MODNET.assetFileName).use { it.length }
+            }.getOrElse { 25L * 1024L * 1024L }
+            list += OnnxModelMetadata(
                 id = "builtin:MODNET",
                 displayName = "MODNet (Default)",
                 fileName = "modnet_photographic_portrait_matting.onnx",
@@ -81,7 +88,29 @@ class BgModelRepository(private val context: Context) {
                 normalization = OnnxNormalizationMode.MINUS_ONE_TO_ONE,
                 addedAtMillis = 0L
             )
-        )
+        }
+        if (hasBuiltInSiluetaAsset()) {
+            val siluetaSize = runCatching {
+                context.assets.openFd("models/silueta.onnx").use { it.length }
+            }.getOrElse { 44L * 1024L * 1024L }
+            list += OnnxModelMetadata(
+                id = "builtin:SILUETA",
+                displayName = "Silueta (Built-in)",
+                fileName = "silueta.onnx",
+                filePath = "",
+                isBuiltIn = true,
+                fileSizeBytes = siluetaSize,
+                role = BgModelRole.SEGMENTATION,
+                targetCategory = DetectedSubjectCategory.PRODUCT_OBJECT,
+                inputSpecSummary = "320×320 NCHW",
+                inputWidth = 320,
+                inputHeight = 320,
+                isNhwc = false,
+                normalization = OnnxNormalizationMode.IMAGENET,
+                addedAtMillis = 0L
+            )
+        }
+        return list
     }
 
     suspend fun importFromUris(uris: List<Uri>): ImportModelsResult = withContext(Dispatchers.IO) {

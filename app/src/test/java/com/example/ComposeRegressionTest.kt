@@ -1985,6 +1985,8 @@ class ComposeRegressionTest {
         composeRule.onNodeWithTag("position_flip_h_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(StudioViewModel.findLayerRecursive(vm.document.value.layers, photoId)!!.flipHorizontal)
+        composeRule.runOnUiThread { vm.closeToolDrawer() }
+        composeRule.waitForIdle()
 
         // Outline Shadow exposes ONLY Thickness, Distance, and separate Color (no 3D/angle/direction)
         composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed().performClick()

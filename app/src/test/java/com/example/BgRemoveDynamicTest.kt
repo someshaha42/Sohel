@@ -87,15 +87,18 @@ class BgRemoveDynamicTest {
     }
 
     @Test
-    fun bundledYolov8nAndModNetExistOfflineInAssets() {
+    fun bundledYolov8nModNetAndSiluetaExistOfflineInAssets() {
         val assetList = context.assets.list("models")?.toSet().orEmpty()
         assertTrue("yolov8n.onnx must be bundled in assets/models", "yolov8n.onnx" in assetList)
         assertTrue(
             "modnet_photographic_portrait_matting.onnx must be bundled in assets/models",
             "modnet_photographic_portrait_matting.onnx" in assetList
         )
+        assertTrue("silueta.onnx must be bundled in assets/models", "silueta.onnx" in assetList)
         val yoloSize = context.assets.open("models/yolov8n.onnx").use { it.readBytes().size }
+        val siluetaSize = context.assets.open("models/silueta.onnx").use { it.readBytes().size }
         assertTrue("yolov8n.onnx expected > 10 MB, got $yoloSize", yoloSize > 10_000_000)
+        assertTrue("silueta.onnx expected > 40 MB, got $siluetaSize", siluetaSize > 40_000_000)
     }
 
     @Test
@@ -224,11 +227,16 @@ class BgRemoveDynamicTest {
         composeRule.waitForIdle()
 
         assertEquals(ToolDrawerTab.REMOVE, vm.activeToolDrawer.value)
+        // Bottom contextual dock must hide while top-tab drawer is open
+        composeRule.onNodeWithTag("bottom_dock_area").assertDoesNotExist()
         composeRule.onNodeWithTag("bg_remove_options_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("bg_remove_import_button").assertIsDisplayed()
         composeRule.onNodeWithTag("bg_remove_process_button").assertIsDisplayed()
         composeRule.onNodeWithTag("bg_remove_active_model_label").assertIsDisplayed()
         composeRule.onNodeWithText("MODNet (Default)").assertIsDisplayed()
+        composeRule.onNodeWithTag("bg_remove_model_list")
+            .performScrollToNode(hasTestTag("bg_model_item_builtin:SILUETA"))
+        composeRule.onNodeWithText("Silueta (Built-in)").assertIsDisplayed()
         // yolov8n detector must never appear in UI
         composeRule.onNodeWithText("yolov8n.onnx").assertDoesNotExist()
         composeRule.onNodeWithTag("bg_model_item_imported:yolov8n.onnx").assertDoesNotExist()
@@ -241,6 +249,16 @@ class BgRemoveDynamicTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals("imported:isnet-anime.onnx", vm.selectedBgModelId.value)
+
+        // Closing top-tab drawer restores bottom contextual dock; opening Position hides it again
+        composeRule.onNodeWithTag("bg_remove_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_dock_area").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("top_tool_position").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("position_tool_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_dock_area").assertDoesNotExist()
 
         tmpAnime.delete()
         tmpDetector.delete()

@@ -402,7 +402,14 @@ fun EditorScreen(
                     selectedLayer is GroupLayer -> emptyList()
                     else -> listOf("dock_photo", "dock_text_plus")
                 }.count { it !in settings.hiddenTabIds }
-                val bottomBarReserveDp = if (visibleBottomToolCount > 4) 138.dp else 96.dp
+                val isTopTabDrawerOpen = activeToolDrawer == ToolDrawerTab.REMOVE ||
+                    activeToolDrawer == ToolDrawerTab.CROP ||
+                    activeToolDrawer == ToolDrawerTab.POSITION
+                val bottomBarReserveDp = when {
+                    isTopTabDrawerOpen -> 16.dp
+                    visibleBottomToolCount > 4 -> 138.dp
+                    else -> 96.dp
+                }
                 val maxSafeDrawerHeight = (availH - topBarHeightDp - bottomBarReserveDp - 24.dp).coerceAtLeast(96.dp)
                 val dockedPanelHeight = when (activeToolDrawer) {
                     ToolDrawerTab.POSITION -> (availH * 0.34f).coerceIn(206.dp, 252.dp)
@@ -763,6 +770,8 @@ fun EditorScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
+                                .imePadding()
+                                .navigationBarsPadding()
                                 .height(dockedPanelHeight)
                                 .offset { IntOffset(0, removeDrawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
                                 .glassSurface(shape = removeShape, strong = true)
@@ -824,6 +833,10 @@ fun EditorScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
+                                    .then(
+                                        if (isTopTabDrawerOpen) Modifier.imePadding().navigationBarsPadding()
+                                        else Modifier
+                                    )
                                     .height(dockedPanelHeight)
                                     .offset { IntOffset(0, drawerDragOffsetY.roundToInt().coerceAtLeast(0)) }
                                     .glassSurface(shape = dockedShape, strong = true)
@@ -1028,7 +1041,8 @@ fun EditorScreen(
                         }
                     } // End Slot 2: middle Canvas + Floating Drawer Box
 
-                    // Slot 3: Fixed Bottom Tab Bar (never overlapped by Canvas)
+                    // Slot 3: Fixed Bottom Tab Bar (hidden automatically while a top-bar tab option drawer is open)
+                    if (!isTopTabDrawerOpen) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1271,6 +1285,7 @@ fun EditorScreen(
                             }
                         }
                     }
+                    } // End if (!isTopTabDrawerOpen)
                     } // End inner Canvas + Bottom Dock Column
 
                     } // End Lower Workspace Box

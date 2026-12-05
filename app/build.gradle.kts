@@ -32,7 +32,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.pixelforge.mrxkqp"
-    minSdk = 23
+    minSdk = 36
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
@@ -41,7 +41,7 @@ android {
 
     ndk {
       abiFilters.clear()
-      abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86"))
+      abiFilters.add("arm64-v8a")
     }
 
     if (hasNativeNdkToolchain) {
@@ -125,7 +125,10 @@ android {
   packaging {
     jniLibs {
       excludes += listOf(
-        "lib/armeabi/**"
+        "lib/armeabi/**",
+        "lib/armeabi-v7a/**",
+        "lib/x86/**",
+        "lib/x86_64/**"
       )
     }
   }

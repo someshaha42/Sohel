@@ -175,22 +175,53 @@ class OnnxBackgroundRemover(private val context: Context) : BackgroundRemover {
         }
     }
 
+    private fun ensureBuiltInAssetOnDisk(fileName: String): File {
+        val dir = File(context.filesDir, "models")
+        if (!dir.exists()) dir.mkdirs()
+        val destFile = File(dir, fileName)
+        if (destFile.exists() && destFile.length() > 1024L * 100L) {
+            return destFile
+        }
+        val tmpFile = File(dir, "$fileName.tmp")
+        context.assets.open("models/$fileName").use { input ->
+            FileOutputStream(tmpFile).use { output ->
+                input.copyTo(output, bufferSize = 64 * 1024)
+            }
+        }
+        if (tmpFile.length() <= 1024L * 100L) {
+            tmpFile.delete()
+            error("Bundled ONNX model '$fileName' is missing or corrupted.")
+        }
+        if (destFile.exists()) destFile.delete()
+        if (!tmpFile.renameTo(destFile)) {
+            tmpFile.copyTo(destFile, overwrite = true)
+            tmpFile.delete()
+        }
+        return destFile
+    }
+
     suspend fun predictForegroundMatteWithQuality(
         sourceBitmap: Bitmap,
         model: OnnxModelMetadata
     ): Pair<MattePrediction, Float> = withContext(Dispatchers.Default) {
-        if (model.isBuiltIn) {
-            val matte = predictForegroundMatte(sourceBitmap, BgRemovalModel.fromId(model.id.removePrefix("builtin:")))
+        if (model.isBuiltIn && model.id == "builtin:MODNET") {
+            val matte = predictForegroundMatte(sourceBitmap, BgRemovalModel.MODNET)
             val q = DynamicOnnxEngine.computeMatteQualityScore(matte.alpha, matte.width, matte.height)
             return@withContext matte to q
         }
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
             error("Offline ONNX background removal requires Android 7.0 (API 24) or higher.")
         }
+        val effectiveModel = if (model.isBuiltIn && model.filePath.isBlank()) {
+            val diskFile = ensureBuiltInAssetOnDisk(model.fileName)
+            model.copy(filePath = diskFile.absolutePath)
+        } else {
+            model
+        }
         sessionMutex.withLock {
             val env = OrtEnvironment.getEnvironment()
-            val session = getOrCreateCustomSession(env, model)
-            DynamicOnnxEngine.runSegmentationModel(sourceBitmap, env, session, model)
+            val session = getOrCreateCustomSession(env, effectiveModel)
+            DynamicOnnxEngine.runSegmentationModel(sourceBitmap, env, session, effectiveModel)
         }
     }
 
