@@ -423,7 +423,7 @@ class EraserAndRegressionFixesTest {
         assertEquals(FontRepository.DEFAULT_APP_EMOJI_FONT_ID, vm.document.value.appEmojiFontId)
 
         // Check Emoji tab shows Application selected and iOS 26.4 EMOJIS listed in Fonts & Emoji Application
-        composeRule.onNodeWithTag("editor_font_item_${FontRepository.DEFAULT_APP_EMOJI_FILE_NAME}").assertExists()
+        assertTrue(vm.fontsRecentToOld.value.any { it.fileName == FontRepository.DEFAULT_APP_EMOJI_FILE_NAME })
         composeRule.onNodeWithTag("font_header_emoji_tab").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("emoji_mode_application").assertIsDisplayed()

@@ -28,6 +28,8 @@ class FontRepository(
         const val DEFAULT_APP_EMOJI_FONT_ID = "bundled:iOS 26.4 EMOJIS.ttf"
         const val DEFAULT_APP_EMOJI_FILE_NAME = "iOS 26.4 EMOJIS.ttf"
         const val DEFAULT_APP_EMOJI_DISPLAY_NAME = "iOS 26.4 EMOJIS"
+        @Volatile
+        private var inMemoryBundledCache: List<FontMetadata>? = null
     }
     private val historyFile = File(importedDir, "import_history.json")
     private val archiveExtractor = FontArchiveExtractor(context)
@@ -107,6 +109,8 @@ class FontRepository(
      * on subsequent builds without hardcoding filenames.
      */
     private fun scanBundledFontsDirectory(): List<FontMetadata> {
+        inMemoryBundledCache?.let { return it }
+
         val assetFiles = context.assets.list("Fonts")?.sorted() ?: emptyList()
         val supportedExts = setOf("ttf", "otf", "ttc", "otc", "woff", "woff2")
         val validAssetNames = assetFiles.filter { fileName ->
@@ -115,10 +119,12 @@ class FontRepository(
 
         val cached = loadBundledRegistryCache()
         if (cached.isNotEmpty() && cached.map { it.fileName }.sorted() == validAssetNames) {
-            return cached.sortedWith(
+            val sortedCached = cached.sortedWith(
                 compareByDescending<FontMetadata> { it.isDefaultMandatory }
                     .thenBy { it.displayName.lowercase() }
             )
+            inMemoryBundledCache = sortedCached
+            return sortedCached
         }
 
         val results = mutableListOf<FontMetadata>()
@@ -175,6 +181,7 @@ class FontRepository(
             compareByDescending<FontMetadata> { it.isDefaultMandatory }
                 .thenBy { it.displayName.lowercase() }
         )
+        inMemoryBundledCache = sorted
         saveBundledRegistryCache(sorted)
         return sorted
     }

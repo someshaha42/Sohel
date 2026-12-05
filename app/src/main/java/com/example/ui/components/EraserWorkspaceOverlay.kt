@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -195,7 +196,7 @@ fun EraserWorkspaceOverlay(
                 .fillMaxSize()
                 .pointerInput(state.layerId, canvasW, canvasH, dispW, dispH) {
                     awaitEachGesture {
-                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        val firstDown = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         isAdjustingSlider = false
                         var hadMultiTouch = false
                         var strokeStarted = false
@@ -209,7 +210,7 @@ fun EraserWorkspaceOverlay(
 
                         try {
                             while (true) {
-                                val event = awaitPointerEvent()
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                                 val pressed = event.changes.filter { it.pressed }
                                 if (pressed.isEmpty()) {
                                     if (strokeStarted && !hadMultiTouch) {
@@ -250,11 +251,18 @@ fun EraserWorkspaceOverlay(
                                 } else {
                                     prevTwoCentroid = null
                                     prevTwoSpan = null
-                                    if (!hadMultiTouch && strokeStarted) {
-                                        val pt = pressed.first()
-                                        val (mx, my) = mapScreenToMask(pt.position)
-                                        liveOnMove(mx, my, maskRadiusPx())
-                                        pt.consume()
+                                    if (!hadMultiTouch) {
+                                        if (!strokeStarted) {
+                                            val (mx0, my0) = mapScreenToMask(firstDown.position)
+                                            liveOnStart(mx0, my0, maskRadiusPx())
+                                            strokeStarted = true
+                                        }
+                                        if (strokeStarted) {
+                                            val pt = pressed.first()
+                                            val (mx, my) = mapScreenToMask(pt.position)
+                                            liveOnMove(mx, my, maskRadiusPx())
+                                            pt.consume()
+                                        }
                                     }
                                 }
                             }
@@ -314,10 +322,10 @@ fun EraserWorkspaceOverlay(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .testTag("eraser_floating_top_bar")
                 .background(Color.Transparent)
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .testTag("eraser_floating_top_bar"),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -389,10 +397,10 @@ fun EraserWorkspaceOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .testTag("eraser_floating_bottom_bar")
                 .background(Color.Transparent)
                 .navigationBarsPadding()
                 .padding(top = 8.dp, bottom = 8.dp)
-                .testTag("eraser_floating_bottom_bar")
         ) {
             EraserSliderRow(
                 label = "Size",
@@ -558,56 +566,53 @@ private fun EraserSliderRow(
         blurRadius = 4f
     )
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .padding(horizontal = 16.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             color = Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
-            style = LocalTextStyle.current.copy(shadow = textShadow)
+            style = LocalTextStyle.current.copy(shadow = textShadow),
+            modifier = Modifier.width(68.dp)
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Slider(
-                value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-                onValueChange = { next ->
-                    onAdjustingChanged(true)
-                    onValueChange(next)
-                },
-                onValueChangeFinished = {
-                    onAdjustingChanged(false)
-                },
-                valueRange = valueRange,
-                interactionSource = interactionSource,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = EraserAccentPink,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .testTag(sliderTag)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = value.roundToInt().toString(),
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.End,
-                style = LocalTextStyle.current.copy(shadow = textShadow),
-                modifier = Modifier
-                    .width(34.dp)
-                    .testTag(valueTag)
-            )
-        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = { next ->
+                onAdjustingChanged(true)
+                onValueChange(next)
+            },
+            onValueChangeFinished = {
+                onAdjustingChanged(false)
+            },
+            valueRange = valueRange,
+            interactionSource = interactionSource,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = EraserAccentPink,
+                inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .height(30.dp)
+                .testTag(sliderTag)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value.roundToInt().toString(),
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            style = LocalTextStyle.current.copy(shadow = textShadow),
+            modifier = Modifier
+                .width(32.dp)
+                .testTag(valueTag)
+        )
     }
 }
 

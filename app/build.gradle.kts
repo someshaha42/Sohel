@@ -230,8 +230,5 @@ val validateProtectedUi by tasks.registering(Exec::class) {
   commandLine("bash", "${rootDir}/scripts/validate-ui.sh")
 }
 
-// Disabled preBuild hook during migration because imported UI files differ from stale baseline checksums
-// tasks.named("preBuild") {
-//   dependsOn(validateProtectedUi)
-// }
+
 
