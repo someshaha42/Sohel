@@ -1140,21 +1140,33 @@ class MediaStorageManager(private val context: Context) {
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
     }
 
-    suspend fun saveBitmapLosslessToProjectMedia(
-        bitmap: Bitmap,
+    fun createProjectMediaPngFile(
         projectId: String,
         namePrefix: String
-    ): ImportedImageMeta = withContext(Dispatchers.IO) {
+    ): File {
         val safeName = namePrefix.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .ifBlank { "cutout" }
             .take(36)
         val dir = File(context.filesDir, "projects_media/$projectId")
         if (!dir.exists()) dir.mkdirs()
-        val destFile = File(dir, "${UUID.randomUUID().toString().take(8)}_${safeName}.png")
+        return File(dir, "${UUID.randomUUID().toString().take(8)}_${safeName}.png")
+    }
+
+    fun writeBitmapPngToFile(bitmap: Bitmap, destFile: File) {
+        destFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
         FileOutputStream(destFile).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             out.flush()
         }
+    }
+
+    suspend fun saveBitmapLosslessToProjectMedia(
+        bitmap: Bitmap,
+        projectId: String,
+        namePrefix: String
+    ): ImportedImageMeta = withContext(Dispatchers.IO) {
+        val destFile = createProjectMediaPngFile(projectId, namePrefix)
+        writeBitmapPngToFile(bitmap, destFile)
         ImportedImageMeta(
             uriString = destFile.absolutePath,
             width = bitmap.width,

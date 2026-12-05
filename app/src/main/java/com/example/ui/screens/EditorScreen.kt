@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
@@ -139,6 +140,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.compat.rememberDeviceEnvironment
 import com.example.data.SavedMediaItem
+import com.example.draw.DrawPopupPanel
 import com.example.model.GroupLayer
 import com.example.model.ImageLayer
 import com.example.model.TextAlignOption
@@ -152,6 +154,7 @@ import com.example.ui.components.AdjustToolPanel
 import com.example.ui.components.BgRemoveToolPanel
 import com.example.ui.components.ColorToolPanel
 import com.example.ui.components.CropToolPanel
+import com.example.ui.components.DrawBottomWorkspace
 import com.example.ui.components.DrawerDragCloseHandle
 import com.example.ui.components.EditorCanvasViewport
 import com.example.ui.components.ExportCropOverlay
@@ -243,6 +246,11 @@ fun EditorScreen(
     val bgRemovalStatusText by viewModel.bgRemovalStatusText.collectAsStateWithLifecycle()
     val isImportingBgModels by viewModel.isImportingBgModels.collectAsStateWithLifecycle()
     val lastBgQualityScore by viewModel.lastBgQualityScore.collectAsStateWithLifecycle()
+    val drawState by viewModel.drawState.collectAsStateWithLifecycle()
+    val activeDrawingLayerId by viewModel.activeDrawingLayerId.collectAsStateWithLifecycle()
+    val activeDrawingBitmap by viewModel.activeDrawingBitmap.collectAsStateWithLifecycle()
+    val activeDrawStrokePoints by viewModel.activeDrawStrokePoints.collectAsStateWithLifecycle()
+    val drawPreviewRevision by viewModel.drawPreviewRevision.collectAsStateWithLifecycle()
 
     var showTopAddMenu by remember { mutableStateOf(false) }
     var inspectingSavedItem by remember { mutableStateOf<SavedMediaItem?>(null) }
@@ -297,6 +305,9 @@ fun EditorScreen(
             }
             activeToolDrawer == ToolDrawerTab.OUTLINE && activeOutlineDetailMode != null -> {
                 viewModel.closeOutlineEffectDetail()
+            }
+            activeToolDrawer == ToolDrawerTab.DRAW && drawState.activePopup != DrawPopupPanel.NONE -> {
+                viewModel.dismissDrawPopup()
             }
             activeToolDrawer != ToolDrawerTab.NONE -> {
                 viewModel.closeToolDrawer()
@@ -398,15 +409,18 @@ fun EditorScreen(
                 val isPhotoSelected = selectedLayer is ImageLayer || isGroupPhotoMode
                 val visibleBottomToolCount = when {
                     isInTextMode -> listOf("dock_font", "dock_color", "dock_format", "dock_outline", "dock_spacing", "dock_texture")
-                    isPhotoSelected -> listOf("dock_color", "dock_adjust", "dock_texture", "dock_outline")
+                    isPhotoSelected -> listOf("dock_color", "dock_adjust", "dock_texture", "dock_outline", "dock_draw")
                     selectedLayer is GroupLayer -> emptyList()
-                    else -> listOf("dock_photo", "dock_text_plus")
+                    else -> listOf("dock_photo", "dock_text_plus", "dock_draw")
                 }.count { it !in settings.hiddenTabIds }
                 val isTopTabDrawerOpen = activeToolDrawer == ToolDrawerTab.REMOVE ||
                     activeToolDrawer == ToolDrawerTab.CROP ||
                     activeToolDrawer == ToolDrawerTab.POSITION
+                val isDrawModeActive = activeToolDrawer == ToolDrawerTab.DRAW
+                val hideBottomDockArea = isTopTabDrawerOpen || isDrawModeActive
                 val bottomBarReserveDp = when {
                     isTopTabDrawerOpen -> 16.dp
+                    isDrawModeActive -> 148.dp
                     visibleBottomToolCount > 4 -> 138.dp
                     else -> 96.dp
                 }
@@ -689,6 +703,17 @@ fun EditorScreen(
                                     canvasViewportSizePx = w to h
                                     viewModel.updateCanvasViewportSize(w, h)
                                 },
+                                isDrawMode = isDrawModeActive,
+                                activeDrawingLayerId = activeDrawingLayerId,
+                                activeDrawingBitmap = activeDrawingBitmap,
+                                activeDrawState = drawState,
+                                activeDrawStrokePoints = activeDrawStrokePoints,
+                                drawPreviewRevision = drawPreviewRevision,
+                                drawBitmapWidthScale = activeDrawingBitmap?.let { viewModel.computeDrawBitmapWidthScale(it) } ?: 1f,
+                                onDrawStrokeStart = { nx, ny -> viewModel.onDrawStrokeStart(nx, ny) },
+                                onDrawStrokeMove = { nx, ny -> viewModel.onDrawStrokeMove(nx, ny) },
+                                onDrawStrokeEnd = { viewModel.onDrawStrokeEnd() },
+                                onDrawStrokeCancel = { viewModel.onDrawStrokeCancel() },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -821,7 +846,8 @@ fun EditorScreen(
                         activeToolDrawer != ToolDrawerTab.FONT &&
                         activeToolDrawer != ToolDrawerTab.THREE_D &&
                         activeToolDrawer != ToolDrawerTab.LINE_SPACING &&
-                        activeToolDrawer != ToolDrawerTab.REMOVE
+                        activeToolDrawer != ToolDrawerTab.REMOVE &&
+                        activeToolDrawer != ToolDrawerTab.DRAW
                     ) {
                             val dockedShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                             val closeThresholdPx = with(density) { 14.dp.toPx() }
@@ -1033,6 +1059,7 @@ fun EditorScreen(
                                         ToolDrawerTab.LINE_SPACING,
                                         ToolDrawerTab.THREE_D,
                                         ToolDrawerTab.REMOVE,
+                                        ToolDrawerTab.DRAW,
                                         ToolDrawerTab.NONE -> Unit
                                     }
                                 }
@@ -1041,8 +1068,8 @@ fun EditorScreen(
                         }
                     } // End Slot 2: middle Canvas + Floating Drawer Box
 
-                    // Slot 3: Fixed Bottom Tab Bar (hidden automatically while a top-bar tab option drawer is open)
-                    if (!isTopTabDrawerOpen) {
+                    // Slot 3: Fixed Bottom Tab Bar (hidden automatically while a top-bar tab option drawer or draw workspace is open)
+                    if (!hideBottomDockArea) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1151,6 +1178,14 @@ fun EditorScreen(
                                         selected = activeToolDrawer == ToolDrawerTab.OUTLINE,
                                         tag = "bottom_tool_outline",
                                         onClick = { viewModel.openToolDrawer(ToolDrawerTab.OUTLINE) }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_draw",
+                                        icon = Icons.Rounded.Brush,
+                                        label = "Draw",
+                                        selected = activeToolDrawer == ToolDrawerTab.DRAW,
+                                        tag = "bottom_tool_draw",
+                                        onClick = { viewModel.enterDrawMode() }
                                     )
                                 )
                                 selectedLayer is GroupLayer -> emptyList()
@@ -1170,6 +1205,14 @@ fun EditorScreen(
                                         selected = isInlineTextEditing,
                                         tag = "bottom_tool_text_plus",
                                         onClick = { viewModel.startNewTextDraft() }
+                                    ),
+                                    DockToolSpec(
+                                        id = "dock_draw",
+                                        icon = Icons.Rounded.Brush,
+                                        label = "Draw",
+                                        selected = activeToolDrawer == ToolDrawerTab.DRAW,
+                                        tag = "bottom_tool_draw",
+                                        onClick = { viewModel.enterDrawMode() }
                                     )
                                 )
                             }.filter { it.id !in settings.hiddenTabIds }
@@ -1285,8 +1328,27 @@ fun EditorScreen(
                             }
                         }
                     }
-                    } // End if (!isTopTabDrawerOpen)
+                    } // End if (!hideBottomDockArea)
                     } // End inner Canvas + Bottom Dock Column
+
+                    if (isDrawModeActive) {
+                        DrawBottomWorkspace(
+                            drawState = drawState,
+                            isCreatorViewActive = isCreatorViewActive,
+                            onSelectToolMode = { viewModel.setDrawToolMode(it) },
+                            onSelectBrushPreset = { viewModel.selectDrawBrushPreset(it) },
+                            onBrushSizeChange = { viewModel.setDrawBrushSize(it) },
+                            onBrushOpacityChange = { viewModel.setDrawBrushOpacity(it) },
+                            onColorChange = { viewModel.setDrawColor(it) },
+                            onColorTabChange = { viewModel.setDrawColorTab(it) },
+                            onTogglePopup = { viewModel.toggleDrawPopup(it) },
+                            onDismissPopup = { viewModel.dismissDrawPopup() },
+                            onToggleSlidersVisible = { viewModel.toggleDrawSlidersVisible() },
+                            onUpdateStabilizer = { viewModel.updateDrawStabilizer(it) },
+                            onCloseDrawMode = { viewModel.closeToolDrawer() },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
 
                     } // End Lower Workspace Box
                 } // End Main Vertical Layout Column
@@ -1313,7 +1375,7 @@ fun EditorScreen(
                 }
 
                 // Movable Floating Layers Button in Top-Right Canvas Corner
-                run {
+                if (!isDrawModeActive) {
                     val margin10Px = with(density) { 10.dp.toPx() }
                     val fallbackBtnPx = with(density) { 52.dp.toPx() }
                     val lW = if (layersBtnSize.width > 0) layersBtnSize.width.toFloat() else fallbackBtnPx

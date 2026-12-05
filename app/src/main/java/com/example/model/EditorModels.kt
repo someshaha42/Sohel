@@ -751,7 +751,8 @@ data class ImageLayer(
     override val effectStyle: LayerEffectStyle = LayerEffectStyle(),
     override val cropEnabled: Boolean = true,
     override val fitSnapshot: CanvasFitSnapshot? = null,
-    val originalBeforeBgRemoveUri: String? = null
+    val originalBeforeBgRemoveUri: String? = null,
+    val isDrawingLayer: Boolean = false
 ) : EditorLayer {
     override fun withBaseTransform(
         offsetXNorm: Float,

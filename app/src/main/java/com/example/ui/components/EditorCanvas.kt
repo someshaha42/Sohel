@@ -89,6 +89,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
 import com.example.data.MediaStorageManager
+import com.example.draw.DrawEngine
+import com.example.draw.DrawToolMode
+import com.example.draw.DrawToolState
 import com.example.fonts.FontRenderEngine
 import com.example.model.EditorLayer
 import com.example.model.GroupLayer
@@ -178,6 +181,17 @@ fun EditorCanvasViewport(
     onCommitCrop: ((ImageCropRect) -> ImageCropRect) -> Unit = {},
     onEyedropperTap: (normX: Float, normY: Float) -> Unit,
     onCanvasViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
+    isDrawMode: Boolean = false,
+    activeDrawingLayerId: String? = null,
+    activeDrawingBitmap: Bitmap? = null,
+    activeDrawState: DrawToolState? = null,
+    activeDrawStrokePoints: List<DrawEngine.StrokePoint> = emptyList(),
+    drawPreviewRevision: Int = 0,
+    drawBitmapWidthScale: Float = 1f,
+    onDrawStrokeStart: (normX: Float, normY: Float) -> Unit = { _, _ -> },
+    onDrawStrokeMove: (normX: Float, normY: Float) -> Unit = { _, _ -> },
+    onDrawStrokeEnd: () -> Unit = {},
+    onDrawStrokeCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedSet = remember(document.selectionOrder, document.selectedLayerId) {
@@ -192,6 +206,10 @@ fun EditorCanvasViewport(
     val liveCanvasZoom by rememberUpdatedState(canvasZoom)
     val liveLocks by rememberUpdatedState(transformLocks)
     val liveEditingFillMedia by rememberUpdatedState(isEditingFillMedia)
+    val liveOnDrawStart by rememberUpdatedState(onDrawStrokeStart)
+    val liveOnDrawMove by rememberUpdatedState(onDrawStrokeMove)
+    val liveOnDrawEnd by rememberUpdatedState(onDrawStrokeEnd)
+    val liveOnDrawCancel by rememberUpdatedState(onDrawStrokeCancel)
     val viewportDensity = LocalDensity.current.density
 
     BoxWithConstraints(
@@ -235,7 +253,7 @@ fun EditorCanvasViewport(
                                 }
                             }
                         }
-                } else if (!isEyedropperActive) {
+                } else if (!isEyedropperActive && !isDrawMode) {
                     val allowViewportTransform = !isCropMode
                     Modifier
                         // Viewport-wide 2-finger pinch-zoom strictly for the selected object (canvas itself stays permanently locked at 1x)
@@ -515,6 +533,46 @@ fun EditorCanvasViewport(
                                 onEyedropperTap(nx, ny)
                             }
                         }
+                    } else if (!isPreviewMirror && isDrawMode) {
+                        Modifier.pointerInput(isDrawMode) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val w = size.width.coerceAtLeast(1).toFloat()
+                                val h = size.height.coerceAtLeast(1).toFloat()
+                                liveOnDrawStart(
+                                    (down.position.x / w).coerceIn(-0.15f, 1.15f),
+                                    (down.position.y / h).coerceIn(-0.15f, 1.15f)
+                                )
+                                down.consume()
+                                var completed = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.count { it.pressed } >= 2) {
+                                            liveOnDrawCancel()
+                                            completed = true
+                                            break
+                                        }
+                                        val active = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                        if (active == null || !active.pressed) {
+                                            liveOnDrawEnd()
+                                            completed = true
+                                            break
+                                        }
+                                        liveOnDrawMove(
+                                            (active.position.x / w).coerceIn(-0.15f, 1.15f),
+                                            (active.position.y / h).coerceIn(-0.15f, 1.15f)
+                                        )
+                                        active.consume()
+                                    }
+                                } finally {
+                                    if (!completed) {
+                                        liveOnDrawCancel()
+                                    }
+                                }
+                            }
+                        }
                     } else Modifier
                 )
         ) {
@@ -543,8 +601,31 @@ fun EditorCanvasViewport(
                     val canvasHpx = with(LocalDensity.current) { maxHeight.toPx() }
                     val baseUnitPx = min(canvasWpx, canvasHpx)
 
+                    var renderedActiveDrawingInList = false
                     document.layers.forEach { layer ->
-                        if (!isCreatorViewActive || isPreviewMirror || containsLayerId(layer, document.selectedLayerId)) {
+                        if (!isPreviewMirror &&
+                            isDrawMode &&
+                            activeDrawingLayerId != null &&
+                            layer.id == activeDrawingLayerId &&
+                            layer is ImageLayer &&
+                            activeDrawingBitmap != null &&
+                            activeDrawState != null
+                        ) {
+                            renderedActiveDrawingInList = true
+                            if (layer.visible) {
+                                RenderLiveDrawOverlay(
+                                    layer = layer,
+                                    activeDrawingBitmap = activeDrawingBitmap,
+                                    activeDrawState = activeDrawState,
+                                    activeStrokePoints = activeDrawStrokePoints,
+                                    drawPreviewRevision = drawPreviewRevision,
+                                    drawBitmapWidthScale = drawBitmapWidthScale,
+                                    canvasWpx = canvasWpx,
+                                    canvasHpx = canvasHpx,
+                                    baseUnitPx = baseUnitPx
+                                )
+                            }
+                        } else if (!isCreatorViewActive || isPreviewMirror || containsLayerId(layer, document.selectedLayerId)) {
                             RenderCanvasLayerNode(
                                 layer = layer,
                                 document = document,
@@ -566,6 +647,7 @@ fun EditorCanvasViewport(
                                 isCreatorViewActive = isCreatorViewActive,
                                 transformLocks = transformLocks,
                                 isEyedropperActive = isEyedropperActive,
+                                isInteractionEnabled = !isDrawMode,
                                 onSelectLayer = onSelectLayer,
                                 onLayerTapped = onLayerTapped,
                                 onLayerDoubleTapped = onLayerDoubleTapped,
@@ -583,6 +665,25 @@ fun EditorCanvasViewport(
                                 onCommitCrop = onCommitCrop
                             )
                         }
+                    }
+
+                    if (!isPreviewMirror &&
+                        isDrawMode &&
+                        !renderedActiveDrawingInList &&
+                        activeDrawingBitmap != null &&
+                        activeDrawState != null
+                    ) {
+                        RenderLiveDrawOverlay(
+                            layer = null,
+                            activeDrawingBitmap = activeDrawingBitmap,
+                            activeDrawState = activeDrawState,
+                            activeStrokePoints = activeDrawStrokePoints,
+                            drawPreviewRevision = drawPreviewRevision,
+                            drawBitmapWidthScale = drawBitmapWidthScale,
+                            canvasWpx = canvasWpx,
+                            canvasHpx = canvasHpx,
+                            baseUnitPx = baseUnitPx
+                        )
                     }
 
                     // Live Unsaved Draft Text Preview (renders directly over canvas while typing without adding a layer)
@@ -704,6 +805,96 @@ fun EditorCanvasViewport(
 }
 
 @Composable
+private fun RenderLiveDrawOverlay(
+    layer: ImageLayer?,
+    activeDrawingBitmap: Bitmap,
+    activeDrawState: DrawToolState,
+    activeStrokePoints: List<DrawEngine.StrokePoint>,
+    drawPreviewRevision: Int,
+    drawBitmapWidthScale: Float,
+    canvasWpx: Float,
+    canvasHpx: Float,
+    baseUnitPx: Float
+) {
+    val bmpW = activeDrawingBitmap.width.coerceAtLeast(1)
+    val bmpH = activeDrawingBitmap.height.coerceAtLeast(1)
+    val imgRatio = bmpW.toFloat() / bmpH.toFloat()
+    val boxWpx = if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio
+    val boxHpx = if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f
+    val defaultFullScale = maxOf(imgRatio, 1f / imgRatio) / 0.85f
+
+    val offsetX = layer?.offsetXNorm ?: 0f
+    val offsetY = layer?.offsetYNorm ?: 0f
+    val rotDeg = layer?.rotationDeg ?: 0f
+    val effScale = layer?.scale ?: defaultFullScale
+    val stretchX = layer?.stretchX ?: 1f
+    val stretchY = layer?.stretchY ?: 1f
+    val effAlpha = layer?.opacity ?: 1f
+    val flipH = layer?.flipHorizontal ?: false
+    val flipV = layer?.flipVertical ?: false
+
+    val density = LocalDensity.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = offsetX * canvasWpx
+                translationY = offsetY * canvasHpx
+                rotationZ = rotDeg
+                scaleX = effScale * stretchX
+                scaleY = effScale * stretchY
+                alpha = effAlpha
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(
+                    width = with(density) { boxWpx.toDp() },
+                    height = with(density) { boxHpx.toDp() }
+                )
+                .graphicsLayer {
+                    scaleX = if (flipH) -1f else 1f
+                    scaleY = if (flipV) -1f else 1f
+                }
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("draw_live_canvas_overlay")
+            ) {
+                val rev = drawPreviewRevision
+                if (rev >= 0 && !activeDrawingBitmap.isRecycled) {
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        nc.drawBitmap(
+                            activeDrawingBitmap,
+                            null,
+                            RectF(0f, 0f, size.width, size.height),
+                            null
+                        )
+                        if (activeDrawState.toolMode == DrawToolMode.BRUSH && activeStrokePoints.isNotEmpty()) {
+                            val ptScale = size.width / bmpW.toFloat()
+                            DrawEngine.renderStrokeToCanvas(
+                                canvas = nc,
+                                points = activeStrokePoints,
+                                pointScale = ptScale,
+                                widthScale = drawBitmapWidthScale * ptScale,
+                                toolMode = DrawToolMode.BRUSH,
+                                preset = activeDrawState.preset,
+                                brushSizePx = activeDrawState.brushSizePx,
+                                opacity = activeDrawState.brushOpacity,
+                                colorArgb = activeDrawState.brushColorArgb
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RenderCanvasLayerNode(
     layer: EditorLayer,
     document: ProjectDocument,
@@ -725,6 +916,7 @@ private fun RenderCanvasLayerNode(
     isCreatorViewActive: Boolean,
     transformLocks: TransformLockState,
     isEyedropperActive: Boolean,
+    isInteractionEnabled: Boolean = true,
     onSelectLayer: (String?) -> Unit,
     onLayerTapped: (String) -> Unit,
     onLayerDoubleTapped: (String) -> Unit,
@@ -772,9 +964,11 @@ private fun RenderCanvasLayerNode(
     val interactiveTargetId = interactiveTarget.id
     val effectiveLocked = parentLocked || layer.locked || (parentGroup?.locked == true)
     val isPrimarySelected = !isPreviewMirror &&
+        isInteractionEnabled &&
         (interactiveTargetId == primarySelectedId) &&
         !isEyedropperActive && !isZoomMode
     val isMultiSelected = !isPreviewMirror &&
+        isInteractionEnabled &&
         (interactiveTargetId in selectedSet) &&
         !isEyedropperActive && !isZoomMode
     val isBeingCropped = !isPreviewMirror && isCropMode && isPrimarySelected && parentGroup == null
@@ -798,7 +992,7 @@ private fun RenderCanvasLayerNode(
     // Gesture-only interaction:
     // - 1 finger: smooth 1:1 movement strictly locked to one cardinal axis at a time
     // - 2 fingers: uniform zoom ONLY (no rotation, no diagonal drift)
-    val bodyGestureModifier = if (!isPreviewMirror && !isZoomMode && !isEyedropperActive && !effectiveLocked) {
+    val bodyGestureModifier = if (!isPreviewMirror && isInteractionEnabled && !isZoomMode && !isEyedropperActive && !effectiveLocked) {
         if ((layer is GroupLayer && layer.isExpanded && parentGroup == null) || isBeingCropped) {
             Modifier
         } else if (isFillMediaEditActive) {
@@ -891,6 +1085,7 @@ private fun RenderCanvasLayerNode(
     // Ergonomic unscaled 48dp touch-assist target when an object is zoomed out tiny (< 48dp on screen)
     val minTouchPx = with(LocalDensity.current) { 48.dp.toPx() }
     val showTinyTouchAssist = !isPreviewMirror &&
+        isInteractionEnabled &&
         !isZoomMode &&
         !isEyedropperActive &&
         !effectiveLocked &&
@@ -1274,6 +1469,7 @@ private fun RenderCanvasLayerNode(
                                         isCreatorViewActive = isCreatorViewActive,
                                         transformLocks = transformLocks,
                                         isEyedropperActive = isEyedropperActive,
+                                        isInteractionEnabled = isInteractionEnabled,
                                         onSelectLayer = onSelectLayer,
                                         onLayerTapped = onLayerTapped,
                                         onLayerDoubleTapped = onLayerDoubleTapped,

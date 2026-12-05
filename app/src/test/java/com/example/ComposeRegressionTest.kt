@@ -197,11 +197,11 @@ class ComposeRegressionTest {
         }
 
         composeRule.waitForIdle()
-        // Unselected main screen: Rotate, Shapes, Draw are absent; Photo opens gallery directly
+        // Unselected main screen: Photo, Text+, and Draw are present in down side
         composeRule.onNodeWithTag("bottom_tool_photo").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_text_plus").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_shapes").assertDoesNotExist()
-        composeRule.onNodeWithTag("bottom_tool_draw").assertDoesNotExist()
+        composeRule.onNodeWithTag("bottom_tool_draw").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_rotate").assertDoesNotExist()
 
         composeRule.onNodeWithTag("bottom_tool_photo").performClick()

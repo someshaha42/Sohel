@@ -3,8 +3,19 @@ package com.example.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.net.Uri
+import com.example.draw.DrawBrushPreset
+import com.example.draw.DrawColorTab
+import com.example.draw.DrawEngine
+import com.example.draw.DrawPopupPanel
+import com.example.draw.DrawStabilizerConfig
+import com.example.draw.DrawStabilizerMethod
+import com.example.draw.DrawToolMode
+import com.example.draw.DrawToolState
 import com.example.bgremove.BackgroundRemover
 import com.example.bgremove.BgModelRepository
 import com.example.bgremove.BgModelRole
@@ -16,6 +27,8 @@ import com.example.bgremove.OnnxModelMetadata
 import com.example.bgremove.OnnxNormalizationMode
 import com.example.bgremove.SubjectDetectionResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
 import androidx.lifecycle.AndroidViewModel
@@ -127,7 +140,8 @@ enum class ToolDrawerTab(val label: String) {
     THREE_D("3D"),
     FILTER("Filter"),
     TEXTURE("Texture"),
-    REMOVE("Remove")
+    REMOVE("Remove"),
+    DRAW("Draw")
 }
 
 enum class CanvasAlignAction {
@@ -380,6 +394,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private var bgRemovalJob: Job? = null
     private var lastDetectedSourceUri: String? = null
 
+    private val _drawState = MutableStateFlow(DrawToolState())
+    val drawState: StateFlow<DrawToolState> = _drawState.asStateFlow()
+
+    private val _activeDrawingLayerId = MutableStateFlow<String?>(null)
+    val activeDrawingLayerId: StateFlow<String?> = _activeDrawingLayerId.asStateFlow()
+
+    private val _activeDrawingBitmap = MutableStateFlow<Bitmap?>(null)
+    val activeDrawingBitmap: StateFlow<Bitmap?> = _activeDrawingBitmap.asStateFlow()
+
+    private val _activeDrawStrokePoints = MutableStateFlow<List<DrawEngine.StrokePoint>>(emptyList())
+    val activeDrawStrokePoints: StateFlow<List<DrawEngine.StrokePoint>> = _activeDrawStrokePoints.asStateFlow()
+
+    private val _drawPreviewRevision = MutableStateFlow(0)
+    val drawPreviewRevision: StateFlow<Int> = _drawPreviewRevision.asStateFlow()
+
+    private var preStrokeBitmapBackup: Bitmap? = null
+    private val rawStrokePoints = mutableListOf<DrawEngine.StrokePoint>()
+    private var lastFilteredPoint: DrawEngine.StrokePoint? = null
+    private val drawPersistMutex = Mutex()
+
     private var autoSaveThumbJob: Job? = null
     private var hasSavedCurrentProjectOnce = false
 
@@ -494,6 +528,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 lastAppliedCaseMode = null
             }
         }
+        if (nextTab != ToolDrawerTab.DRAW) {
+            resetActiveDrawSession()
+        }
     }
 
     fun closeToolDrawer() {
@@ -501,6 +538,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isEditingFillMedia.value = false
         _activeOutlineDetailMode.value = null
         _activeToolDrawer.value = ToolDrawerTab.NONE
+        resetActiveDrawSession()
         val selected = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
         if (!isTextToolCompatible(selected)) {
             _draftText.value = ""
@@ -520,6 +558,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val currentTab = _activeToolDrawer.value
+        if (currentTab == ToolDrawerTab.DRAW) {
+            if (_drawState.value.activePopup != DrawPopupPanel.NONE) {
+                dismissDrawPopup()
+            }
+            return
+        }
         if (currentTab != ToolDrawerTab.NONE) {
             if (currentTab == ToolDrawerTab.TEXT &&
                 _document.value.selectedLayerId == null &&
@@ -808,6 +852,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
+        resetActiveDrawSession()
         _outlineDraftAccents.value = emptyMap()
         _activeOutlineDetailMode.value = null
         _isEditingFillMedia.value = false
@@ -849,6 +894,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _showLayersDrawer.value = false
         _showProjectsDrawer.value = false
         _activeToolDrawer.value = ToolDrawerTab.NONE
+        resetActiveDrawSession()
         _outlineDraftAccents.value = emptyMap()
         _activeOutlineDetailMode.value = null
         _isEditingFillMedia.value = false
@@ -1020,6 +1066,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = prev
         _outlineDraftAccents.value = emptyMap()
         _activeOutlineDetailMode.value = null
+        if (_activeToolDrawer.value == ToolDrawerTab.DRAW) {
+            syncActiveDrawingBitmapFromDocument()
+        }
         triggerAutoSave(prev)
     }
 
@@ -1034,6 +1083,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _document.value = next
         _outlineDraftAccents.value = emptyMap()
         _activeOutlineDetailMode.value = null
+        if (_activeToolDrawer.value == ToolDrawerTab.DRAW) {
+            syncActiveDrawingBitmapFromDocument()
+        }
         triggerAutoSave(next)
     }
 
@@ -3799,6 +3851,419 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         bgRemovalJob = job
+    }
+
+    // =========================================================================
+    // Draw Tool Mode, Brush Presets, Color Picker, Stabilizer & Canvas Strokes
+    // =========================================================================
+
+    fun enterDrawMode() {
+        endTransformTransaction()
+        if (_isInlineTextEditing.value) {
+            if (_document.value.selectedLayerId == null && _draftText.value.isNotBlank()) {
+                confirmTextBox()
+            } else {
+                _isInlineTextEditing.value = false
+            }
+        }
+        _isEditingFillMedia.value = false
+        _activeOutlineDetailMode.value = null
+        _showLayersDrawer.value = false
+        _showProjectsDrawer.value = false
+        _eyedropperTarget.value = EyedropperTarget.NONE
+
+        val selectedLayer = findLayerRecursive(_document.value.layers, _document.value.selectedLayerId)
+        val resumeLayer = (selectedLayer as? ImageLayer)?.takeIf { it.isDrawingLayer }
+        val existingBmp = resumeLayer?.let { _imageBitmaps.value[it.uriString] }
+
+        if (resumeLayer != null && existingBmp != null && !existingBmp.isRecycled) {
+            _activeDrawingLayerId.value = resumeLayer.id
+            _activeDrawingBitmap.value = existingBmp.copy(Bitmap.Config.ARGB_8888, true)
+        } else {
+            val freshBmp = createFreshDrawCanvasBitmap()
+            _activeDrawingLayerId.value = UUID.randomUUID().toString()
+            _activeDrawingBitmap.value = freshBmp
+        }
+        _document.value = _document.value.copy(
+            selectedLayerId = null,
+            selectionOrder = emptyList()
+        )
+        rawStrokePoints.clear()
+        lastFilteredPoint = null
+        _activeDrawStrokePoints.value = emptyList()
+        preStrokeBitmapBackup?.recycle()
+        preStrokeBitmapBackup = null
+        _drawState.value = _drawState.value.copy(activePopup = DrawPopupPanel.NONE)
+        _drawPreviewRevision.value += 1
+        _activeToolDrawer.value = ToolDrawerTab.DRAW
+    }
+
+    private fun resetActiveDrawSession() {
+        rawStrokePoints.clear()
+        lastFilteredPoint = null
+        _activeDrawStrokePoints.value = emptyList()
+        preStrokeBitmapBackup?.recycle()
+        preStrokeBitmapBackup = null
+        _activeDrawingLayerId.value = null
+        _activeDrawingBitmap.value = null
+        _drawState.value = _drawState.value.copy(activePopup = DrawPopupPanel.NONE)
+        _drawPreviewRevision.value += 1
+    }
+
+    private fun createFreshDrawCanvasBitmap(): Bitmap {
+        val ratio = currentViewportAspectRatio()
+        val maxEdge = 1200
+        val (w, h) = if (ratio >= 1f) {
+            maxEdge to (maxEdge / ratio).roundToInt().coerceIn(256, maxEdge)
+        } else {
+            (maxEdge * ratio).roundToInt().coerceIn(256, maxEdge) to maxEdge
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.TRANSPARENT)
+        }
+    }
+
+    private fun fullCanvasDrawScale(bmpW: Int, bmpH: Int): Float {
+        val ratio = bmpW.toFloat() / bmpH.coerceAtLeast(1).toFloat()
+        return maxOf(ratio, 1f / ratio) / 0.85f
+    }
+
+    private fun syncActiveDrawingBitmapFromDocument() {
+        val layerId = _activeDrawingLayerId.value
+        val layer = layerId?.let { findLayerRecursive(_document.value.layers, it) as? ImageLayer }
+        val bmpFromLayer = layer?.let { _imageBitmaps.value[it.uriString] }
+        if (bmpFromLayer != null && !bmpFromLayer.isRecycled) {
+            _activeDrawingBitmap.value = bmpFromLayer.copy(Bitmap.Config.ARGB_8888, true)
+        } else {
+            val current = _activeDrawingBitmap.value
+            if (current != null && !current.isRecycled) {
+                val cleared = Bitmap.createBitmap(current.width, current.height, Bitmap.Config.ARGB_8888)
+                cleared.eraseColor(Color.TRANSPARENT)
+                _activeDrawingBitmap.value = cleared
+            } else {
+                _activeDrawingBitmap.value = createFreshDrawCanvasBitmap()
+            }
+        }
+        _drawPreviewRevision.value += 1
+    }
+
+    fun setDrawToolMode(mode: DrawToolMode) {
+        _drawState.value = _drawState.value.copy(
+            toolMode = mode,
+            activePopup = DrawPopupPanel.NONE
+        )
+    }
+
+    fun selectDrawBrushPreset(preset: DrawBrushPreset) {
+        _drawState.value = _drawState.value.copy(
+            toolMode = DrawToolMode.BRUSH,
+            preset = preset,
+            brushSizePx = preset.defaultSizePx,
+            activePopup = DrawPopupPanel.NONE
+        )
+    }
+
+    fun setDrawBrushSize(sizePx: Float) {
+        val clamped = ((sizePx * 10f).roundToInt() / 10f).coerceIn(1f, 120f)
+        _drawState.value = _drawState.value.copy(brushSizePx = clamped)
+    }
+
+    fun setDrawBrushOpacity(opacity: Float) {
+        _drawState.value = _drawState.value.copy(brushOpacity = opacity.coerceIn(0.01f, 1f))
+    }
+
+    fun setDrawColor(argbInt: Int, updatePrevious: Boolean = false) {
+        val opaque = (argbInt or Color.BLACK)
+        val cur = _drawState.value
+        _drawState.value = cur.copy(
+            previousColorArgb = if (updatePrevious) cur.brushColorArgb else cur.previousColorArgb,
+            brushColorArgb = opaque
+        )
+    }
+
+    fun commitDrawPreviousColorSnapshot() {
+        val cur = _drawState.value
+        _drawState.value = cur.copy(previousColorArgb = cur.brushColorArgb)
+    }
+
+    fun setDrawColorTab(tab: DrawColorTab) {
+        _drawState.value = _drawState.value.copy(activeColorTab = tab)
+    }
+
+    fun toggleDrawPopup(panel: DrawPopupPanel) {
+        val cur = _drawState.value
+        val next = if (cur.activePopup == panel) DrawPopupPanel.NONE else panel
+        val nextPrev = if (next == DrawPopupPanel.COLOR_PICKER) cur.brushColorArgb else cur.previousColorArgb
+        _drawState.value = cur.copy(
+            activePopup = next,
+            previousColorArgb = nextPrev
+        )
+    }
+
+    fun dismissDrawPopup() {
+        _drawState.value = _drawState.value.copy(activePopup = DrawPopupPanel.NONE)
+    }
+
+    fun toggleDrawSlidersVisible() {
+        val cur = _drawState.value
+        _drawState.value = cur.copy(slidersVisible = !cur.slidersVisible)
+    }
+
+    fun updateDrawStabilizer(transform: (DrawStabilizerConfig) -> DrawStabilizerConfig) {
+        val cur = _drawState.value
+        val existing = cur.activeStabilizer
+        val updated = transform(existing).let { cfg ->
+            cfg.copy(
+                constantLevel = cfg.constantLevel.coerceIn(0, 10),
+                fastStrokesLevel = cfg.fastStrokesLevel.coerceIn(0, 10)
+            )
+        }
+        val nextState = if (updated.setForCurrentBrush) {
+            cur.copy(
+                perBrushStabilizers = cur.perBrushStabilizers + (cur.preset to updated)
+            )
+        } else {
+            val cleanedMap = cur.perBrushStabilizers - cur.preset
+            cur.copy(
+                globalStabilizer = updated.copy(setForCurrentBrush = false),
+                perBrushStabilizers = cleanedMap
+            )
+        }
+        _drawState.value = nextState
+    }
+
+    private fun mapViewportNormToBitmap(nx: Float, ny: Float, bmp: Bitmap): Pair<Float, Float> {
+        val (vpW, vpH) = _canvasViewportSizePx.value.let {
+            it.first.coerceAtLeast(1f) to it.second.coerceAtLeast(1f)
+        }
+        val existingLayer = _activeDrawingLayerId.value?.let {
+            findLayerRecursive(_document.value.layers, it) as? ImageLayer
+        }
+        val cxPx = nx.coerceIn(-0.25f, 1.25f) * vpW
+        val cyPx = ny.coerceIn(-0.25f, 1.25f) * vpH
+        val imgRatio = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+        val baseUnit = minOf(vpW, vpH)
+        val boxWpx = if (imgRatio >= 1f) baseUnit * 0.85f else baseUnit * 0.85f * imgRatio
+        val boxHpx = if (imgRatio >= 1f) baseUnit * 0.85f / imgRatio else baseUnit * 0.85f
+
+        val layerOffsetX = existingLayer?.offsetXNorm ?: 0f
+        val layerOffsetY = existingLayer?.offsetYNorm ?: 0f
+        val layerScale = existingLayer?.scale ?: fullCanvasDrawScale(bmp.width, bmp.height)
+        val layerStretchX = existingLayer?.stretchX ?: 1f
+        val layerStretchY = existingLayer?.stretchY ?: 1f
+        val layerRotDeg = existingLayer?.rotationDeg ?: 0f
+        val flipH = existingLayer?.flipHorizontal ?: false
+        val flipV = existingLayer?.flipVertical ?: false
+
+        val dx = cxPx - (vpW * 0.5f + layerOffsetX * vpW)
+        val dy = cyPx - (vpH * 0.5f + layerOffsetY * vpH)
+        val rad = Math.toRadians(-layerRotDeg.toDouble())
+        val rx = (dx * cos(rad) - dy * sin(rad)).toFloat()
+        val ry = (dx * sin(rad) + dy * cos(rad)).toFloat()
+
+        val effSx = (layerScale * layerStretchX).coerceAtLeast(0.01f) * if (flipH) -1f else 1f
+        val effSy = (layerScale * layerStretchY).coerceAtLeast(0.01f) * if (flipV) -1f else 1f
+        val lx = rx / effSx
+        val ly = ry / effSy
+
+        val bx = (lx / boxWpx.coerceAtLeast(1f) + 0.5f) * bmp.width
+        val by = (ly / boxHpx.coerceAtLeast(1f) + 0.5f) * bmp.height
+        return bx to by
+    }
+
+    fun computeDrawBitmapWidthScale(bmp: Bitmap): Float {
+        val (vpW, vpH) = _canvasViewportSizePx.value.let {
+            it.first.coerceAtLeast(1f) to it.second.coerceAtLeast(1f)
+        }
+        val existingLayer = _activeDrawingLayerId.value?.let {
+            findLayerRecursive(_document.value.layers, it) as? ImageLayer
+        }
+        val imgRatio = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+        val baseUnit = minOf(vpW, vpH)
+        val boxWpx = if (imgRatio >= 1f) baseUnit * 0.85f else baseUnit * 0.85f * imgRatio
+        val layerScale = existingLayer?.scale ?: fullCanvasDrawScale(bmp.width, bmp.height)
+        val layerStretchX = existingLayer?.stretchX ?: 1f
+        val renderedLayerWidthOnScreen = (boxWpx * abs(layerScale * layerStretchX)).coerceAtLeast(1f)
+        val relScreenRatio = vpW / renderedLayerWidthOnScreen
+        val longEdgeScale = maxOf(bmp.width, bmp.height) / 1080f
+        return (longEdgeScale * relScreenRatio).coerceIn(0.15f, 8f)
+    }
+
+    fun onDrawStrokeStart(nx: Float, ny: Float) {
+        if (_activeToolDrawer.value != ToolDrawerTab.DRAW) return
+        if (_drawState.value.activePopup != DrawPopupPanel.NONE) {
+            dismissDrawPopup()
+        }
+        val bmp = _activeDrawingBitmap.value ?: createFreshDrawCanvasBitmap().also {
+            _activeDrawingBitmap.value = it
+        }
+        if (bmp.isRecycled) return
+        preStrokeBitmapBackup?.recycle()
+        preStrokeBitmapBackup = bmp.copy(Bitmap.Config.ARGB_8888, true)
+
+        val (bx, by) = mapViewportNormToBitmap(nx, ny, bmp)
+        val pt = DrawEngine.StrokePoint(bx, by, System.currentTimeMillis())
+        rawStrokePoints.clear()
+        rawStrokePoints.add(pt)
+        lastFilteredPoint = pt
+        _activeDrawStrokePoints.value = listOf(pt)
+        _drawPreviewRevision.value += 1
+    }
+
+    fun onDrawStrokeMove(nx: Float, ny: Float) {
+        if (_activeToolDrawer.value != ToolDrawerTab.DRAW) return
+        val bmp = _activeDrawingBitmap.value ?: return
+        if (bmp.isRecycled || rawStrokePoints.isEmpty()) return
+
+        val (bx, by) = mapViewportNormToBitmap(nx, ny, bmp)
+        val rawPt = DrawEngine.StrokePoint(bx, by, System.currentTimeMillis())
+        rawStrokePoints.add(rawPt)
+
+        val state = _drawState.value
+        val stab = state.activeStabilizer
+        val filtered = if (stab.method == DrawStabilizerMethod.REAL_TIME) {
+            DrawEngine.filterRealtimePoint(rawPt, lastFilteredPoint, stab, state.preset)
+        } else {
+            rawPt
+        }
+        lastFilteredPoint = filtered
+        val updated = _activeDrawStrokePoints.value + filtered
+        _activeDrawStrokePoints.value = updated
+
+        if (state.toolMode == DrawToolMode.ERASER) {
+            val backup = preStrokeBitmapBackup
+            if (backup != null && !backup.isRecycled) {
+                bmp.eraseColor(Color.TRANSPARENT)
+                Canvas(bmp).drawBitmap(backup, 0f, 0f, null)
+            }
+            DrawEngine.renderStrokeToCanvas(
+                canvas = Canvas(bmp),
+                points = updated,
+                pointScale = 1f,
+                widthScale = computeDrawBitmapWidthScale(bmp),
+                toolMode = DrawToolMode.ERASER,
+                preset = state.preset,
+                brushSizePx = state.brushSizePx,
+                opacity = state.brushOpacity,
+                colorArgb = state.brushColorArgb
+            )
+        }
+        _drawPreviewRevision.value += 1
+    }
+
+    fun onDrawStrokeCancel() {
+        val backup = preStrokeBitmapBackup
+        val bmp = _activeDrawingBitmap.value
+        if (backup != null && !backup.isRecycled && bmp != null && !bmp.isRecycled) {
+            bmp.eraseColor(Color.TRANSPARENT)
+            Canvas(bmp).drawBitmap(backup, 0f, 0f, null)
+        }
+        backup?.recycle()
+        preStrokeBitmapBackup = null
+        rawStrokePoints.clear()
+        lastFilteredPoint = null
+        _activeDrawStrokePoints.value = emptyList()
+        _drawPreviewRevision.value += 1
+    }
+
+    fun onDrawStrokeEnd() {
+        if (_activeToolDrawer.value != ToolDrawerTab.DRAW) {
+            onDrawStrokeCancel()
+            return
+        }
+        val state = _drawState.value
+        val rawPts = rawStrokePoints.toList()
+        val livePts = _activeDrawStrokePoints.value
+        rawStrokePoints.clear()
+        lastFilteredPoint = null
+        _activeDrawStrokePoints.value = emptyList()
+
+        val bmp = _activeDrawingBitmap.value
+        val backup = preStrokeBitmapBackup
+        preStrokeBitmapBackup = null
+
+        if (bmp == null || bmp.isRecycled || (rawPts.isEmpty() && livePts.isEmpty())) {
+            backup?.recycle()
+            return
+        }
+
+        val stab = state.activeStabilizer
+        val basePts = if (stab.method == DrawStabilizerMethod.AFTER) {
+            DrawEngine.smoothStrokePathAfter(rawPts.ifEmpty { livePts }, stab, state.preset)
+        } else {
+            livePts.ifEmpty { rawPts }
+        }
+
+        if (backup != null && !backup.isRecycled) {
+            bmp.eraseColor(Color.TRANSPARENT)
+            Canvas(bmp).drawBitmap(backup, 0f, 0f, null)
+            backup.recycle()
+        }
+
+        DrawEngine.renderStrokeToCanvas(
+            canvas = Canvas(bmp),
+            points = basePts,
+            pointScale = 1f,
+            widthScale = computeDrawBitmapWidthScale(bmp),
+            toolMode = state.toolMode,
+            preset = state.preset,
+            brushSizePx = state.brushSizePx,
+            opacity = state.brushOpacity,
+            colorArgb = state.brushColorArgb
+        )
+
+        val snapshotBmp = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        val docId = _document.value.id
+        val destFile = mediaManager.createProjectMediaPngFile(docId, "drawing")
+        val uriString = destFile.absolutePath
+        val layerId = _activeDrawingLayerId.value ?: UUID.randomUUID().toString()
+        _activeDrawingLayerId.value = layerId
+
+        val map = _imageBitmaps.value.toMutableMap()
+        map[uriString] = snapshotBmp
+        _imageBitmaps.value = map
+
+        val defaultScale = fullCanvasDrawScale(snapshotBmp.width, snapshotBmp.height)
+        commitChange { current ->
+            val existing = findLayerRecursive(current.layers, layerId)
+            val updatedLayers = if (existing is ImageLayer) {
+                mapLayerRecursive(current.layers, layerId) { l ->
+                    if (l is ImageLayer) {
+                        l.copy(
+                            uriString = uriString,
+                            originalWidth = snapshotBmp.width,
+                            originalHeight = snapshotBmp.height,
+                            isDrawingLayer = true
+                        )
+                    } else l
+                }
+            } else {
+                val newLayer = ImageLayer(
+                    id = layerId,
+                    name = "Drawing",
+                    uriString = uriString,
+                    originalWidth = snapshotBmp.width,
+                    originalHeight = snapshotBmp.height,
+                    scale = defaultScale,
+                    isDrawingLayer = true
+                )
+                current.layers + newLayer
+            }
+            current.copy(
+                layers = updatedLayers,
+                selectedLayerId = null,
+                selectionOrder = emptyList()
+            )
+        }
+        _drawPreviewRevision.value += 1
+
+        viewModelScope.launch(Dispatchers.IO) {
+            drawPersistMutex.withLock {
+                runCatching {
+                    mediaManager.writeBitmapPngToFile(snapshotBmp, destFile)
+                }
+            }
+        }
     }
 
     companion object {
