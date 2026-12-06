@@ -2,28 +2,9 @@ package com.example.bgremove
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import java.nio.FloatBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
-
-enum class BgRemovalModel(
-    val id: String,
-    val displayName: String,
-    val assetFileName: String,
-    val description: String
-) {
-    MODNET(
-        id = "MODNET",
-        displayName = "MODNet",
-        assetFileName = "models/modnet_photographic_portrait_matting.onnx",
-        description = "Portrait alpha matting (~25 MB)"
-    );
-
-    companion object {
-        fun fromId(id: String?): BgRemovalModel = MODNET
-    }
-}
 
 data class MattePrediction(
     val alpha: FloatArray,
@@ -32,12 +13,12 @@ data class MattePrediction(
 )
 
 interface BackgroundRemover {
-    suspend fun predictForegroundMatte(sourceBitmap: Bitmap, model: BgRemovalModel = BgRemovalModel.MODNET): MattePrediction
+    suspend fun predictForegroundMatte(sourceBitmap: Bitmap, model: OnnxModelMetadata): MattePrediction
 }
 
 object MatteCompositor {
 
-    fun computeModNetDimensions(width: Int, height: Int, maxEdge: Int = 512): Pair<Int, Int> {
+    fun computeAlignedDimensions(width: Int, height: Int, maxEdge: Int = 512): Pair<Int, Int> {
         val maxSide = maxOf(width, height).coerceAtLeast(1)
         val scale = maxEdge.toFloat() / maxSide
         val scaledW = (width * scale).roundToInt()
@@ -45,43 +26,6 @@ object MatteCompositor {
         val targetW = ((scaledW + 16) / 32).coerceAtLeast(1) * 32
         val targetH = ((scaledH + 16) / 32).coerceAtLeast(1) * 32
         return Pair(targetW, targetH)
-    }
-
-    fun preprocessModNet(sourceBitmap: Bitmap): Triple<FloatBuffer, Int, Int> {
-        val (targetW, targetH) = computeModNetDimensions(sourceBitmap.width, sourceBitmap.height, maxEdge = 512)
-        val resized = if (sourceBitmap.width == targetW && sourceBitmap.height == targetH) {
-            sourceBitmap
-        } else {
-            Bitmap.createScaledBitmap(sourceBitmap, targetW, targetH, true)
-        }
-        try {
-            val count = targetW * targetH
-            val pixels = IntArray(count)
-            resized.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-            val buffer = FloatBuffer.allocate(3 * count)
-            val rArr = FloatArray(count)
-            val gArr = FloatArray(count)
-            val bArr = FloatArray(count)
-            for (i in 0 until count) {
-                val p = pixels[i]
-                val a = Color.alpha(p)
-                val r = if (a == 0) 255f else Color.red(p).toFloat()
-                val g = if (a == 0) 255f else Color.green(p).toFloat()
-                val b = if (a == 0) 255f else Color.blue(p).toFloat()
-                rArr[i] = (r / 127.5f) - 1f
-                gArr[i] = (g / 127.5f) - 1f
-                bArr[i] = (b / 127.5f) - 1f
-            }
-            buffer.put(rArr)
-            buffer.put(gArr)
-            buffer.put(bArr)
-            buffer.rewind()
-            return Triple(buffer, targetW, targetH)
-        } finally {
-            if (resized !== sourceBitmap && !resized.isRecycled) {
-                resized.recycle()
-            }
-        }
     }
 
     fun normalizeMatte(raw: FloatArray, width: Int, height: Int, minMaxNormalize: Boolean): FloatArray {
@@ -135,7 +79,6 @@ object MatteCompositor {
         val scaleX = matteW.toFloat() / origW.toFloat()
         val scaleY = matteH.toFloat() / origH.toFloat()
 
-        // Precompute X interpolation indices & weights for speed on high-res photos
         val x0Arr = IntArray(origW)
         val x1Arr = IntArray(origW)
         val wxArr = FloatArray(origW)
@@ -192,72 +135,25 @@ object MatteCompositor {
     }
 
     /**
-     * Fuses a global full-frame matte with a detector-guided high-resolution ROI matte
-     * and applies soft spatial prior outside confident detected object boxes.
+     * Bilinearly resamples a matte alpha array to [targetW] x [targetH] before RGB guided refinement.
      */
-    fun fuseGlobalAndRoiMatte(
-        globalAlpha: FloatArray,
-        globalW: Int,
-        globalH: Int,
-        roiAlpha: FloatArray?,
-        roiW: Int,
-        roiH: Int,
-        roiBox: NormalizedRect?,
-        detectedBoxes: List<DetectedObjectBox>,
+    fun upsampleAlphaMask(
+        alpha: FloatArray,
+        srcW: Int,
+        srcH: Int,
         targetW: Int,
         targetH: Int
     ): FloatArray {
+        if (srcW == targetW && srcH == targetH && alpha.size >= targetW * targetH) {
+            return alpha.copyOf(targetW * targetH)
+        }
         val out = FloatArray(targetW * targetH)
-        val hasRoi = roiAlpha != null && roiW > 0 && roiH > 0 && roiBox != null && roiBox.width > 0.02f && roiBox.height > 0.02f
-        val maxDetConf = detectedBoxes.maxOfOrNull { it.confidence } ?: 0f
-        val useSpatialPrior = maxDetConf >= 0.45f && detectedBoxes.isNotEmpty()
-
         for (y in 0 until targetH) {
             val ny = (y + 0.5f) / targetH.toFloat()
             val rowOff = y * targetW
             for (x in 0 until targetW) {
                 val nx = (x + 0.5f) / targetW.toFloat()
-                val gVal = sampleBilinearNormalized(globalAlpha, globalW, globalH, nx, ny)
-                var combined = gVal
-
-                if (hasRoi && roiBox != null && roiAlpha != null) {
-                    if (nx in roiBox.left..roiBox.right && ny in roiBox.top..roiBox.bottom) {
-                        val u = ((nx - roiBox.left) / roiBox.width).coerceIn(0f, 1f)
-                        val v = ((ny - roiBox.top) / roiBox.height).coerceIn(0f, 1f)
-                        val rVal = sampleBilinearNormalized(roiAlpha, roiW, roiH, u, v)
-                        val edgeDist = minOf(u, 1f - u, v, 1f - v)
-                        val blendW = (edgeDist / 0.07f).coerceIn(0f, 1f)
-                        // Inside the detector ROI, favor the zoomed ROI matte while anchoring context with global matte
-                        val highResBlend = 0.80f * rVal + 0.20f * gVal
-                        combined = gVal * (1f - blendW) + highResBlend * blendW
-                    }
-                }
-
-                if (useSpatialPrior && combined < 0.82f) {
-                    var minDist = Float.POSITIVE_INFINITY
-                    for (det in detectedBoxes) {
-                        val b = det.box
-                        val padW = b.width * 0.14f
-                        val padH = b.height * 0.14f
-                        val dx = when {
-                            nx < b.left - padW -> (b.left - padW) - nx
-                            nx > b.right + padW -> nx - (b.right + padW)
-                            else -> 0f
-                        }
-                        val dy = when {
-                            ny < b.top - padH -> (b.top - padH) - ny
-                            ny > b.bottom + padH -> ny - (b.bottom + padH)
-                            else -> 0f
-                        }
-                        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-                        if (dist < minDist) minDist = dist
-                    }
-                    if (minDist > 0f) {
-                        val decay = (1f - (minDist / 0.14f)).coerceIn(0.18f, 1f)
-                        combined *= decay
-                    }
-                }
-                out[rowOff + x] = combined.coerceIn(0f, 1f)
+                out[rowOff + x] = sampleBilinearNormalized(alpha, srcW, srcH, nx, ny).coerceIn(0f, 1f)
             }
         }
         return out
@@ -341,7 +237,6 @@ object MatteCompositor {
             val covG = meanGP[i] - mg * mp
             val covB = meanBP[i] - mb * mp
 
-            // Symmetric 3x3 cofactor/adjugate solve
             val cof00 = c11 * c22 - c12 * c12
             val cof01 = c02 * c12 - c01 * c22
             val cof02 = c01 * c12 - c02 * c11
@@ -372,7 +267,6 @@ object MatteCompositor {
         val refined = FloatArray(count)
         for (i in 0 until count) {
             val guided = (meanAR[i] * rCh[i] + meanAG[i] * gCh[i] + meanAB[i] * bCh[i] + meanBOut[i]).coerceIn(0f, 1f)
-            // Blend 82% edge-aligned guided matte + 18% original neural probability to protect fine hair strands
             val mixed = (guided * 0.82f + alpha[i] * 0.18f).coerceIn(0f, 1f)
             refined[i] = when {
                 mixed <= 0.045f -> 0f
@@ -485,7 +379,6 @@ object MatteCompositor {
         scratchTmp: FloatArray
     ): FloatArray {
         val dst = FloatArray(w * height)
-        // Horizontal sliding window sum
         for (y in 0 until height) {
             val row = y * w
             var acc = 0f
@@ -500,7 +393,6 @@ object MatteCompositor {
                 if (remIdx >= 0) acc -= src[row + remIdx]
             }
         }
-        // Vertical sliding window sum
         for (x in 0 until w) {
             var acc = 0f
             for (y in 0..minOf(radius, height - 1)) {

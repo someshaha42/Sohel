@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.UUID
 
 class FontRepository(
@@ -21,23 +23,21 @@ class FontRepository(
     private val importedDir = File(context.filesDir, "imported_fonts")
     private val unwrappedDir = File(context.filesDir, "imported_fonts/unwrapped")
     private val registryFile = File(importedDir, "registry.json")
-    private val bundledRegistryFile = File(importedDir, "bundled_registry_v3.json")
+    private val legacyBundledRegistryFile = File(importedDir, "bundled_registry_v3.json")
     private val emojiClassifierMarkerFile = File(importedDir, "emoji_classifier_v2.flag")
 
     companion object {
-        const val DEFAULT_APP_EMOJI_FONT_ID = "bundled:NotoColorEmoji.ttf"
-        const val DEFAULT_APP_EMOJI_FILE_NAME = "NotoColorEmoji.ttf"
-        const val DEFAULT_APP_EMOJI_DISPLAY_NAME = "NotoColorEmoji"
-        @Volatile
-        private var inMemoryBundledCache: List<FontMetadata>? = null
+        const val SYSTEM_DEFAULT_FONT_ID = "system:default"
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
     }
+
     private val historyFile = File(importedDir, "import_history.json")
     private val archiveExtractor = FontArchiveExtractor(context)
 
     private val _fonts = MutableStateFlow<List<FontMetadata>>(emptyList())
     val fonts: StateFlow<List<FontMetadata>> = _fonts.asStateFlow()
 
-    private val _selectedFontId = MutableStateFlow("bundled:Roboto.ttf")
+    private val _selectedFontId = MutableStateFlow(SYSTEM_DEFAULT_FONT_ID)
     val selectedFontId: StateFlow<String> = _selectedFontId.asStateFlow()
 
     private val _importProgress = MutableStateFlow(FontImportProgress())
@@ -52,17 +52,19 @@ class FontRepository(
         if (initialized) return@withContext
         importedDir.mkdirs()
         unwrappedDir.mkdirs()
+        if (legacyBundledRegistryFile.exists()) {
+            runCatching { legacyBundledRegistryFile.delete() }
+        }
 
-        val bundled = scanBundledFontsDirectory()
         val rawImported = loadImportedRegistry().filter { meta ->
-            File(meta.storagePath).exists() &&
+            meta.source == FontSource.IMPORTED &&
+                File(meta.storagePath).exists() &&
                 (meta.renderablePath == null || File(meta.renderablePath).exists())
         }
         val imported = if (!emojiClassifierMarkerFile.exists() && rawImported.isNotEmpty()) {
             val refreshed = rawImported.map { meta ->
                 val targetFile = File(meta.renderablePath ?: meta.storagePath)
-                val bytes = runCatching { targetFile.readBytes() }.getOrNull() ?: return@map meta
-                val inspection = TrueTypeTableParser.inspectBytes(bytes, meta.fileName)
+                val inspection = TrueTypeTableParser.inspectFile(targetFile, meta.fileName, precomputedSha256 = meta.sha256Hash)
                 if (inspection.isValid) {
                     meta.copy(
                         classification = inspection.classification,
@@ -84,145 +86,22 @@ class FontRepository(
             }
             rawImported
         }
-        val combined = bundled + imported
-        renderEngine.registerFonts(combined)
-        _fonts.value = combined
-
-        val defaultId = bundled.firstOrNull { it.isDefaultMandatory }?.id
-            ?: bundled.firstOrNull()?.id
-            ?: "bundled:Roboto.ttf"
-        _selectedFontId.value = defaultId
+        renderEngine.registerFonts(imported)
+        _fonts.value = imported
+        _selectedFontId.value = SYSTEM_DEFAULT_FONT_ID
 
         _importHistory.value = loadHistory()
         initialized = true
     }
 
     fun selectFont(fontId: String) {
-        if (_fonts.value.any { it.id == fontId }) {
+        if (fontId == SYSTEM_DEFAULT_FONT_ID || _fonts.value.any { it.id == fontId }) {
             _selectedFontId.value = fontId
         }
     }
 
-    /**
-     * Dynamically scans the dedicated project Fonts folder (`assets/Fonts/`) on every initialization.
-     * Any newly added font file dropped into `app/src/main/assets/Fonts/` is discovered automatically
-     * on subsequent builds without hardcoding filenames.
-     */
-    private fun scanBundledFontsDirectory(): List<FontMetadata> {
-        inMemoryBundledCache?.let { return it }
-
-        val assetFiles = context.assets.list("Fonts")?.sorted() ?: emptyList()
-        val supportedExts = setOf("ttf", "otf", "ttc", "otc", "woff", "woff2")
-        val validAssetNames = assetFiles.filter { fileName ->
-            fileName.substringAfterLast('.', "").lowercase() in supportedExts
-        }
-
-        val cached = loadBundledRegistryCache()
-        if (cached.isNotEmpty() && cached.map { it.fileName }.sorted() == validAssetNames) {
-            val sortedCached = cached.sortedWith(
-                compareByDescending<FontMetadata> { it.isDefaultMandatory }
-                    .thenBy { it.displayName.lowercase() }
-            )
-            inMemoryBundledCache = sortedCached
-            return sortedCached
-        }
-
-        val results = mutableListOf<FontMetadata>()
-
-        for (fileName in validAssetNames) {
-            val assetPath = "Fonts/$fileName"
-            val bytes = runCatching {
-                context.assets.open(assetPath).use { it.readBytes() }
-            }.getOrNull() ?: continue
-
-            val inspection = TrueTypeTableParser.inspectBytes(bytes, fileName)
-            val isDefault = fileName.equals("Roboto.ttf", ignoreCase = true) ||
-                inspection.displayName.equals("Roboto", ignoreCase = true)
-            val isBundledIosEmoji = fileName.equals(DEFAULT_APP_EMOJI_FILE_NAME, ignoreCase = true)
-            val resolvedDisplayName = if (isBundledIosEmoji) {
-                DEFAULT_APP_EMOJI_DISPLAY_NAME
-            } else {
-                inspection.displayName
-            }
-
-            val summary = when {
-                isDefault -> "Built-in default font • Works offline • ${inspection.glyphCount} glyphs"
-                isBundledIosEmoji -> "Built-in iOS 26.4 Emoji • ${inspection.colorTableType.label} • ${inspection.glyphCount} glyphs"
-                else -> "Bundled in Fonts/ • ${inspection.format.label} • ${inspection.glyphCount} glyphs"
-            }
-
-            results.add(
-                FontMetadata(
-                    id = "bundled:$fileName",
-                    displayName = resolvedDisplayName,
-                    fileName = fileName,
-                    source = FontSource.BUNDLED,
-                    format = inspection.format,
-                    classification = inspection.classification,
-                    colorTableType = inspection.colorTableType,
-                    tableTags = inspection.tableTags,
-                    glyphCount = inspection.glyphCount,
-                    unicodeCoverageCount = inspection.unicodeCoverageCount,
-                    hasEmojiCoverage = inspection.hasEmojiCoverage,
-                    bitmapStrikePpem = inspection.bitmapStrikePpem,
-                    sha256Hash = inspection.sha256,
-                    fileSizeBytes = bytes.size.toLong(),
-                    storagePath = assetPath,
-                    isDefaultMandatory = isDefault,
-                    compatibilityWarnings = inspection.warnings,
-                    isValid = inspection.isValid,
-                    statusSummary = summary
-                )
-            )
-        }
-
-        // Ensure mandatory default Roboto appears first
-        val sorted = results.sortedWith(
-            compareByDescending<FontMetadata> { it.isDefaultMandatory }
-                .thenBy { it.displayName.lowercase() }
-        )
-        inMemoryBundledCache = sorted
-        saveBundledRegistryCache(sorted)
-        return sorted
-    }
-
     suspend fun importFontUris(uris: List<Uri>) = withContext(Dispatchers.IO) {
-        if (uris.isEmpty()) return@withContext
-        _importProgress.value = FontImportProgress(
-            isImporting = true,
-            currentFile = "Preparing...",
-            processed = 0,
-            total = uris.size
-        )
-
-        val results = mutableListOf<FontImportItemResult>()
-        val existingHashes = _fonts.value.map { it.sha256Hash }.toMutableSet()
-        var lastEmitMs = 0L
-
-        uris.forEachIndexed { idx, uri ->
-            val name = queryDisplayName(uri) ?: "font_${idx + 1}.ttf"
-            val now = System.currentTimeMillis()
-            if (idx == 0 || idx == uris.lastIndex || now - lastEmitMs >= 100L) {
-                lastEmitMs = now
-                _importProgress.value = _importProgress.value.copy(
-                    currentFile = name,
-                    processed = idx
-                )
-            }
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
-
-            if (bytes == null) {
-                results.add(FontImportItemResult(name, FontImportStatus.INVALID, "Could not read selected file."))
-            } else {
-                val res = validateAndStoreFont(bytes, name, existingHashes)
-                if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
-                results.add(res)
-            }
-        }
-
-        finalizeImportBatch("Direct File Picker (${uris.size} selected)", results)
+        importAnyFontOrArchiveUris(uris)
     }
 
     suspend fun importArchiveUri(uri: Uri) = withContext(Dispatchers.IO) {
@@ -239,11 +118,8 @@ class FontRepository(
         val existingHashes = _fonts.value.map { it.sha256Hash }.toMutableSet()
 
         try {
-            context.contentResolver.openInputStream(uri)?.use { inp ->
-                FileOutputStream(tempArchive).use { out ->
-                    inp.copyTo(out, 64 * 1024)
-                }
-            } ?: run {
+            val copied = streamUriToFile(uri, tempArchive)
+            if (copied == null) {
                 _importProgress.value = FontImportProgress(
                     isImporting = false,
                     summaryMessage = "Could not open archive $archiveName."
@@ -273,20 +149,14 @@ class FontRepository(
                                 total = total.coerceAtLeast(1)
                             )
                         }
-                        val bytes = runCatching { candidate.file.readBytes() }.getOrNull()
-                        if (bytes == null) {
-                            results.add(
-                                FontImportItemResult(
-                                    candidate.relativePath,
-                                    FontImportStatus.INVALID,
-                                    "Unreadable extracted file."
-                                )
-                            )
-                        } else {
-                            val res = validateAndStoreFont(bytes, candidate.file.name, existingHashes)
-                            if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
-                            results.add(res)
-                        }
+                        val res = validateAndStoreFontFile(
+                            sourceFile = candidate.file,
+                            originalName = candidate.file.name,
+                            existingHashes = existingHashes,
+                            moveSourceFile = true
+                        )
+                        if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
+                        results.add(res)
                     }
                     if (outcome.skippedNonFonts > 0) {
                         results.add(
@@ -299,6 +169,14 @@ class FontRepository(
                     }
                 }
             }
+        } catch (t: Throwable) {
+            results.add(
+                FontImportItemResult(
+                    archiveName,
+                    FontImportStatus.INVALID,
+                    t.localizedMessage ?: "Failed to import archive."
+                )
+            )
         } finally {
             runCatching { tempArchive.delete() }
         }
@@ -308,6 +186,9 @@ class FontRepository(
 
     suspend fun importAnyFontOrArchiveUris(uris: List<Uri>) = withContext(Dispatchers.IO) {
         if (uris.isEmpty()) return@withContext
+        importedDir.mkdirs()
+        unwrappedDir.mkdirs()
+
         _importProgress.value = FontImportProgress(
             isImporting = true,
             currentFile = "Inspecting ${uris.size} selected item(s)...",
@@ -326,26 +207,23 @@ class FontRepository(
                 total = uris.size.coerceAtLeast(1)
             )
 
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
-
-            if (bytes == null || bytes.isEmpty()) {
-                results.add(FontImportItemResult(rawName, FontImportStatus.INVALID, "Could not read selected file."))
-                return@forEachIndexed
-            }
-
-            val detectedArchiveExt = detectArchiveExtension(rawName, bytes)
-            if (detectedArchiveExt != null) {
-                val effectiveArchiveName = if (rawName.lowercase().endsWith(detectedArchiveExt)) {
-                    rawName
-                } else {
-                    "$rawName$detectedArchiveExt"
+            val safeTmpName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val stagedFile = File(importedDir, "stage_${UUID.randomUUID()}_$safeTmpName")
+            try {
+                val streamed = streamUriToFile(uri, stagedFile)
+                if (streamed == null || streamed.totalBytes <= 0L) {
+                    results.add(FontImportItemResult(rawName, FontImportStatus.INVALID, "Could not read selected file."))
+                    return@forEachIndexed
                 }
-                val tempArchive = File(context.cacheDir, "import_any_${UUID.randomUUID()}_$effectiveArchiveName")
-                try {
-                    tempArchive.writeBytes(bytes)
-                    archiveExtractor.extractAndProcess(tempArchive, effectiveArchiveName) { outcome ->
+
+                val detectedArchiveExt = detectArchiveExtension(rawName, streamed.headerBytes)
+                if (detectedArchiveExt != null) {
+                    val effectiveArchiveName = if (rawName.lowercase().endsWith(detectedArchiveExt)) {
+                        rawName
+                    } else {
+                        "$rawName$detectedArchiveExt"
+                    }
+                    archiveExtractor.extractAndProcess(stagedFile, effectiveArchiveName) { outcome ->
                         if (outcome.errorMessage != null && outcome.candidates.isEmpty()) {
                             results.add(
                                 FontImportItemResult(
@@ -355,21 +233,26 @@ class FontRepository(
                                 )
                             )
                         } else {
-                            outcome.candidates.forEach { candidate ->
-                                val fontBytes = runCatching { candidate.file.readBytes() }.getOrNull()
-                                if (fontBytes == null) {
-                                    results.add(
-                                        FontImportItemResult(
-                                            candidate.relativePath,
-                                            FontImportStatus.INVALID,
-                                            "Unreadable extracted file."
-                                        )
+                            val total = outcome.candidates.size
+                            var lastEmitMs = 0L
+                            outcome.candidates.forEachIndexed { cIdx, candidate ->
+                                val now = System.currentTimeMillis()
+                                if (cIdx == 0 || cIdx == total - 1 || now - lastEmitMs >= 100L) {
+                                    lastEmitMs = now
+                                    _importProgress.value = _importProgress.value.copy(
+                                        currentFile = candidate.relativePath,
+                                        processed = cIdx,
+                                        total = total.coerceAtLeast(1)
                                     )
-                                } else {
-                                    val res = validateAndStoreFont(fontBytes, candidate.file.name, existingHashes)
-                                    if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
-                                    results.add(res)
                                 }
+                                val res = validateAndStoreFontFile(
+                                    sourceFile = candidate.file,
+                                    originalName = candidate.file.name,
+                                    existingHashes = existingHashes,
+                                    moveSourceFile = true
+                                )
+                                if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
+                                results.add(res)
                             }
                             if (outcome.skippedNonFonts > 0) {
                                 results.add(
@@ -382,17 +265,78 @@ class FontRepository(
                             }
                         }
                     }
-                } finally {
-                    runCatching { tempArchive.delete() }
+                } else {
+                    val res = validateAndStoreFontFile(
+                        sourceFile = stagedFile,
+                        originalName = rawName,
+                        existingHashes = existingHashes,
+                        precomputedSha256 = streamed.sha256,
+                        moveSourceFile = true
+                    )
+                    if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
+                    results.add(res)
                 }
-            } else {
-                val res = validateAndStoreFont(bytes, rawName, existingHashes)
-                if (res.fontMetadata != null) existingHashes.add(res.fontMetadata.sha256Hash)
-                results.add(res)
+            } catch (t: Throwable) {
+                results.add(
+                    FontImportItemResult(
+                        rawName,
+                        FontImportStatus.INVALID,
+                        t.localizedMessage ?: "Failed to import $rawName"
+                    )
+                )
+            } finally {
+                if (stagedFile.exists()) {
+                    runCatching { stagedFile.delete() }
+                }
             }
         }
 
         finalizeImportBatch("Unified Import (${uris.size} selected)", results)
+    }
+
+    private data class StreamCopyStats(
+        val totalBytes: Long,
+        val sha256: String,
+        val headerBytes: ByteArray
+    )
+
+    private fun streamUriToFile(uri: Uri, destFile: File): StreamCopyStats? {
+        destFile.parentFile?.mkdirs()
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        val header = ByteArray(512)
+        var headerLen = 0
+        var total = 0L
+
+        val opened = context.contentResolver.openInputStream(uri) ?: return null
+        opened.use { input ->
+            FileOutputStream(destFile).use { out ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    if (headerLen < header.size) {
+                        val copyLen = minOf(n, header.size - headerLen)
+                        System.arraycopy(buf, 0, header, headerLen, copyLen)
+                        headerLen += copyLen
+                    }
+                    md.update(buf, 0, n)
+                    out.write(buf, 0, n)
+                    total += n
+                }
+            }
+        }
+        val digest = md.digest()
+        val hexOut = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            hexOut[i * 2] = HEX_CHARS[v ushr 4]
+            hexOut[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return StreamCopyStats(
+            totalBytes = total,
+            sha256 = String(hexOut),
+            headerBytes = header.copyOf(headerLen)
+        )
     }
 
     private fun detectArchiveExtension(fileName: String, bytes: ByteArray): String? {
@@ -448,38 +392,58 @@ class FontRepository(
         return null
     }
 
-    private fun validateAndStoreFont(
-        bytes: ByteArray,
+    private fun validateAndStoreFontFile(
+        sourceFile: File,
         originalName: String,
-        existingHashes: Set<String>
+        existingHashes: Set<String>,
+        precomputedSha256: String? = null,
+        moveSourceFile: Boolean = false
     ): FontImportItemResult {
-        val inspection = TrueTypeTableParser.inspectBytes(bytes, originalName)
+        importedDir.mkdirs()
+        unwrappedDir.mkdirs()
+
+        val sha = precomputedSha256 ?: runCatching { TrueTypeTableParser.sha256Hex(sourceFile) }.getOrNull()
+        if (sha.isNullOrBlank()) {
+            return FontImportItemResult(originalName, FontImportStatus.INVALID, "Could not read font file.")
+        }
+        if (sha in existingHashes) {
+            return FontImportItemResult(
+                fileName = originalName,
+                status = FontImportStatus.DUPLICATE,
+                message = "Already in Font Library ($originalName)."
+            )
+        }
+
+        val unwrappedCandidate = File(unwrappedDir, "${sha.take(12)}_${UUID.randomUUID().toString().take(6)}.ttf")
+        val inspection = TrueTypeTableParser.inspectFile(
+            file = sourceFile,
+            fallbackName = originalName,
+            unwrappedTargetFile = unwrappedCandidate,
+            precomputedSha256 = sha
+        )
         if (!inspection.isValid) {
+            runCatching { unwrappedCandidate.delete() }
             return FontImportItemResult(
                 fileName = originalName,
                 status = if (inspection.format == FontFormat.WOFF2) FontImportStatus.UNSUPPORTED else FontImportStatus.INVALID,
                 message = inspection.errorReason ?: "Invalid or unsupported font."
             )
         }
-        if (inspection.sha256 in existingHashes) {
-            return FontImportItemResult(
-                fileName = originalName,
-                status = FontImportStatus.DUPLICATE,
-                message = "Already in Font Library (${inspection.displayName})."
-            )
-        }
 
         val id = "imported:${inspection.sha256.take(12)}_${UUID.randomUUID().toString().take(6)}"
         val safeName = originalName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val storedFile = File(importedDir, "${inspection.sha256.take(12)}_$safeName")
-        storedFile.writeBytes(bytes)
+        moveOrCopyStreaming(sourceFile, storedFile, move = moveSourceFile)
 
-        // If WOFF1 was unwrapped into SFNT bytes, store clean unwrapped SFNT for Android native Typeface rendering
-        var renderablePath: String? = storedFile.absolutePath
-        if (inspection.unwrappedSfntBytes != null) {
-            val unwrappedFile = File(unwrappedDir, "${inspection.sha256.take(12)}.ttf")
-            unwrappedFile.writeBytes(inspection.unwrappedSfntBytes)
-            renderablePath = unwrappedFile.absolutePath
+        val renderablePath: String = if (inspection.unwrappedSfntFile != null && inspection.unwrappedSfntFile.exists()) {
+            val finalUnwrapped = File(unwrappedDir, "${inspection.sha256.take(12)}.ttf")
+            if (inspection.unwrappedSfntFile != finalUnwrapped) {
+                moveOrCopyStreaming(inspection.unwrappedSfntFile, finalUnwrapped, move = true)
+            }
+            finalUnwrapped.absolutePath
+        } else {
+            runCatching { unwrappedCandidate.delete() }
+            storedFile.absolutePath
         }
 
         val summary = buildString {
@@ -503,7 +467,7 @@ class FontRepository(
             hasEmojiCoverage = inspection.hasEmojiCoverage,
             bitmapStrikePpem = inspection.bitmapStrikePpem,
             sha256Hash = inspection.sha256,
-            fileSizeBytes = bytes.size.toLong(),
+            fileSizeBytes = storedFile.length(),
             storagePath = storedFile.absolutePath,
             renderablePath = renderablePath,
             isDefaultMandatory = false,
@@ -517,6 +481,27 @@ class FontRepository(
             message = "Imported ${meta.displayName} (${meta.classification.badgeName})",
             fontMetadata = meta
         )
+    }
+
+    private fun moveOrCopyStreaming(src: File, dst: File, move: Boolean) {
+        dst.parentFile?.mkdirs()
+        if (dst.exists()) dst.delete()
+        if (move && src.renameTo(dst)) {
+            return
+        }
+        val buf = ByteArray(64 * 1024)
+        FileInputStream(src).use { input ->
+            FileOutputStream(dst).use { out ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+        }
+        if (move) {
+            runCatching { src.delete() }
+        }
     }
 
     private fun finalizeImportBatch(sourceLabel: String, results: List<FontImportItemResult>) {
@@ -575,9 +560,7 @@ class FontRepository(
         _fonts.value = remaining
         saveImportedRegistry(remaining.filter { it.source == FontSource.IMPORTED })
         if (_selectedFontId.value == fontId) {
-            _selectedFontId.value = remaining.firstOrNull { it.isDefaultMandatory }?.id
-                ?: remaining.firstOrNull()?.id
-                ?: "bundled:Roboto.ttf"
+            _selectedFontId.value = SYSTEM_DEFAULT_FONT_ID
         }
         true
     }
@@ -592,19 +575,6 @@ class FontRepository(
     private fun saveImportedRegistry(imported: List<FontMetadata>) {
         runCatching {
             registryFile.writeText(json.encodeToString(kotlinx.serialization.builtins.ListSerializer(FontMetadata.serializer()), imported))
-        }
-    }
-
-    private fun loadBundledRegistryCache(): List<FontMetadata> {
-        if (!bundledRegistryFile.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<List<FontMetadata>>(bundledRegistryFile.readText())
-        }.getOrElse { emptyList() }
-    }
-
-    private fun saveBundledRegistryCache(bundled: List<FontMetadata>) {
-        runCatching {
-            bundledRegistryFile.writeText(json.encodeToString(kotlinx.serialization.builtins.ListSerializer(FontMetadata.serializer()), bundled))
         }
     }
 

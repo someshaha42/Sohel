@@ -12,6 +12,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
@@ -383,9 +384,35 @@ class EraserAndRegressionFixesTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun ios264EmojiFontBundledListedAndDefaultSelectedInApplicationTab() {
+    fun systemFontsAndEmojiAreDefaultAndUserCanImportCustomEmojiFont() {
         val vm = StudioViewModel(context as android.app.Application)
         vm.createNewProject()
+
+        // By default, zero bundled fonts exist and emoji uses native Android system
+        assertTrue("No bundled fonts should exist", vm.fonts.value.isEmpty())
+        assertEquals(EmojiSourceMode.SYSTEM, vm.document.value.emojiSourceMode)
+        assertEquals(null, vm.document.value.appEmojiFontId)
+        assertEquals(FontRepository.SYSTEM_DEFAULT_FONT_ID, vm.selectedFontId.value)
+
+        // Import a user custom emoji font + display font from storage
+        val colrTtf = java.io.File(context.cacheDir, "CustomEmoji_${System.nanoTime()}.ttf").apply {
+            writeBytes(buildMinimalTtfBytes(listOf("head", "maxp", "COLR", "CPAL", "cmap")))
+        }
+        val displayTtf = java.io.File(context.cacheDir, "CustomDisplay_${System.nanoTime()}.ttf").apply {
+            writeBytes(buildMinimalTtfBytes(listOf("head", "maxp", "glyf", "cmap")))
+        }
+        kotlinx.coroutines.runBlocking {
+            vm.fontRepository.importFontUris(
+                listOf(android.net.Uri.fromFile(colrTtf), android.net.Uri.fromFile(displayTtf))
+            )
+            vm.fontRepository.clearImportProgressMessage()
+        }
+
+        val importedEmoji = vm.fonts.value.firstOrNull { it.fileName == colrTtf.name }
+        val importedDisplay = vm.fonts.value.firstOrNull { it.fileName == displayTtf.name }
+        assertNotNull(importedEmoji)
+        assertNotNull(importedDisplay)
+        assertTrue(importedEmoji!!.isEmojiCapableFont())
 
         composeRule.setContent {
             PixelForgeTheme {
@@ -397,37 +424,55 @@ class EraserAndRegressionFixesTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5000) {
-            vm.fonts.value.any { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }
-        }
         composeRule.waitForIdle()
 
-        val iosFont = vm.fonts.value.firstOrNull { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }
-        assertNotNull("NotoColorEmoji.ttf must appear in Font list", iosFont)
-        assertTrue("NotoColorEmoji must be detected as emoji capable", iosFont!!.isEmojiCapableFont())
-        assertEquals(FontRepository.DEFAULT_APP_EMOJI_DISPLAY_NAME, iosFont.displayName)
-        assertEquals(EmojiSourceMode.APPLICATION, vm.document.value.emojiSourceMode)
-        assertEquals(FontRepository.DEFAULT_APP_EMOJI_FONT_ID, vm.document.value.appEmojiFontId)
-
-        // Add text layer and switch normal text font freely -> Emoji Application iOS 26.4 selection stays active
         composeRule.runOnUiThread {
             vm.addTextLayer("Hello 😀 World")
-            vm.applyFontGloballyAndToSelection("bundled:Lobster.ttf")
+            vm.applyFontGloballyAndToSelection(importedDisplay!!.id)
+            vm.setAppEmojiFont(importedEmoji.id)
             vm.openToolDrawer(ToolDrawerTab.FONT)
         }
         composeRule.waitForIdle()
 
         val textLayer = vm.document.value.layers.first() as TextLayer
-        assertEquals("bundled:Lobster.ttf", textLayer.fontId)
+        assertEquals(importedDisplay!!.id, textLayer.fontId)
         assertEquals(EmojiSourceMode.APPLICATION, vm.document.value.emojiSourceMode)
-        assertEquals(FontRepository.DEFAULT_APP_EMOJI_FONT_ID, vm.document.value.appEmojiFontId)
+        assertEquals(importedEmoji.id, vm.document.value.appEmojiFontId)
 
-        // Check Emoji tab shows Application selected and iOS 26.4 EMOJIS listed in Fonts & Emoji Application
-        assertTrue(vm.fontsRecentToOld.value.any { it.fileName == FontRepository.DEFAULT_APP_EMOJI_FILE_NAME })
+        assertTrue(vm.fontsRecentToOld.value.any { it.fileName == importedEmoji.fileName })
         composeRule.onNodeWithTag("font_header_emoji_tab").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("emoji_mode_application").assertIsDisplayed()
-        composeRule.onNodeWithTag("emoji_app_font_${FontRepository.DEFAULT_APP_EMOJI_FILE_NAME}").assertIsDisplayed()
+        composeRule.onNodeWithTag("emoji_app_font_${importedEmoji.fileName}").performScrollTo().assertIsDisplayed()
+
+        colrTtf.delete()
+        displayTtf.delete()
+    }
+
+    private fun buildMinimalTtfBytes(tags: List<String>): ByteArray {
+        val numTables = tags.size
+        val headerSize = 12 + numTables * 16
+        val buf = java.nio.ByteBuffer.allocate(headerSize + numTables * 16).order(java.nio.ByteOrder.BIG_ENDIAN)
+        buf.putInt(0x00010000)
+        buf.putShort(numTables.toShort())
+        buf.putShort(16)
+        buf.putShort(0)
+        buf.putShort(0)
+        var offset = headerSize
+        for (tag in tags) {
+            buf.put(tag.padEnd(4, ' ').substring(0, 4).toByteArray(Charsets.US_ASCII))
+            buf.putInt(0)
+            buf.putInt(offset)
+            buf.putInt(16)
+            offset += 16
+        }
+        val maxpIdx = tags.indexOf("maxp")
+        if (maxpIdx >= 0) {
+            val maxpOff = headerSize + maxpIdx * 16
+            buf.putInt(maxpOff, 0x00010000)
+            buf.putShort(maxpOff + 4, 24)
+        }
+        return buf.array()
     }
 
     @Test

@@ -7,32 +7,27 @@ import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.roundToInt
 
 /**
- * Dynamic ONNX inspector, preprocessor, YOLOv8/object detector runner, smart model router,
- * and multi-vendor segmentation matte extractor.
+ * Streaming ONNX metadata inspector, tensor preprocessor, and segmentation matte extractor.
+ * Designed to inspect and run user-imported background removal ONNX models from a few MB up to 5 GB+
+ * without double-loading weights during import or running object-detection submodels.
  */
 object DynamicOnnxEngine {
 
-    private val COCO_LABELS = arrayOf(
-        "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
-        "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
-        "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack",
-        "umbrella", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball",
-        "kite", "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket",
-        "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
-        "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair",
-        "couch", "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse",
-        "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator",
-        "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush"
-    )
+    private const val MAX_METADATA_MSG_BYTES = 1024 * 1024 // 1 MB safety bound for ValueInfoProto/metadata_props
+    private const val MAX_OUTPUT_TENSOR_ELEMENTS = 64_000_000L
 
     private data class InputLayoutSpec(
         val inputName: String,
@@ -43,37 +38,36 @@ object DynamicOnnxEngine {
         val fixedHeight: Int
     )
 
-    fun inspectModelFile(env: OrtEnvironment, file: File, existingId: String? = null): OnnxModelMetadata {
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(1)
-        }
-        val session = try {
-            env.createSession(file.absolutePath, opts)
-        } finally {
-            opts.close()
-        }
-        return session.use { inspectSession(it, file, existingId) }
-    }
+    private data class ParsedOnnxProtoHeader(
+        val sawGraphOrHeader: Boolean,
+        val primaryInput: InputLayoutSpec?,
+        val metadataProps: Map<String, String>
+    )
 
-    fun inspectSession(session: OrtSession, file: File, existingId: String? = null): OnnxModelMetadata {
+    /**
+     * Inspects any ONNX file (including 1 GB - 5 GB+ models) using O(1) memory streaming protobuf parsing.
+     * Never opens an OrtSession or loads tensor weight blobs into RAM during import.
+     */
+    fun inspectModelFileLightweight(
+        file: File,
+        existingId: String? = null,
+        externalDataSizeBytes: Long = computeExternalDataSizeBytes(file)
+    ): OnnxModelMetadata {
         val fileName = file.name
         val lower = fileName.lowercase()
-        val inputSpec = resolvePrimaryImageInput(session)
-        val outputShape = (session.outputInfo.values.firstOrNull()?.info as? TensorInfo)?.shape
-        val role = inferModelRole(lower, inputSpec, outputShape, session)
-        val targetCategory = inferTargetCategory(lower, role, session)
-        val normalization = inferNormalization(lower, role, session)
-        val specSummary = buildSpecSummary(inputSpec, role)
+        val parsed = runCatching { inspectOnnxProtobufStream(file) }.getOrNull()
+        val inputSpec = parsed?.primaryInput ?: inferFallbackInputSpec(lower)
+        val metaProps = parsed?.metadataProps.orEmpty()
+        val normalization = inferNormalization(lower, metaProps)
+        val specSummary = buildSpecSummary(inputSpec)
 
         return OnnxModelMetadata(
             id = existingId ?: "imported:$fileName",
             displayName = fileName,
             fileName = fileName,
             filePath = file.absolutePath,
-            isBuiltIn = false,
             fileSizeBytes = file.length(),
-            role = role,
-            targetCategory = targetCategory,
+            externalDataSizeBytes = externalDataSizeBytes,
             inputSpecSummary = specSummary,
             inputWidth = inputSpec.fixedWidth,
             inputHeight = inputSpec.fixedHeight,
@@ -85,18 +79,347 @@ object DynamicOnnxEngine {
         )
     }
 
-    private fun resolvePrimaryImageInput(session: OrtSession): InputLayoutSpec {
-        val entries = session.inputInfo.entries
-        val primaryEntry = entries.firstOrNull { (_, nodeInfo) ->
-            val tInfo = nodeInfo.info as? TensorInfo
-            tInfo != null && tInfo.shape.size == 4
-        } ?: entries.firstOrNull()
+    fun computeExternalDataSizeBytes(onnxFile: File): Long {
+        val parent = onnxFile.parentFile ?: return 0L
+        val files = parent.listFiles() ?: return 0L
+        val onnxName = onnxFile.name
+        val baseName = onnxFile.nameWithoutExtension
+        val isIsolatedFolder = parent.name != "onnx_models"
+        var total = 0L
+        for (f in files) {
+            if (!f.isFile || f.absolutePath == onnxFile.absolutePath) continue
+            val fn = f.name
+            val fl = fn.lowercase()
+            if (fl == "registry.json" || fl.endsWith(".tmp") || fl.endsWith(".onnx")) continue
+            val matchesCompanion = isIsolatedFolder ||
+                fn.startsWith("$onnxName.") ||
+                fn.startsWith("${onnxName}_") ||
+                fn.startsWith("$baseName.") ||
+                fn.startsWith("${baseName}_") ||
+                fl.endsWith(".onnx.data") ||
+                fl.endsWith(".onnx_data") ||
+                fl.endsWith(".data")
+            if (matchesCompanion) {
+                total += f.length().coerceAtLeast(0L)
+            }
+        }
+        return total
+    }
 
-        val name = primaryEntry?.key ?: session.inputNames.firstOrNull() ?: "input"
-        val tensorInfo = primaryEntry?.value?.info as? TensorInfo
-        val shape = tensorInfo?.shape ?: longArrayOf(1L, 3L, -1L, -1L)
-        val javaType = tensorInfo?.type ?: OnnxJavaType.FLOAT
+    private fun inferFallbackInputSpec(lowerFileName: String): InputLayoutSpec {
+        val dim = when {
+            lowerFileName.contains("birefnet") ||
+                lowerFileName.contains("rmbg-2") ||
+                lowerFileName.contains("rmbg2") ||
+                lowerFileName.contains("rmbg_2") ||
+                lowerFileName.contains("isnet") -> 1024
+            lowerFileName.contains("u2net") || lowerFileName.contains("silueta") -> 320
+            else -> 0
+        }
+        return InputLayoutSpec(
+            inputName = "input",
+            shape = if (dim > 0) longArrayOf(1L, 3L, dim.toLong(), dim.toLong()) else longArrayOf(1L, 3L, -1L, -1L),
+            javaType = if (lowerFileName.contains("fp16") || lowerFileName.contains("f16")) OnnxJavaType.FLOAT16 else OnnxJavaType.FLOAT,
+            isNhwc = false,
+            fixedWidth = dim,
+            fixedHeight = dim
+        )
+    }
 
+    private fun inspectOnnxProtobufStream(file: File): ParsedOnnxProtoHeader? {
+        if (!file.exists() || file.length() <= 16L) return null
+        BufferedInputStream(FileInputStream(file), 64 * 1024).use { raw ->
+            val inputs = mutableListOf<InputLayoutSpec>()
+            val metadataProps = LinkedHashMap<String, String>()
+            var sawHeader = false
+
+            while (true) {
+                val tag = readVarint64OrNull(raw) ?: break
+                if (tag <= 0L) return null
+                val fieldNumber = (tag ushr 3).toInt()
+                val wireType = (tag and 0x07L).toInt()
+                if (fieldNumber <= 0 || wireType > 5) return null
+
+                when {
+                    fieldNumber == 1 && wireType == 0 -> { // ir_version
+                        readVarint64OrNull(raw) ?: return null
+                        sawHeader = true
+                    }
+                    fieldNumber in 2..4 && wireType == 2 -> { // producer_name / version / domain
+                        val len = readVarint64OrNull(raw) ?: return null
+                        if (len < 0L) return null
+                        skipFully(raw, len)
+                        sawHeader = true
+                    }
+                    fieldNumber == 7 && wireType == 2 -> { // graph (GraphProto)
+                        val graphLen = readVarint64OrNull(raw) ?: return null
+                        if (graphLen <= 0L) return null
+                        sawHeader = true
+                        parseGraphProtoStream(LimitedInputStream(raw, graphLen), inputs)
+                    }
+                    fieldNumber == 14 && wireType == 2 -> { // metadata_props
+                        val len = readVarint64OrNull(raw) ?: return null
+                        if (len in 1..MAX_METADATA_MSG_BYTES) {
+                            val bytes = readExactBytes(raw, len.toInt())
+                            parseStringStringEntry(bytes)?.let { (k, v) -> metadataProps[k] = v }
+                        } else if (len > 0L) {
+                            skipFully(raw, len)
+                        }
+                    }
+                    else -> {
+                        if (!skipField(raw, wireType)) return null
+                    }
+                }
+            }
+
+            if (!sawHeader && inputs.isEmpty()) return null
+            val primaryInput = inputs.firstOrNull { it.shape.size == 4 } ?: inputs.firstOrNull()
+            return ParsedOnnxProtoHeader(
+                sawGraphOrHeader = sawHeader,
+                primaryInput = primaryInput,
+                metadataProps = metadataProps
+            )
+        }
+    }
+
+    private fun parseGraphProtoStream(graphStream: LimitedInputStream, outInputs: MutableList<InputLayoutSpec>) {
+        while (graphStream.remaining > 0L) {
+            val tag = readVarint64OrNull(graphStream) ?: break
+            if (tag <= 0L) break
+            val fieldNumber = (tag ushr 3).toInt()
+            val wireType = (tag and 0x07L).toInt()
+            if (fieldNumber <= 0 || wireType > 5) break
+
+            when {
+                fieldNumber == 11 && wireType == 2 -> { // GraphProto.input (ValueInfoProto)
+                    val len = readVarint64OrNull(graphStream) ?: break
+                    if (len in 1..MAX_METADATA_MSG_BYTES) {
+                        val bytes = readExactBytes(graphStream, len.toInt())
+                        parseValueInfoProto(bytes)?.let { outInputs.add(it) }
+                    } else if (len > 0L) {
+                        skipFully(graphStream, len)
+                    }
+                }
+                else -> {
+                    // Skips node (1), initializer (5) weight blobs, value_info (13), etc. with zero large allocations
+                    if (!skipField(graphStream, wireType)) break
+                }
+            }
+        }
+        if (graphStream.remaining > 0L) {
+            skipFully(graphStream, graphStream.remaining)
+        }
+    }
+
+    private fun parseValueInfoProto(bytes: ByteArray): InputLayoutSpec? {
+        val bis = ByteArrayInputStream(bytes)
+        var name = "input"
+        var parsedShape = longArrayOf(1L, 3L, -1L, -1L)
+        var elemType = 1 // ONNX FLOAT
+
+        while (true) {
+            val tag = readVarint64OrNull(bis) ?: break
+            val field = (tag ushr 3).toInt()
+            val wire = (tag and 0x07L).toInt()
+            when {
+                field == 1 && wire == 2 -> {
+                    val len = (readVarint64OrNull(bis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                    name = String(readExactBytes(bis, len), Charsets.UTF_8)
+                }
+                field == 2 && wire == 2 -> { // TypeProto
+                    val len = (readVarint64OrNull(bis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                    val typeBytes = readExactBytes(bis, len)
+                    val (t, shape) = parseTypeProto(typeBytes)
+                    elemType = t
+                    if (shape.isNotEmpty()) parsedShape = shape
+                }
+                else -> if (!skipField(bis, wire)) break
+            }
+        }
+
+        val javaType = when (elemType) {
+            2 -> OnnxJavaType.UINT8
+            10 -> OnnxJavaType.FLOAT16
+            else -> OnnxJavaType.FLOAT
+        }
+        return buildInputLayoutSpec(name, parsedShape, javaType)
+    }
+
+    private fun parseTypeProto(bytes: ByteArray): Pair<Int, LongArray> {
+        val bis = ByteArrayInputStream(bytes)
+        var elemType = 1
+        var shape = LongArray(0)
+        while (true) {
+            val tag = readVarint64OrNull(bis) ?: break
+            val field = (tag ushr 3).toInt()
+            val wire = (tag and 0x07L).toInt()
+            if (field == 1 && wire == 2) { // tensor_type (TypeProto.Tensor)
+                val len = (readVarint64OrNull(bis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                val tensorBytes = readExactBytes(bis, len)
+                val tBis = ByteArrayInputStream(tensorBytes)
+                while (true) {
+                    val tTag = readVarint64OrNull(tBis) ?: break
+                    val tField = (tTag ushr 3).toInt()
+                    val tWire = (tTag and 0x07L).toInt()
+                    when {
+                        tField == 1 && tWire == 0 -> {
+                            elemType = (readVarint64OrNull(tBis) ?: 1L).toInt()
+                        }
+                        tField == 2 && tWire == 2 -> {
+                            val sLen = (readVarint64OrNull(tBis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                            shape = parseTensorShapeProto(readExactBytes(tBis, sLen))
+                        }
+                        else -> if (!skipField(tBis, tWire)) break
+                    }
+                }
+            } else {
+                if (!skipField(bis, wire)) break
+            }
+        }
+        return elemType to shape
+    }
+
+    private fun parseTensorShapeProto(bytes: ByteArray): LongArray {
+        val bis = ByteArrayInputStream(bytes)
+        val dims = ArrayList<Long>(4)
+        while (true) {
+            val tag = readVarint64OrNull(bis) ?: break
+            val field = (tag ushr 3).toInt()
+            val wire = (tag and 0x07L).toInt()
+            if (field == 1 && wire == 2) {
+                val len = (readVarint64OrNull(bis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                val dimBis = ByteArrayInputStream(readExactBytes(bis, len))
+                var dimVal = -1L
+                while (true) {
+                    val dTag = readVarint64OrNull(dimBis) ?: break
+                    val dField = (dTag ushr 3).toInt()
+                    val dWire = (dTag and 0x07L).toInt()
+                    if (dField == 1 && dWire == 0) {
+                        dimVal = readVarint64OrNull(dimBis) ?: -1L
+                    } else {
+                        if (!skipField(dimBis, dWire)) break
+                    }
+                }
+                dims.add(dimVal)
+            } else {
+                if (!skipField(bis, wire)) break
+            }
+        }
+        return dims.toLongArray()
+    }
+
+    private fun parseStringStringEntry(bytes: ByteArray): Pair<String, String>? {
+        val bis = ByteArrayInputStream(bytes)
+        var k: String? = null
+        var v = ""
+        while (true) {
+            val tag = readVarint64OrNull(bis) ?: break
+            val field = (tag ushr 3).toInt()
+            val wire = (tag and 0x07L).toInt()
+            when {
+                field == 1 && wire == 2 -> {
+                    val len = (readVarint64OrNull(bis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                    k = String(readExactBytes(bis, len), Charsets.UTF_8)
+                }
+                field == 2 && wire == 2 -> {
+                    val len = (readVarint64OrNull(bis) ?: break).toInt().coerceIn(0, MAX_METADATA_MSG_BYTES)
+                    v = String(readExactBytes(bis, len), Charsets.UTF_8)
+                }
+                else -> if (!skipField(bis, wire)) break
+            }
+        }
+        return k?.let { it to v }
+    }
+
+    private fun readVarint64OrNull(input: InputStream): Long? {
+        var shift = 0
+        var result = 0L
+        while (shift < 64) {
+            val b = input.read()
+            if (b == -1) {
+                return if (shift == 0) null else throw EOFException("Truncated varint")
+            }
+            result = result or ((b and 0x7F).toLong() shl shift)
+            if ((b and 0x80) == 0) return result
+            shift += 7
+        }
+        return null
+    }
+
+    private fun readExactBytes(input: InputStream, count: Int): ByteArray {
+        val buf = ByteArray(count)
+        var offset = 0
+        while (offset < count) {
+            val r = input.read(buf, offset, count - offset)
+            if (r <= 0) break
+            offset += r
+        }
+        return if (offset == count) buf else buf.copyOf(offset)
+    }
+
+    private fun skipField(input: InputStream, wireType: Int): Boolean {
+        return when (wireType) {
+            0 -> readVarint64OrNull(input) != null
+            1 -> { skipFully(input, 8L); true }
+            2 -> {
+                val len = readVarint64OrNull(input) ?: return false
+                if (len < 0L) return false
+                skipFully(input, len)
+                true
+            }
+            5 -> { skipFully(input, 4L); true }
+            else -> false
+        }
+    }
+
+    private fun skipFully(input: InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val scratch = ByteArray(8192)
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+                continue
+            }
+            val r = input.read(scratch, 0, minOf(remaining, scratch.size.toLong()).toInt())
+            if (r <= 0) break
+            remaining -= r
+        }
+    }
+
+    private class LimitedInputStream(
+        private val delegate: InputStream,
+        var remaining: Long
+    ) : InputStream() {
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val b = delegate.read()
+            if (b != -1) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0L) return -1
+            val toRead = minOf(len.toLong(), remaining).toInt()
+            val r = delegate.read(b, off, toRead)
+            if (r > 0) remaining -= r
+            return r
+        }
+
+        override fun skip(n: Long): Long {
+            val toSkip = minOf(n, remaining)
+            if (toSkip <= 0L) return 0L
+            val s = delegate.skip(toSkip)
+            if (s > 0L) remaining -= s
+            return s
+        }
+    }
+
+    private fun buildInputLayoutSpec(
+        name: String,
+        shape: LongArray,
+        javaType: OnnxJavaType
+    ): InputLayoutSpec {
         var isNhwc = false
         var fixedH = 0
         var fixedW = 0
@@ -123,102 +446,36 @@ object DynamicOnnxEngine {
         )
     }
 
-    private fun inferModelRole(
-        lowerFileName: String,
-        inputSpec: InputLayoutSpec,
-        outputShape: LongArray?,
-        session: OrtSession
-    ): BgModelRole {
-        if (lowerFileName.contains("yolo") ||
-            lowerFileName.contains("detect") ||
-            lowerFileName.contains("rtdetr") ||
-            lowerFileName.contains("ssd")
-        ) {
-            return BgModelRole.DETECTOR
-        }
-        val metaNames = session.metadata.customMetadata?.keys?.joinToString(" ")?.lowercase().orEmpty()
-        if ("names" in metaNames && ("stride" in metaNames || "task" in metaNames)) {
-            val taskVal = session.metadata.customMetadata?.get("task")?.lowercase().orEmpty()
-            if (taskVal == "detect" || taskVal.isEmpty()) {
-                return BgModelRole.DETECTOR
-            }
-        }
-        if (outputShape != null) {
-            // Typical YOLOv8 detection output: [1, 84, 8400] or [1, 8400, 84] or [1, N, 6]
-            if (outputShape.size == 3) {
-                val d1 = outputShape[1]
-                val d2 = outputShape[2]
-                val looksLikeYolo = (d1 in 5L..256L && d2 >= 500L) ||
-                    (d2 in 5L..256L && d1 >= 500L) ||
-                    (d2 == 6L && d1 > 0L)
-                if (looksLikeYolo && session.outputInfo.size == 1 && inputSpec.fixedWidth == 640 && inputSpec.fixedHeight == 640) {
-                    return BgModelRole.DETECTOR
-                }
-            }
-        }
-        return BgModelRole.SEGMENTATION
-    }
+    private fun resolvePrimaryImageInput(session: OrtSession): InputLayoutSpec {
+        val entries = session.inputInfo.entries
+        val primaryEntry = entries.firstOrNull { (_, nodeInfo) ->
+            val tInfo = nodeInfo.info as? TensorInfo
+            tInfo != null && tInfo.shape.size == 4
+        } ?: entries.firstOrNull()
 
-    private fun inferTargetCategory(
-        lowerFileName: String,
-        role: BgModelRole,
-        session: OrtSession
-    ): DetectedSubjectCategory {
-        if (role == BgModelRole.DETECTOR) return DetectedSubjectCategory.GENERAL
-        return when {
-            lowerFileName.contains("anime") ||
-                lowerFileName.contains("cartoon") ||
-                lowerFileName.contains("manga") ||
-                lowerFileName.contains("waifu") ||
-                lowerFileName.contains("comic") -> DetectedSubjectCategory.ANIME
-            lowerFileName.contains("human") ||
-                lowerFileName.contains("portrait") ||
-                lowerFileName.contains("person") ||
-                lowerFileName.contains("selfie") ||
-                lowerFileName.contains("modnet") ||
-                lowerFileName.contains("rvm") -> DetectedSubjectCategory.HUMAN
-            lowerFileName.contains("product") ||
-                lowerFileName.contains("object") ||
-                lowerFileName.contains("birefnet") ||
-                lowerFileName.contains("rmbg") -> DetectedSubjectCategory.PRODUCT_OBJECT
-            else -> {
-                val meta = session.metadata.customMetadata?.values?.joinToString(" ")?.lowercase().orEmpty()
-                when {
-                    meta.contains("anime") -> DetectedSubjectCategory.ANIME
-                    meta.contains("human") || meta.contains("portrait") -> DetectedSubjectCategory.HUMAN
-                    else -> DetectedSubjectCategory.GENERAL
-                }
-            }
-        }
+        val name = primaryEntry?.key ?: session.inputNames.firstOrNull() ?: "input"
+        val tensorInfo = primaryEntry?.value?.info as? TensorInfo
+        val shape = tensorInfo?.shape ?: longArrayOf(1L, 3L, -1L, -1L)
+        val javaType = tensorInfo?.type ?: OnnxJavaType.FLOAT
+        return buildInputLayoutSpec(name, shape, javaType)
     }
 
     fun inferEffectiveNormalization(model: OnnxModelMetadata, customMeta: Map<String, String>? = null): OnnxNormalizationMode {
         if (model.normalization != OnnxNormalizationMode.AUTO) {
             return model.normalization
         }
-        return inferNormalization(model.fileName.lowercase(), model.role, customMeta)
+        return inferNormalization(model.fileName.lowercase(), customMeta)
     }
 
     private fun inferNormalization(
         lowerFileName: String,
-        role: BgModelRole,
-        session: OrtSession
-    ): OnnxNormalizationMode {
-        return inferNormalization(lowerFileName, role, session.metadata.customMetadata)
-    }
-
-    private fun inferNormalization(
-        lowerFileName: String,
-        role: BgModelRole,
         customMeta: Map<String, String>?
     ): OnnxNormalizationMode {
-        if (role == BgModelRole.DETECTOR) return OnnxNormalizationMode.ZERO_TO_ONE
         val metaCombined = customMeta?.entries?.joinToString(" ") { "${it.key}=${it.value}" }?.lowercase().orEmpty()
         if (metaCombined.contains("0.485") && metaCombined.contains("0.229")) {
             return OnnxNormalizationMode.IMAGENET
         }
         return when {
-            lowerFileName.contains("modnet") -> OnnxNormalizationMode.MINUS_ONE_TO_ONE
             lowerFileName.contains("rmbg-1") || lowerFileName.contains("rmbg1") || lowerFileName.contains("rmbg_1") ->
                 OnnxNormalizationMode.HALF_CENTERED
             lowerFileName.contains("isnet") || lowerFileName.contains("dis") ->
@@ -234,7 +491,7 @@ object DynamicOnnxEngine {
         }
     }
 
-    private fun buildSpecSummary(inputSpec: InputLayoutSpec, role: BgModelRole): String {
+    private fun buildSpecSummary(inputSpec: InputLayoutSpec): String {
         val dimStr = if (inputSpec.fixedWidth > 0 && inputSpec.fixedHeight > 0) {
             "${inputSpec.fixedWidth}×${inputSpec.fixedHeight}"
         } else {
@@ -246,8 +503,7 @@ object DynamicOnnxEngine {
             OnnxJavaType.UINT8 -> "U8"
             else -> ""
         }
-        val roleSuffix = if (role == BgModelRole.DETECTOR) "Detector" else layout
-        return listOf(dimStr, roleSuffix, dtype).filter { it.isNotEmpty() }.joinToString(" ")
+        return listOf(dimStr, layout, dtype).filter { it.isNotEmpty() }.joinToString(" ")
     }
 
     fun resolveTargetDimensions(
@@ -265,592 +521,15 @@ object DynamicOnnxEngine {
         }
         val lower = model.fileName.lowercase()
         return when {
-            model.role == BgModelRole.DETECTOR -> 640 to 640
             lower.contains("birefnet") || lower.contains("rmbg-2") || lower.contains("rmbg2") -> 1024 to 1024
             lower.contains("isnet") || lower.contains("rmbg") -> 1024 to 1024
             lower.contains("u2net") || lower.contains("silueta") -> 320 to 320
-            else -> MatteCompositor.computeModNetDimensions(sourceW, sourceH, maxEdge = 512)
+            else -> MatteCompositor.computeAlignedDimensions(sourceW, sourceH, maxEdge = 512)
         }
     }
 
     /**
-     * Runs an ONNX object detection model (e.g. YOLOv8n) or falls back to smart visual subject analysis
-     * so Smart Routing can automatically choose the best segmentation model.
-     */
-    fun detectSubject(
-        sourceBitmap: Bitmap,
-        env: OrtEnvironment?,
-        detectorSession: OrtSession?,
-        detectorModel: OnnxModelMetadata?
-    ): SubjectDetectionResult {
-        if (env != null && detectorSession != null && detectorModel != null) {
-            val onnxRes = runCatching {
-                runOnnxDetector(sourceBitmap, env, detectorSession, detectorModel)
-            }.getOrNull()
-            if (onnxRes != null) {
-                return onnxRes
-            }
-        }
-        return detectSubjectHeuristic(sourceBitmap)
-    }
-
-    private data class LetterboxResult(
-        val bitmap: Bitmap,
-        val targetW: Int,
-        val targetH: Int,
-        val scale: Float,
-        val padLeft: Int,
-        val padTop: Int,
-        val srcW: Int,
-        val srcH: Int
-    )
-
-    private fun runOnnxDetector(
-        sourceBitmap: Bitmap,
-        env: OrtEnvironment,
-        session: OrtSession,
-        model: OnnxModelMetadata
-    ): SubjectDetectionResult? {
-        val inputSpec = resolvePrimaryImageInput(session)
-        val (targetW, targetH) = resolveTargetDimensions(
-            sourceBitmap.width,
-            sourceBitmap.height,
-            model,
-            inputSpec.fixedWidth,
-            inputSpec.fixedHeight
-        )
-        val customLabels = parseMetadataClassNames(session.metadata.customMetadata?.get("names"))
-        val labels = customLabels ?: COCO_LABELS
-
-        val normMode = inferEffectiveNormalization(model, session.metadata.customMetadata)
-        val lb = createLetterboxResult(sourceBitmap, targetW, targetH)
-        val tensorMap = try {
-            buildInputTensors(lb.bitmap, env, session, inputSpec, targetW, targetH, normMode)
-        } finally {
-            if (lb.bitmap !== sourceBitmap && !lb.bitmap.isRecycled) {
-                lb.bitmap.recycle()
-            }
-        }
-        try {
-            session.run(tensorMap).use { outputs ->
-                val outTensor = outputs.firstOrNull()?.value as? OnnxTensor ?: return null
-                val outInfo = outTensor.info
-                val shape = outInfo.shape
-                val floats = readTensorAsFloats(outTensor, outInfo)
-                val detections = parseYoloDetections(
-                    floats = floats,
-                    shape = shape,
-                    labels = labels,
-                    srcW = lb.srcW,
-                    srcH = lb.srcH,
-                    targetW = lb.targetW,
-                    targetH = lb.targetH,
-                    scale = lb.scale,
-                    padLeft = lb.padLeft,
-                    padTop = lb.padTop,
-                    isFlatArtwork = looksLikeFlatIllustration(sourceBitmap)
-                )
-                if (detections.isEmpty()) return null
-
-                // Pick most prominent foreground detection balancing confidence and area
-                val primary = detections.maxByOrNull { det ->
-                    det.confidence * (0.65f + 0.35f * (det.box.area / 0.55f).coerceIn(0f, 1f))
-                } ?: detections.first()
-
-                val minClusterConf = (primary.confidence * 0.55f).coerceAtLeast(0.28f)
-                val cluster = detections.filter { it.confidence >= minClusterConf }
-                val unionBox = if (cluster.isNotEmpty()) {
-                    NormalizedRect(
-                        left = cluster.minOf { it.box.left },
-                        top = cluster.minOf { it.box.top },
-                        right = cluster.maxOf { it.box.right },
-                        bottom = cluster.maxOf { it.box.bottom }
-                    )
-                } else primary.box
-
-                return SubjectDetectionResult(
-                    category = primary.category,
-                    label = primary.label.replaceFirstChar { it.uppercase() },
-                    confidence = primary.confidence,
-                    detectorName = "Auto Detector",
-                    primaryBox = primary.box,
-                    unionBox = unionBox,
-                    boxes = detections
-                )
-            }
-        } finally {
-            tensorMap.values.forEach { runCatching { it.close() } }
-        }
-    }
-
-    private fun createLetterboxResult(source: Bitmap, targetW: Int, targetH: Int): LetterboxResult {
-        val sw = source.width.coerceAtLeast(1)
-        val sh = source.height.coerceAtLeast(1)
-        if (sw == targetW && sh == targetH) {
-            return LetterboxResult(source, targetW, targetH, 1f, 0, 0, sw, sh)
-        }
-        val scale = minOf(targetW.toFloat() / sw, targetH.toFloat() / sh)
-        val drawW = (sw * scale).roundToInt().coerceIn(1, targetW)
-        val drawH = (sh * scale).roundToInt().coerceIn(1, targetH)
-        val left = (targetW - drawW) / 2
-        val top = (targetH - drawH) / 2
-        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(out)
-        canvas.drawColor(Color.rgb(114, 114, 114))
-        val scaled = Bitmap.createScaledBitmap(source, drawW, drawH, true)
-        try {
-            canvas.drawBitmap(scaled, left.toFloat(), top.toFloat(), null)
-        } finally {
-            if (scaled !== source && !scaled.isRecycled) scaled.recycle()
-        }
-        return LetterboxResult(out, targetW, targetH, scale, left, top, sw, sh)
-    }
-
-    fun parseYoloDetections(
-        floats: FloatArray,
-        shape: LongArray,
-        labels: Array<String> = COCO_LABELS,
-        srcW: Int = 640,
-        srcH: Int = 640,
-        targetW: Int = 640,
-        targetH: Int = 640,
-        scale: Float = 1f,
-        padLeft: Int = 0,
-        padTop: Int = 0,
-        isFlatArtwork: Boolean = false,
-        minConf: Float = 0.25f
-    ): List<DetectedObjectBox> {
-        if (floats.isEmpty() || shape.size < 2) return emptyList()
-
-        data class RawDet(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val conf: Float, val cls: Int)
-        val candidates = ArrayList<RawDet>(32)
-
-        fun addCandidate(raw0: Float, raw1: Float, raw2: Float, raw3: Float, conf: Float, cls: Int, isCenterFormat: Boolean) {
-            if (conf < minConf || cls !in labels.indices) return
-            val looksNormalized = maxOf(abs(raw0), abs(raw1), abs(raw2), abs(raw3)) <= 1.5f && targetW >= 32
-            val sx = if (looksNormalized) targetW.toFloat() else 1f
-            val sy = if (looksNormalized) targetH.toFloat() else 1f
-            val x1: Float
-            val y1: Float
-            val x2: Float
-            val y2: Float
-            if (isCenterFormat) {
-                val cx = raw0 * sx
-                val cy = raw1 * sy
-                val bw = raw2 * sx
-                val bh = raw3 * sy
-                x1 = cx - bw * 0.5f
-                y1 = cy - bh * 0.5f
-                x2 = cx + bw * 0.5f
-                y2 = cy + bh * 0.5f
-            } else {
-                x1 = raw0 * sx
-                y1 = raw1 * sy
-                x2 = raw2 * sx
-                y2 = raw3 * sy
-            }
-            val safeScale = scale.coerceAtLeast(1e-5f)
-            val nx1 = (((x1 - padLeft) / safeScale) / srcW.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val ny1 = (((y1 - padTop) / safeScale) / srcH.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val nx2 = (((x2 - padLeft) / safeScale) / srcW.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val ny2 = (((y2 - padTop) / safeScale) / srcH.coerceAtLeast(1)).coerceIn(0f, 1f)
-            if (nx2 - nx1 > 0.015f && ny2 - ny1 > 0.015f) {
-                candidates += RawDet(nx1, ny1, nx2, ny2, conf.coerceIn(0f, 1f), cls)
-            }
-        }
-
-        when {
-            // [1, N, 6] or [N, 6] post-NMS format: (x1, y1, x2, y2, score, classId)
-            shape.last() == 6L -> {
-                val rows = floats.size / 6
-                for (i in 0 until rows) {
-                    val off = i * 6
-                    addCandidate(
-                        floats[off], floats[off + 1], floats[off + 2], floats[off + 3],
-                        floats[off + 4], floats[off + 5].roundToInt(), isCenterFormat = false
-                    )
-                }
-            }
-            // [1, 4+C, N] (standard YOLOv8 export e.g. [1, 84, 8400])
-            shape.size == 3 && shape[1] in 5L..256L && (shape[2] > shape[1] || shape[2] !in 5L..256L) -> {
-                val channels = shape[1].toInt()
-                val anchors = shape[2].toInt()
-                val numClasses = minOf(channels - 4, labels.size)
-                for (a in 0 until anchors) {
-                    var bestC = -1
-                    var bestScore = minConf
-                    for (c in 0 until numClasses) {
-                        val idx = (4 + c) * anchors + a
-                        if (idx < floats.size) {
-                            val sc = floats[idx]
-                            if (sc >= bestScore) {
-                                bestScore = sc
-                                bestC = c
-                            }
-                        }
-                    }
-                    if (bestC >= 0 && (3 * anchors + a) < floats.size) {
-                        addCandidate(
-                            floats[a], floats[anchors + a], floats[2 * anchors + a], floats[3 * anchors + a],
-                            bestScore, bestC, isCenterFormat = true
-                        )
-                    }
-                }
-            }
-            // [1, N, 4+C] (transposed YOLOv8 export e.g. [1, 8400, 84])
-            shape.size == 3 && shape[2] in 5L..256L -> {
-                val anchors = shape[1].toInt()
-                val channels = shape[2].toInt()
-                val numClasses = minOf(channels - 4, labels.size)
-                for (a in 0 until anchors) {
-                    val base = a * channels
-                    if (base + 4 + numClasses > floats.size) break
-                    var bestC = -1
-                    var bestScore = minConf
-                    for (c in 0 until numClasses) {
-                        val sc = floats[base + 4 + c]
-                        if (sc >= bestScore) {
-                            bestScore = sc
-                            bestC = c
-                        }
-                    }
-                    if (bestC >= 0) {
-                        addCandidate(
-                            floats[base], floats[base + 1], floats[base + 2], floats[base + 3],
-                            bestScore, bestC, isCenterFormat = true
-                        )
-                    }
-                }
-            }
-        }
-
-        if (candidates.isEmpty()) return emptyList()
-        candidates.sortByDescending { it.conf }
-
-        // IoU Non-Maximum Suppression
-        val kept = ArrayList<DetectedObjectBox>(12)
-        val suppressed = BooleanArray(candidates.size)
-        for (i in candidates.indices) {
-            if (suppressed[i]) continue
-            val a = candidates[i]
-            val label = labels[a.cls]
-            val cat = mapLabelToCategory(label, a.conf, isFlatArtwork)
-            kept += DetectedObjectBox(
-                label = label,
-                confidence = a.conf,
-                box = NormalizedRect(a.x1, a.y1, a.x2, a.y2),
-                category = cat
-            )
-            if (kept.size >= 12) break
-            val areaA = (a.x2 - a.x1) * (a.y2 - a.y1)
-            for (j in (i + 1) until candidates.size) {
-                if (suppressed[j]) continue
-                val b = candidates[j]
-                val ix1 = maxOf(a.x1, b.x1)
-                val iy1 = maxOf(a.y1, b.y1)
-                val ix2 = minOf(a.x2, b.x2)
-                val iy2 = minOf(a.y2, b.y2)
-                if (ix2 > ix1 && iy2 > iy1) {
-                    val inter = (ix2 - ix1) * (iy2 - iy1)
-                    val areaB = (b.x2 - b.x1) * (b.y2 - b.y1)
-                    val iou = inter / (areaA + areaB - inter).coerceAtLeast(1e-6f)
-                    if (iou > 0.45f) {
-                        suppressed[j] = true
-                    }
-                }
-            }
-        }
-        return kept
-    }
-
-    private fun mapLabelToCategory(label: String, conf: Float, isFlatArtwork: Boolean): DetectedSubjectCategory {
-        val lowerLabel = label.lowercase()
-        return when {
-            lowerLabel.contains("anime") || lowerLabel.contains("cartoon") ||
-                lowerLabel.contains("manga") || lowerLabel.contains("comic") -> DetectedSubjectCategory.ANIME
-            lowerLabel == "person" || lowerLabel.contains("human") || lowerLabel.contains("face") -> {
-                if (isFlatArtwork) DetectedSubjectCategory.ANIME else DetectedSubjectCategory.HUMAN
-            }
-            else -> {
-                if (isFlatArtwork && conf < 0.65f) DetectedSubjectCategory.ANIME else DetectedSubjectCategory.PRODUCT_OBJECT
-            }
-        }
-    }
-
-    fun parseYoloTopDetection(
-        floats: FloatArray,
-        shape: LongArray,
-        labels: Array<String> = COCO_LABELS,
-        minConf: Float = 0.25f
-    ): Pair<String, Float>? {
-        if (floats.isEmpty() || shape.size < 2) return null
-
-        var bestClassIdx = -1
-        var bestConf = 0f
-
-        when {
-            // [1, N, 6] or [N, 6] post-NMS format: (x1, y1, x2, y2, score, classId)
-            shape.last() == 6L -> {
-                val rows = (floats.size / 6)
-                for (i in 0 until rows) {
-                    val off = i * 6
-                    val score = floats[off + 4]
-                    val cls = floats[off + 5].roundToInt()
-                    if (score > bestConf && score >= minConf && cls in labels.indices) {
-                        bestConf = score
-                        bestClassIdx = cls
-                    }
-                }
-            }
-            // [1, 4+C, N] (standard YOLOv8 export e.g. [1, 84, 8400])
-            shape.size == 3 && shape[1] in 5L..256L && (shape[2] > shape[1] || shape[2] !in 5L..256L) -> {
-                val channels = shape[1].toInt()
-                val anchors = shape[2].toInt()
-                val numClasses = channels - 4
-                for (c in 0 until numClasses) {
-                    val rowOffset = (4 + c) * anchors
-                    for (a in 0 until anchors) {
-                        val idx = rowOffset + a
-                        if (idx < floats.size) {
-                            val score = floats[idx]
-                            if (score > bestConf && score >= minConf) {
-                                bestConf = score
-                                bestClassIdx = c
-                            }
-                        }
-                    }
-                }
-            }
-            // [1, N, 4+C] (transposed YOLOv8 export e.g. [1, 8400, 84])
-            shape.size == 3 && shape[2] in 5L..256L -> {
-                val anchors = shape[1].toInt()
-                val channels = shape[2].toInt()
-                val numClasses = channels - 4
-                for (a in 0 until anchors) {
-                    val base = a * channels
-                    for (c in 0 until numClasses) {
-                        val idx = base + 4 + c
-                        if (idx < floats.size) {
-                            val score = floats[idx]
-                            if (score > bestConf && score >= minConf) {
-                                bestConf = score
-                                bestClassIdx = c
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (bestClassIdx !in labels.indices) return null
-        return labels[bestClassIdx] to bestConf.coerceIn(0f, 1f)
-    }
-
-    private fun parseMetadataClassNames(raw: String?): Array<String>? {
-        if (raw.isNullOrBlank()) return null
-        val matches = Regex("""\d+\s*:\s*['"]([^'"]+)['"]""").findAll(raw).map { it.groupValues[1] }.toList()
-        if (matches.isNotEmpty()) return matches.toTypedArray()
-        return null
-    }
-
-    fun detectSubjectHeuristic(sourceBitmap: Bitmap): SubjectDetectionResult {
-        val sample = Bitmap.createScaledBitmap(sourceBitmap, 72, 72, true)
-        return try {
-            val total = 72 * 72
-            val pixels = IntArray(total)
-            sample.getPixels(pixels, 0, 72, 0, 0, 72, 72)
-
-            var skinLikeCount = 0
-            var flatNeighborCount = 0
-            var vividSatCount = 0
-
-            // Border background color baseline for coarse saliency ROI box
-            var bgR = 0
-            var bgG = 0
-            var bgB = 0
-            var bgCount = 0
-            for (y in 0 until 72) {
-                for (x in 0 until 72) {
-                    if (x <= 2 || x >= 69 || y <= 2 || y >= 69) {
-                        val p = pixels[y * 72 + x]
-                        if (Color.alpha(p) >= 32) {
-                            bgR += Color.red(p)
-                            bgG += Color.green(p)
-                            bgB += Color.blue(p)
-                            bgCount++
-                        }
-                    }
-                }
-            }
-            val meanBgR = if (bgCount > 0) bgR / bgCount else 255
-            val meanBgG = if (bgCount > 0) bgG / bgCount else 255
-            val meanBgB = if (bgCount > 0) bgB / bgCount else 255
-
-            var salMinX = 72
-            var salMinY = 72
-            var salMaxX = -1
-            var salMaxY = -1
-            var salCount = 0
-
-            for (y in 0 until 72) {
-                for (x in 0 until 72) {
-                    val idx = y * 72 + x
-                    val p = pixels[idx]
-                    val a = Color.alpha(p)
-                    if (a < 32) continue
-                    val r = Color.red(p)
-                    val g = Color.green(p)
-                    val b = Color.blue(p)
-
-                    val bgDist = abs(r - meanBgR) + abs(g - meanBgG) + abs(b - meanBgB)
-                    if (bgDist > 52) {
-                        if (x < salMinX) salMinX = x
-                        if (x > salMaxX) salMaxX = x
-                        if (y < salMinY) salMinY = y
-                        if (y > salMaxY) salMaxY = y
-                        salCount++
-                    }
-
-                    if (x in 14..58 && y in 8..60) {
-                        val maxC = maxOf(r, g, b)
-                        val minC = minOf(r, g, b)
-                        if (r > 95 && g > 40 && b > 20 && (maxC - minC) > 15 && abs(r - g) > 15 && r > g && r > b) {
-                            skinLikeCount++
-                        }
-                    }
-
-                    val maxC = maxOf(r, g, b)
-                    val minC = minOf(r, g, b)
-                    if (maxC > 60 && (maxC - minC).toFloat() / maxC.toFloat() > 0.48f) {
-                        vividSatCount++
-                    }
-                    if (x + 1 < 72) {
-                        val np = pixels[idx + 1]
-                        val diff = abs(r - Color.red(np)) + abs(g - Color.green(np)) + abs(b - Color.blue(np))
-                        if (diff <= 6) flatNeighborCount++
-                    }
-                }
-            }
-
-            val saliencyBox = if (salCount in (total / 25)..(total * 82 / 100) && salMaxX > salMinX + 4 && salMaxY > salMinY + 4) {
-                NormalizedRect(
-                    left = (salMinX / 72f).coerceIn(0f, 1f),
-                    top = (salMinY / 72f).coerceIn(0f, 1f),
-                    right = ((salMaxX + 1) / 72f).coerceIn(0f, 1f),
-                    bottom = ((salMaxY + 1) / 72f).coerceIn(0f, 1f)
-                )
-            } else null
-
-            val skinRatio = skinLikeCount.toFloat() / (45f * 53f)
-            val flatRatio = flatNeighborCount.toFloat() / total.toFloat()
-            val vividRatio = vividSatCount.toFloat() / total.toFloat()
-
-            when {
-                flatRatio > 0.48f && vividRatio > 0.22f -> SubjectDetectionResult(
-                    category = DetectedSubjectCategory.ANIME,
-                    label = "Illustration / Anime",
-                    confidence = (flatRatio * 0.85f).coerceIn(0.55f, 0.92f),
-                    detectorName = "Smart Auto",
-                    primaryBox = saliencyBox,
-                    unionBox = saliencyBox
-                )
-                skinRatio > 0.14f -> SubjectDetectionResult(
-                    category = DetectedSubjectCategory.HUMAN,
-                    label = "Portrait / Person",
-                    confidence = (0.55f + skinRatio).coerceIn(0.6f, 0.94f),
-                    detectorName = "Smart Auto",
-                    primaryBox = saliencyBox,
-                    unionBox = saliencyBox
-                )
-                else -> SubjectDetectionResult(
-                    category = DetectedSubjectCategory.PRODUCT_OBJECT,
-                    label = "Product / Object",
-                    confidence = 0.72f,
-                    detectorName = "Smart Auto",
-                    primaryBox = saliencyBox,
-                    unionBox = saliencyBox
-                )
-            }
-        } finally {
-            if (sample !== sourceBitmap && !sample.isRecycled) {
-                sample.recycle()
-            }
-        }
-    }
-
-    private fun looksLikeFlatIllustration(sourceBitmap: Bitmap): Boolean {
-        val sample = Bitmap.createScaledBitmap(sourceBitmap, 64, 64, true)
-        return try {
-            val pixels = IntArray(64 * 64)
-            sample.getPixels(pixels, 0, 64, 0, 0, 64, 64)
-            var flatCount = 0
-            for (y in 0 until 64) {
-                for (x in 0 until 63) {
-                    val p1 = pixels[y * 64 + x]
-                    val p2 = pixels[y * 64 + x + 1]
-                    val diff = abs(Color.red(p1) - Color.red(p2)) +
-                        abs(Color.green(p1) - Color.green(p2)) +
-                        abs(Color.blue(p1) - Color.blue(p2))
-                    if (diff <= 4) flatCount++
-                }
-            }
-            flatCount.toFloat() / (64f * 63f) > 0.56f
-        } finally {
-            if (sample !== sourceBitmap && !sample.isRecycled) sample.recycle()
-        }
-    }
-
-    /**
-     * Picks the best segmentation ONNX model for a detected subject category.
-     */
-    fun pickBestSegmentationModel(
-        category: DetectedSubjectCategory,
-        segmentationModels: List<OnnxModelMetadata>
-    ): OnnxModelMetadata? {
-        if (segmentationModels.isEmpty()) return null
-        if (segmentationModels.size == 1) return segmentationModels.first()
-
-        fun score(model: OnnxModelMetadata): Int {
-            val name = model.fileName.lowercase()
-            var s = 0
-            if (model.targetCategory == category) s += 100
-            when (category) {
-                DetectedSubjectCategory.HUMAN -> {
-                    when {
-                        name.contains("human") -> s += 90
-                        name.contains("portrait") && !name.contains("modnet") -> s += 75
-                        name.contains("modnet") -> s += 65
-                        name.contains("birefnet") -> s += 40
-                        name.contains("rmbg") -> s += 35
-                    }
-                    if (name.contains("anime")) s -= 40
-                }
-                DetectedSubjectCategory.ANIME -> {
-                    if (name.contains("anime")) s += 90
-                    if (name.contains("cartoon") || name.contains("manga")) s += 80
-                    if (name.contains("isnet")) s += 35
-                    if (name.contains("birefnet")) s += 25
-                }
-                DetectedSubjectCategory.PRODUCT_OBJECT,
-                DetectedSubjectCategory.GENERAL -> {
-                    if (name.contains("birefnet")) s += 85
-                    if (name.contains("rmbg")) s += 75
-                    if (name.contains("ben")) s += 70
-                    if (name.contains("isnet-general") || name.contains("isnet_general")) s += 68
-                    if (name.contains("u2net") && !name.contains("human")) s += 55
-                    if (name.contains("silueta")) s += 50
-                    if (name.contains("anime")) s -= 20
-                }
-            }
-            if (!model.isBuiltIn) s += 5 // Prefer user-imported specialized models on tie
-            return s
-        }
-
-        return segmentationModels.maxByOrNull { score(it) }
-    }
-
-    /**
-     * Runs any segmentation/matting ONNX model dynamically by inspecting its input/output tensors
+     * Runs any user-imported background removal ONNX model dynamically by inspecting its input/output tensors
      * at runtime and adapting resolution, color layout (NCHW/NHWC), data type, and normalization.
      */
     fun runSegmentationModel(
@@ -867,7 +546,7 @@ object DynamicOnnxEngine {
             inputSpec.fixedWidth,
             inputSpec.fixedHeight
         )
-        val normMode = inferEffectiveNormalization(model, session.metadata.customMetadata)
+        val normMode = inferEffectiveNormalization(model, runCatching { session.metadata.customMetadata }.getOrNull())
         val inputTensors = buildInputTensors(sourceBitmap, env, session, inputSpec, targetW, targetH, normMode)
         try {
             session.run(inputTensors).use { outputs ->
@@ -897,7 +576,11 @@ object DynamicOnnxEngine {
             Bitmap.createScaledBitmap(sourceBitmap, targetW, targetH, true)
         }
         try {
-            val count = targetW * targetH
+            val countLong = targetW.toLong() * targetH.toLong()
+            require(countLong in 1L..16_000_000L) {
+                "Model input resolution (${targetW}×${targetH}) exceeds safe device tensor limit."
+            }
+            val count = countLong.toInt()
             val pixels = IntArray(count)
             resized.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
 
@@ -952,13 +635,13 @@ object DynamicOnnxEngine {
             }
             result[primarySpec.inputName] = primaryTensor
 
-            // Populate any auxiliary inputs (e.g., downsample_ratio or recurrent hidden states) safely
             for ((name, nodeInfo) in session.inputInfo) {
                 if (name == primarySpec.inputName) continue
                 val tInfo = nodeInfo.info as? TensorInfo ?: continue
                 val auxShape = tInfo.shape.map { if (it <= 0L) 1L else it }.toLongArray()
-                val auxLen = auxShape.fold(1L) { acc, d -> acc * d }.toInt().coerceAtLeast(1)
-                val auxArr = FloatArray(auxLen)
+                val auxLenLong = auxShape.fold(1L) { acc, d -> (acc * d).coerceAtMost(MAX_OUTPUT_TENSOR_ELEMENTS) }
+                if (auxLenLong !in 1L..8_000_000L) continue
+                val auxArr = FloatArray(auxLenLong.toInt())
                 if (name.lowercase().contains("downsample")) {
                     auxArr[0] = 0.25f
                 }
@@ -1048,7 +731,6 @@ object DynamicOnnxEngine {
             }
             if (shape.size == 4 && shape[1] == 1L && shape[2] == fallbackH.toLong() && shape[3] == fallbackW.toLong()) {
                 score += 100
-                // BiRefNet multi-scale outputs often place the finest refined map last
                 score += idx
             } else if (shape.size == 4 && shape[3] == 1L && shape[1] == fallbackH.toLong() && shape[2] == fallbackW.toLong()) {
                 score += 95
@@ -1070,7 +752,6 @@ object DynamicOnnxEngine {
         val raw = readTensorAsFloats(tensor, info)
 
         return when {
-            // [1, 2, H, W] -> 2-class (background, foreground) softmax
             shape.size == 4 && shape[1] == 2L -> {
                 val h = shape[2].toInt().coerceAtLeast(1)
                 val w = shape[3].toInt().coerceAtLeast(1)
@@ -1129,7 +810,6 @@ object DynamicOnnxEngine {
             }
         }
 
-        // If raw outputs are unnormalized logits (outside [0, 1]), apply sigmoid
         val isLogits = (minV < -0.05f || maxV > 1.05f)
         val afterSigmoid = FloatArray(count)
         if (isLogits) {
@@ -1181,7 +861,14 @@ object DynamicOnnxEngine {
     }
 
     private fun readTensorAsFloats(tensor: OnnxTensor, info: TensorInfo): FloatArray {
-        val total = info.shape.fold(1L) { acc, d -> acc * d.coerceAtLeast(1L) }.toInt().coerceAtLeast(0)
+        var totalLong = 1L
+        for (d in info.shape) {
+            totalLong *= d.coerceAtLeast(1L)
+            if (totalLong > MAX_OUTPUT_TENSOR_ELEMENTS) {
+                error("Model output tensor exceeds safe memory limit ($MAX_OUTPUT_TENSOR_ELEMENTS elements).")
+            }
+        }
+        val total = totalLong.toInt().coerceAtLeast(0)
         return when (info.type) {
             OnnxJavaType.FLOAT16 -> {
                 val sb = tensor.shortBuffer

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.AutoFixOff
-import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderZip
@@ -47,12 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.bgremove.BgModelRole
 import com.example.bgremove.OnnxModelMetadata
-import com.example.bgremove.SubjectDetectionResult
 import com.example.ui.theme.MinimalistRoyalBlue
 import com.example.ui.theme.StudioAmber
-import com.example.ui.theme.StudioAzure
 import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.StudioStyleTheme
 import com.example.ui.theme.neumorphicRaised
@@ -69,7 +64,6 @@ fun BgRemoveToolPanel(
     isRemoving: Boolean,
     isImporting: Boolean,
     hasSelectedImage: Boolean,
-    detectionResult: SubjectDetectionResult?,
     statusText: String?,
     qualityScore: Float?,
     onImportClick: () -> Unit,
@@ -81,8 +75,7 @@ fun BgRemoveToolPanel(
     modifier: Modifier = Modifier
 ) {
     val style = StudioStyleTheme.colors
-    val selectableModels = models.filter { it.role == BgModelRole.SEGMENTATION }
-    val activeModel = selectableModels.firstOrNull { it.id == (runningModelId ?: selectedModelId ?: appliedModelId) }
+    val activeModel = models.firstOrNull { it.id == (runningModelId ?: selectedModelId ?: appliedModelId) }
 
     val hasSwitchedWhileRunning = isRemoving && selectedModelId != null && selectedModelId != runningModelId
     val hasSwitchedAfterApplied = !isRemoving && selectedModelId != null && appliedModelId != null && selectedModelId != appliedModelId
@@ -91,18 +84,18 @@ fun BgRemoveToolPanel(
         isRemoving -> "Processing..."
         else -> "Process"
     }
-    val actionEnabled = hasSelectedImage && !isImporting && (
+    val actionEnabled = hasSelectedImage && !isImporting && models.isNotEmpty() && (
         !isRemoving || hasSwitchedWhileRunning
     )
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag("bg_remove_options_panel"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Top Action Bar: Import (ZIP/ONNX) + Process/Apply + Close
+        // Top Action Bar: Import (ZIP/ONNX) + Process/Apply + Eraser
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -197,12 +190,12 @@ fun BgRemoveToolPanel(
             }
         }
 
-        // Current Active Model & Smart Detection Readout
+        // Current Active Imported Model Readout
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .neumorphicRecessed(cornerRadius = 12.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
@@ -213,10 +206,10 @@ fun BgRemoveToolPanel(
                 Text(
                     text = when {
                         isRemoving && runningModelId != null ->
-                            "Using: ${selectableModels.firstOrNull { it.id == runningModelId }?.displayName ?: "ONNX"}"
+                            "Using: ${models.firstOrNull { it.id == runningModelId }?.displayName ?: "ONNX"}"
                         activeModel != null ->
                             "Current: ${activeModel.displayName}"
-                        else -> "Current: No ONNX model selected"
+                        else -> "Current: No ONNX model imported"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
@@ -240,17 +233,11 @@ fun BgRemoveToolPanel(
                 }
             }
 
-            val subLine = buildString {
-                if (detectionResult != null) {
-                    val confPct = (detectionResult.confidence * 100f).roundToInt()
-                    append("Detected: ${detectionResult.label} ($confPct%)")
-                } else if (!statusText.isNullOrBlank()) {
-                    append(statusText)
-                } else if (!hasSelectedImage) {
-                    append("Select an image layer on canvas to remove its background.")
-                } else {
-                    append("Tap a model below to switch, or Import .zip / .onnx files.")
-                }
+            val subLine = when {
+                !statusText.isNullOrBlank() -> statusText
+                !hasSelectedImage -> "Select an image layer on canvas to remove its background."
+                models.isEmpty() -> "Tap Import to load an .onnx model, .onnx + .data files, or .zip archive."
+                else -> "Tap an imported model below to switch, or Import .zip / .onnx files."
             }
             Text(
                 text = subLine,
@@ -261,19 +248,20 @@ fun BgRemoveToolPanel(
             )
         }
 
-        // Loaded ONNX Models List
-        if (selectableModels.isEmpty()) {
+        // Imported ONNX Models List
+        if (models.isEmpty()) {
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .testTag("bg_remove_empty_state")
                     .neumorphicRaised(cornerRadius = 14.dp)
-                    .padding(14.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No .onnx remover files loaded yet. Tap Import to load a .zip archive or .onnx models (e.g. u2net_human_seg.onnx, isnet-anime.onnx, birefnet.onnx).",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "No .onnx remover models imported yet. Tap Import to load .onnx models (including 1 GB–5 GB+ with .data weights) or a .zip archive.",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -286,7 +274,7 @@ fun BgRemoveToolPanel(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 4.dp)
             ) {
-                items(selectableModels, key = { it.id }) { model ->
+                items(models, key = { it.id }) { model ->
                     val isSelected = model.id == selectedModelId
                     val isRunning = isRemoving && model.id == runningModelId
                     val isApplied = !isRemoving && model.id == appliedModelId
@@ -324,7 +312,6 @@ fun BgRemoveToolPanel(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        model.role == BgModelRole.DETECTOR -> StudioAzure.copy(alpha = 0.18f)
                                         isRunning -> StudioAmber.copy(alpha = 0.22f)
                                         isSelected -> MinimalistRoyalBlue.copy(alpha = 0.20f)
                                         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
@@ -340,12 +327,8 @@ fun BgRemoveToolPanel(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = if (model.role == BgModelRole.DETECTOR) {
-                                        Icons.Rounded.CenterFocusStrong
-                                    } else {
-                                        Icons.Rounded.AutoFixHigh
-                                    },
-                                    contentDescription = model.role.label,
+                                    imageVector = Icons.Rounded.AutoFixHigh,
+                                    contentDescription = "Remover",
                                     tint = style.ink,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -374,13 +357,6 @@ fun BgRemoveToolPanel(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = if (model.isBuiltIn) "• Default" else "• ${model.targetCategory.label}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                    color = style.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
                                     text = "• ${model.inputSpecSummary}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -390,7 +366,7 @@ fun BgRemoveToolPanel(
                             }
                         }
 
-                        if (!model.isBuiltIn && model.role == BgModelRole.SEGMENTATION && isSelected) {
+                        if (isSelected) {
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -426,20 +402,18 @@ fun BgRemoveToolPanel(
                             )
                         }
 
-                        if (!model.isBuiltIn) {
-                            IconButton(
-                                onClick = { onDeleteModel(model.id) },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("bg_model_delete_${model.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete ${model.displayName}",
-                                    tint = style.ink,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                        IconButton(
+                            onClick = { onDeleteModel(model.id) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("bg_model_delete_${model.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete ${model.displayName}",
+                                tint = style.ink,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

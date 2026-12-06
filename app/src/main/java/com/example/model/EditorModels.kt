@@ -831,7 +831,7 @@ data class TextLayer(
     override val id: String = UUID.randomUUID().toString(),
     override val name: String = "Text",
     val text: String = "New Text",
-    val fontId: String = "bundled:Roboto.ttf",
+    val fontId: String = "system:default",
     val fontSizeSp: Float = 36f,
     val colorArgb: Long = 0xFFFFFFFF,
     val strokeColorArgb: Long = 0xFF000000,
@@ -1072,8 +1072,8 @@ data class ProjectDocument(
     val layers: List<EditorLayer> = emptyList(),
     val selectedLayerId: String? = null,
     val selectionOrder: List<String> = emptyList(),
-    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.APPLICATION,
-    val appEmojiFontId: String? = "bundled:NotoColorEmoji.ttf"
+    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+    val appEmojiFontId: String? = null
 ) {
     val effectiveSelectionOrder: List<String>
         get() = if (selectionOrder.isNotEmpty()) selectionOrder else listOfNotNull(selectedLayerId)

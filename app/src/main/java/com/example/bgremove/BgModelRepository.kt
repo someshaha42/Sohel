@@ -1,6 +1,5 @@
 package com.example.bgremove
 
-import ai.onnxruntime.OrtEnvironment
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -16,6 +15,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
@@ -32,16 +32,12 @@ class BgModelRepository(private val context: Context) {
     val models: StateFlow<List<OnnxModelMetadata>> = _models.asStateFlow()
 
     companion object {
-        private const val MAX_ZIP_ENTRIES = 250
-        private const val MAX_SINGLE_ONNX_BYTES = 700L * 1024L * 1024L
-        private const val MAX_TOTAL_EXTRACTED_BYTES = 2000L * 1024L * 1024L
-    }
+        private const val STREAM_BUFFER_BYTES = 64 * 1024
+        private const val MAX_ZIP_ENTRIES = 5000
 
-    fun hasBuiltInModNetAsset(): Boolean {
-        return runCatching {
-            val list = context.assets.list("models").orEmpty()
-            "modnet_photographic_portrait_matting.onnx" in list
-        }.getOrDefault(false)
+        private val COMPANION_WEIGHT_EXTENSIONS = setOf(
+            "data", "onnx_data", "bin", "weights", "safetensors", "pb"
+        )
     }
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
@@ -50,38 +46,11 @@ class BgModelRepository(private val context: Context) {
 
     fun refreshModels(): List<OnnxModelMetadata> {
         if (!modelsDir.exists()) modelsDir.mkdirs()
-        val stored = loadRegistry().filter { meta ->
-            !meta.isBuiltIn && meta.filePath.isNotBlank() && File(meta.filePath).let { it.exists() && it.length() > 64L }
-        }
-        val builtIn = buildBuiltInList()
-        val combined = (builtIn + stored).distinctBy { it.id }
-        _models.value = combined
-        return combined
-    }
-
-    private fun buildBuiltInList(): List<OnnxModelMetadata> {
-        if (!hasBuiltInModNetAsset()) return emptyList()
-        val assetSize = runCatching {
-            context.assets.openFd(BgRemovalModel.MODNET.assetFileName).use { it.length }
-        }.getOrElse { 25L * 1024L * 1024L }
-        return listOf(
-            OnnxModelMetadata(
-                id = "builtin:MODNET",
-                displayName = "MODNet (Default)",
-                fileName = "modnet_photographic_portrait_matting.onnx",
-                filePath = "",
-                isBuiltIn = true,
-                fileSizeBytes = assetSize,
-                role = BgModelRole.SEGMENTATION,
-                targetCategory = DetectedSubjectCategory.HUMAN,
-                inputSpecSummary = "512×N NCHW",
-                inputWidth = 0,
-                inputHeight = 0,
-                isNhwc = false,
-                normalization = OnnxNormalizationMode.MINUS_ONE_TO_ONE,
-                addedAtMillis = 0L
-            )
-        )
+        val valid = loadRegistry().filter { meta ->
+            meta.filePath.isNotBlank() && File(meta.filePath).let { it.exists() && it.length() > 16L }
+        }.distinctBy { it.id }
+        _models.value = valid
+        return valid
     }
 
     suspend fun importFromUris(uris: List<Uri>): ImportModelsResult = withContext(Dispatchers.IO) {
@@ -90,74 +59,107 @@ class BgModelRepository(private val context: Context) {
         var skipped = 0
         var lastError: String? = null
 
-        val env = runCatching { OrtEnvironment.getEnvironment() }.getOrNull()
+        val batchDir = File(modelsDir, ".staging_${UUID.randomUUID()}")
+        val batchOnnxFiles = mutableListOf<File>()
+        var batchHasCompanionData = false
 
-        for (uri in uris) {
-            val displayName = resolveDisplayName(uri) ?: "model_${UUID.randomUUID()}.onnx"
-            val lower = displayName.lowercase()
-            val tmpCopy = File(context.cacheDir, "onnx_import_${UUID.randomUUID()}_$displayName")
-            try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tmpCopy).use { out ->
-                        input.copyTo(out, bufferSize = 64 * 1024)
+        try {
+            for (uri in uris) {
+                val displayName = resolveDisplayName(uri) ?: "model_${UUID.randomUUID()}.onnx"
+                val lower = displayName.lowercase()
+                try {
+                    val rawStream = context.contentResolver.openInputStream(uri)
+                    if (rawStream == null) {
+                        skipped++
+                        continue
                     }
-                } ?: run {
-                    skipped++
-                    continue
-                }
+                    rawStream.use { stream ->
+                        val pb = PushbackInputStream(BufferedInputStream(stream, STREAM_BUFFER_BYTES), 8)
+                        val header = ByteArray(4)
+                        val readCount = readUpTo(pb, header)
+                        if (readCount > 0) {
+                            pb.unread(header, 0, readCount)
+                        }
+                        val hasZipSig = readCount >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+                        val isZip = lower.endsWith(".zip") || hasZipSig
 
-                if (tmpCopy.length() <= 16L) {
-                    skipped++
-                    continue
-                }
-
-                val isZip = lower.endsWith(".zip") || hasZipMagic(tmpCopy)
-                if (isZip) {
-                    val outcome = importZipArchive(tmpCopy, env)
-                    imported.addAll(outcome.imported)
-                    skipped += outcome.skippedCount
-                    if (outcome.errorMessage != null) lastError = outcome.errorMessage
-                } else if (lower.endsWith(".onnx") || !isZip) {
-                    if (!lower.endsWith(".onnx")) {
-                        // Still try inspecting if user picked an unnamed file, otherwise skip
-                        if (env == null) {
-                            skipped++
-                            continue
+                        if (isZip) {
+                            val outcome = importZipStream(pb, displayName)
+                            imported.addAll(outcome.imported)
+                            skipped += outcome.skippedCount
+                            if (outcome.errorMessage != null) lastError = outcome.errorMessage
+                        } else {
+                            if (!batchDir.exists()) batchDir.mkdirs()
+                            val safeName = sanitizeFileName(displayName)
+                            val targetFile = File(batchDir, safeName)
+                            val bytesWritten = streamToFile(pb, targetFile)
+                            if (bytesWritten <= 16L) {
+                                runCatching { targetFile.delete() }
+                                skipped++
+                            } else if (lower.endsWith(".onnx")) {
+                                batchOnnxFiles.add(targetFile)
+                            } else if (isCompanionWeightFile(lower)) {
+                                batchHasCompanionData = true
+                            } else {
+                                // Keep unrecognized non-empty single model file if user selected an unnamed .onnx file
+                                val renamed = File(batchDir, "$safeName.onnx")
+                                if (targetFile.renameTo(renamed)) {
+                                    batchOnnxFiles.add(renamed)
+                                } else {
+                                    batchOnnxFiles.add(targetFile)
+                                }
+                            }
                         }
                     }
-                    val targetName = sanitizeFileName(
-                        if (lower.endsWith(".onnx")) displayName else "$displayName.onnx"
+                } catch (t: Throwable) {
+                    lastError = t.message ?: "Failed to import $displayName"
+                    skipped++
+                }
+            }
+
+            // Finalize non-ZIP files selected in this batch without duplicating multi-GB files
+            if (batchOnnxFiles.isNotEmpty()) {
+                if (batchHasCompanionData) {
+                    val folderName = sanitizeFileName(
+                        batchOnnxFiles.first().nameWithoutExtension + "_" + UUID.randomUUID().toString().take(6)
                     )
-                    val destFile = File(modelsDir, targetName)
-                    copyFileOverwrite(tmpCopy, destFile)
-                    val meta = inspectOrFallback(env, destFile)
-                    if (meta != null) {
-                        imported.add(meta)
-                    } else {
-                        runCatching { destFile.delete() }
-                        skipped++
-                        lastError = "$displayName is not a valid ONNX model."
+                    val bundleDir = File(modelsDir, folderName)
+                    if (bundleDir.exists()) bundleDir.deleteRecursively()
+                    if (!batchDir.renameTo(bundleDir)) {
+                        batchDir.copyRecursively(bundleDir, overwrite = true)
+                        batchDir.deleteRecursively()
+                    }
+                    for (stagedOnnx in batchOnnxFiles) {
+                        val finalOnnx = File(bundleDir, stagedOnnx.name)
+                        if (finalOnnx.exists() && finalOnnx.length() > 16L) {
+                            imported.add(DynamicOnnxEngine.inspectModelFileLightweight(finalOnnx))
+                        } else {
+                            skipped++
+                        }
+                    }
+                } else {
+                    for (stagedOnnx in batchOnnxFiles) {
+                        val destFile = File(modelsDir, stagedOnnx.name)
+                        moveFileOverwrite(stagedOnnx, destFile)
+                        if (destFile.exists() && destFile.length() > 16L) {
+                            imported.add(DynamicOnnxEngine.inspectModelFileLightweight(destFile))
+                        } else {
+                            runCatching { destFile.delete() }
+                            skipped++
+                        }
                     }
                 }
-            } catch (t: Throwable) {
-                lastError = t.message ?: "Failed to import $displayName"
+            } else if (batchHasCompanionData) {
+                lastError = "Selected weight data file(s) without a matching .onnx model."
                 skipped++
-            } finally {
-                runCatching { tmpCopy.delete() }
+            }
+        } finally {
+            if (batchDir.exists()) {
+                runCatching { batchDir.deleteRecursively() }
             }
         }
 
-        if (imported.isNotEmpty()) {
-            val current = loadRegistry().filter { meta ->
-                !meta.isBuiltIn && File(meta.filePath).exists()
-            }.toMutableList()
-            for (item in imported) {
-                current.removeAll { it.id == item.id || it.fileName == item.fileName }
-                current.add(0, item)
-            }
-            saveRegistry(current)
-        }
-
+        persistImported(imported)
         refreshModels()
         ImportModelsResult(
             imported = imported,
@@ -166,32 +168,34 @@ class BgModelRepository(private val context: Context) {
         )
     }
 
-    fun importZipFileDirectly(zipFile: File, env: OrtEnvironment? = runCatching { OrtEnvironment.getEnvironment() }.getOrNull()): ImportModelsResult {
+    fun importZipFileDirectly(zipFile: File): ImportModelsResult {
         if (!modelsDir.exists()) modelsDir.mkdirs()
-        val outcome = importZipArchive(zipFile, env)
+        val outcome = BufferedInputStream(FileInputStream(zipFile), STREAM_BUFFER_BYTES).use { bis ->
+            importZipStream(bis, zipFile.name)
+        }
+        persistImported(outcome.imported)
         if (outcome.imported.isNotEmpty()) {
-            val current = loadRegistry().filter { !it.isBuiltIn && File(it.filePath).exists() }.toMutableList()
-            for (item in outcome.imported) {
-                current.removeAll { it.id == item.id || it.fileName == item.fileName }
-                current.add(0, item)
-            }
-            saveRegistry(current)
             refreshModels()
         }
         return outcome
     }
 
-    private fun importZipArchive(zipFile: File, env: OrtEnvironment?): ImportModelsResult {
+    private fun importZipStream(input: InputStream, archiveName: String): ImportModelsResult {
         val imported = mutableListOf<OnnxModelMetadata>()
         var skipped = 0
         var errorMsg: String? = null
-        val tempExtractDir = File(context.cacheDir, "onnx_zip_${UUID.randomUUID()}").apply { mkdirs() }
-        val canonicalRoot = tempExtractDir.canonicalPath
+
+        val archiveStem = sanitizeFileName(archiveName.substringBeforeLast('.').ifBlank { "onnx_bundle" })
+        val bundleDir = File(modelsDir, "${archiveStem}_${UUID.randomUUID().toString().take(8)}").apply {
+            mkdirs()
+        }
+        val canonicalRoot = bundleDir.canonicalPath
+        val extractedOnnxFiles = mutableListOf<File>()
 
         try {
             var entriesSeen = 0
-            var totalBytes = 0L
-            ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
+            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+            ZipInputStream(BufferedInputStream(input, STREAM_BUFFER_BYTES)).use { zis ->
                 while (true) {
                     val entry = zis.nextEntry ?: break
                     if (entry.isDirectory) continue
@@ -200,96 +204,77 @@ class BgModelRepository(private val context: Context) {
                         throw IllegalStateException("ZIP archive exceeds $MAX_ZIP_ENTRIES entries limit.")
                     }
                     val entryName = entry.name.replace('\\', '/').trimStart('/')
-                    if (entryName.startsWith("__MACOSX/") || entryName.contains("/._")) {
+                    if (entryName.isBlank() || entryName.startsWith("__MACOSX/") || entryName.contains("/._")) {
                         skipped++
                         continue
                     }
-                    val ext = entryName.substringAfterLast('.', "").lowercase()
-                    if (ext != "onnx") {
+                    val lower = entryName.lowercase()
+                    val isOnnx = lower.endsWith(".onnx")
+                    val isCompanion = !isOnnx && isCompanionWeightFile(lower)
+                    if (!isOnnx && !isCompanion) {
                         skipped++
                         continue
                     }
 
-                    val safeTemp = File(tempExtractDir, entryName)
-                    if (!safeTemp.canonicalPath.startsWith(canonicalRoot + File.separator)) {
+                    val targetFile = File(bundleDir, entryName)
+                    if (!targetFile.canonicalPath.startsWith(canonicalRoot + File.separator)) {
                         throw SecurityException("Blocked unsafe ZIP path: $entryName")
                     }
-                    safeTemp.parentFile?.mkdirs()
+                    targetFile.parentFile?.mkdirs()
 
-                    val buffer = ByteArray(32 * 1024)
-                    var fileBytes = 0L
-                    FileOutputStream(safeTemp).use { fos ->
+                    FileOutputStream(targetFile).use { fos ->
                         while (true) {
                             val r = zis.read(buffer)
                             if (r <= 0) break
-                            fileBytes += r
-                            totalBytes += r
-                            if (fileBytes > MAX_SINGLE_ONNX_BYTES) {
-                                throw IllegalStateException("ONNX file in ZIP exceeds size limit.")
-                            }
-                            if (totalBytes > MAX_TOTAL_EXTRACTED_BYTES) {
-                                throw IllegalStateException("ZIP decompressed size exceeds limit.")
-                            }
                             fos.write(buffer, 0, r)
                         }
                     }
 
-                    val leafName = sanitizeFileName(safeTemp.name)
-                    val destFile = File(modelsDir, leafName)
-                    copyFileOverwrite(safeTemp, destFile)
-                    val meta = inspectOrFallback(env, destFile)
-                    if (meta != null) {
-                        imported.add(meta)
-                    } else {
-                        runCatching { destFile.delete() }
+                    if (targetFile.length() <= 16L) {
+                        runCatching { targetFile.delete() }
                         skipped++
+                    } else if (isOnnx) {
+                        extractedOnnxFiles.add(targetFile)
                     }
                 }
+            }
+
+            for (onnxFile in extractedOnnxFiles) {
+                imported.add(DynamicOnnxEngine.inspectModelFileLightweight(onnxFile))
             }
         } catch (t: Throwable) {
             errorMsg = t.message ?: "Failed to extract ONNX models from ZIP"
         } finally {
-            runCatching { tempExtractDir.deleteRecursively() }
+            if (imported.isEmpty()) {
+                runCatching { bundleDir.deleteRecursively() }
+            }
         }
 
         return ImportModelsResult(imported = imported, skippedCount = skipped, errorMessage = errorMsg)
     }
 
-    private fun inspectOrFallback(env: OrtEnvironment?, file: File): OnnxModelMetadata? {
-        if (!file.exists() || file.length() <= 64L) return null
-        if (env != null) {
-            val inspected = runCatching {
-                DynamicOnnxEngine.inspectModelFile(env, file)
-            }.getOrNull()
-            if (inspected != null) return inspected
-            // If OrtEnvironment threw because model failed to load, check whether it's an invalid file
-            // vs unsupported opset on current device; only reject clearly corrupt/non-protobuf files.
+    private fun isCompanionWeightFile(lowerName: String): Boolean {
+        if (lowerName.endsWith(".onnx.data") || lowerName.endsWith(".onnx_data")) return true
+        val ext = lowerName.substringAfterLast('.', "")
+        return ext in COMPANION_WEIGHT_EXTENSIONS
+    }
+
+    private fun persistImported(imported: List<OnnxModelMetadata>) {
+        if (imported.isEmpty()) return
+        val current = loadRegistry().filter { meta ->
+            meta.filePath.isNotBlank() && File(meta.filePath).exists()
+        }.toMutableList()
+        for (item in imported) {
+            val oldDuplicates = current.filter { it.id == item.id || it.fileName == item.fileName }
+            for (dup in oldDuplicates) {
+                if (dup.filePath != item.filePath) {
+                    deleteModelFiles(File(dup.filePath), current.filter { it !in oldDuplicates } + item)
+                }
+            }
+            current.removeAll { it.id == item.id || it.fileName == item.fileName }
+            current.add(0, item)
         }
-        val lower = file.name.lowercase()
-        val role = if (lower.contains("yolo") || lower.contains("detect") || lower.contains("det_")) {
-            BgModelRole.DETECTOR
-        } else {
-            BgModelRole.SEGMENTATION
-        }
-        val category = when {
-            lower.contains("anime") || lower.contains("cartoon") -> DetectedSubjectCategory.ANIME
-            lower.contains("human") || lower.contains("portrait") || lower.contains("modnet") -> DetectedSubjectCategory.HUMAN
-            lower.contains("birefnet") || lower.contains("rmbg") -> DetectedSubjectCategory.PRODUCT_OBJECT
-            else -> DetectedSubjectCategory.GENERAL
-        }
-        return OnnxModelMetadata(
-            id = "imported:${file.name}",
-            displayName = file.name,
-            fileName = file.name,
-            filePath = file.absolutePath,
-            isBuiltIn = false,
-            fileSizeBytes = file.length(),
-            role = role,
-            targetCategory = category,
-            inputSpecSummary = if (role == BgModelRole.DETECTOR) "640×640 Detector" else "Dynamic",
-            normalization = OnnxNormalizationMode.AUTO,
-            addedAtMillis = System.currentTimeMillis()
-        )
+        saveRegistry(current)
     }
 
     suspend fun updateNormalization(modelId: String, mode: OnnxNormalizationMode) = withContext(Dispatchers.IO) {
@@ -303,12 +288,29 @@ class BgModelRepository(private val context: Context) {
     suspend fun deleteImportedModel(modelId: String): Boolean = withContext(Dispatchers.IO) {
         val current = loadRegistry().toMutableList()
         val target = current.firstOrNull { it.id == modelId } ?: return@withContext false
-        if (target.isBuiltIn) return@withContext false
-        runCatching { File(target.filePath).delete() }
         current.removeAll { it.id == modelId }
+        deleteModelFiles(File(target.filePath), current)
         saveRegistry(current)
         refreshModels()
         true
+    }
+
+    private fun deleteModelFiles(modelFile: File, remainingModels: List<OnnxModelMetadata>) {
+        runCatching {
+            val parent = modelFile.parentFile
+            val modelsCanonical = modelsDir.canonicalPath
+            if (parent != null && parent.canonicalPath != modelsCanonical && parent.canonicalPath.startsWith(modelsCanonical + File.separator)) {
+                val otherUsesSameFolder = remainingModels.any { other ->
+                    val otherParent = runCatching { File(other.filePath).parentFile?.canonicalPath }.getOrNull()
+                    otherParent == parent.canonicalPath
+                }
+                if (!otherUsesSameFolder) {
+                    parent.deleteRecursively()
+                    return@runCatching
+                }
+            }
+            modelFile.delete()
+        }
     }
 
     private fun loadRegistry(): List<OnnxModelMetadata> {
@@ -343,14 +345,29 @@ class BgModelRepository(private val context: Context) {
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 
-    private fun hasZipMagic(file: File): Boolean {
-        return runCatching {
-            FileInputStream(file).use { fis ->
-                val b0 = fis.read()
-                val b1 = fis.read()
-                b0 == 0x50 && b1 == 0x4B
+    private fun readUpTo(input: InputStream, dest: ByteArray): Int {
+        var total = 0
+        while (total < dest.size) {
+            val r = input.read(dest, total, dest.size - total)
+            if (r <= 0) break
+            total += r
+        }
+        return total
+    }
+
+    private fun streamToFile(input: InputStream, dest: File): Long {
+        dest.parentFile?.mkdirs()
+        val buf = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        FileOutputStream(dest).use { out ->
+            while (true) {
+                val r = input.read(buf)
+                if (r <= 0) break
+                out.write(buf, 0, r)
+                total += r
             }
-        }.getOrDefault(false)
+        }
+        return total
     }
 
     private fun sanitizeFileName(raw: String): String {
@@ -358,12 +375,14 @@ class BgModelRepository(private val context: Context) {
         return if (cleaned.isBlank()) "model_${UUID.randomUUID()}.onnx" else cleaned
     }
 
-    private fun copyFileOverwrite(src: File, dst: File) {
+    private fun moveFileOverwrite(src: File, dst: File) {
         dst.parentFile?.mkdirs()
+        if (dst.exists()) dst.delete()
+        if (src.renameTo(dst)) return
         val tmp = File(dst.parentFile, "${dst.name}.tmp")
         FileInputStream(src).use { input ->
             FileOutputStream(tmp).use { output ->
-                input.copyTo(output, bufferSize = 64 * 1024)
+                input.copyTo(output, bufferSize = STREAM_BUFFER_BYTES)
             }
         }
         if (dst.exists()) dst.delete()
@@ -371,5 +390,6 @@ class BgModelRepository(private val context: Context) {
             tmp.copyTo(dst, overwrite = true)
             tmp.delete()
         }
+        src.delete()
     }
 }

@@ -21,14 +21,9 @@ import com.example.eraser.EraserMode
 import com.example.eraser.EraserToolState
 import com.example.bgremove.BackgroundRemover
 import com.example.bgremove.BgModelRepository
-import com.example.bgremove.BgModelRole
-import com.example.bgremove.BgRemovalModel
-import com.example.bgremove.DynamicOnnxEngine
 import com.example.bgremove.MatteCompositor
 import com.example.bgremove.OnnxBackgroundRemover
 import com.example.bgremove.OnnxModelMetadata
-import com.example.bgremove.OnnxNormalizationMode
-import com.example.bgremove.SubjectDetectionResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -257,10 +252,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val fonts: StateFlow<List<FontMetadata>> = fontRepository.fonts
     val fontsRecentToOld: StateFlow<List<FontMetadata>> = fontRepository.fonts
         .map { list ->
-            val imported = list.filter { it.source == FontSource.IMPORTED }
+            list.filter { it.source == FontSource.IMPORTED }
                 .sortedByDescending { it.importedAtMillis }
-            val bundled = list.filter { it.source == FontSource.BUNDLED }
-            imported + bundled
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -384,7 +377,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     val bgModels: StateFlow<List<OnnxModelMetadata>> = bgModelRepository.models
 
-    private val _selectedBgModelId = MutableStateFlow<String?>("builtin:MODNET")
+    private val _selectedBgModelId = MutableStateFlow<String?>(null)
     val selectedBgModelId: StateFlow<String?> = _selectedBgModelId.asStateFlow()
 
     private val _runningBgModelId = MutableStateFlow<String?>(null)
@@ -392,9 +385,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _appliedBgModelId = MutableStateFlow<String?>(null)
     val appliedBgModelId: StateFlow<String?> = _appliedBgModelId.asStateFlow()
-
-    private val _bgDetectionResult = MutableStateFlow<SubjectDetectionResult?>(null)
-    val bgDetectionResult: StateFlow<SubjectDetectionResult?> = _bgDetectionResult.asStateFlow()
 
     private val _bgRemovalStatusText = MutableStateFlow<String?>(null)
     val bgRemovalStatusText: StateFlow<String?> = _bgRemovalStatusText.asStateFlow()
@@ -406,7 +396,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val lastBgQualityScore: StateFlow<Float?> = _lastBgQualityScore.asStateFlow()
 
     private var bgRemovalJob: Job? = null
-    private var lastDetectedSourceUri: String? = null
 
     private val _drawState = MutableStateFlow(DrawToolState())
     val drawState: StateFlow<DrawToolState> = _drawState.asStateFlow()
@@ -465,17 +454,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             bgModelRepository.initialize()
             val savedSettings = settingsRepository.settingsFlow.first()
             val savedModelId = savedSettings.selectedBgRemovalModelId
-            val normalizedSavedId = if (savedModelId == "MODNET") "builtin:MODNET" else savedModelId
             val available = bgModelRepository.models.value
-            val segModels = available.filter { it.role == BgModelRole.SEGMENTATION }
-            _selectedBgModelId.value = segModels.firstOrNull { it.id == normalizedSavedId }?.id
-                ?: segModels.firstOrNull { it.id == "builtin:MODNET" }?.id
-                ?: segModels.firstOrNull()?.id
+            _selectedBgModelId.value = available.firstOrNull { it.id == savedModelId }?.id
+                ?: available.firstOrNull()?.id
             _draftTextStyle.value = _draftTextStyle.value.copy(fontId = fontRepository.selectedFontId.value)
             val resolvedAppEmojiId = savedSettings.appEmojiFontId
                 ?.takeIf { fid -> fontRepository.fonts.value.any { it.id == fid } }
-                ?: fontRepository.fonts.value.firstOrNull { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }?.id
-                ?: fontRepository.fonts.value.firstOrNull { it.isEmojiCapableFont() }?.id
             if (_document.value.layers.isEmpty()) {
                 _document.value = _document.value.copy(
                     emojiSourceMode = savedSettings.emojiSourceMode,
@@ -1891,7 +1875,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setEmojiSourceMode(mode: EmojiSourceMode) {
         val appFontId = _document.value.appEmojiFontId
             ?: settings.value.appEmojiFontId
-            ?: fontsRecentToOld.value.firstOrNull { it.id == FontRepository.DEFAULT_APP_EMOJI_FONT_ID }?.id
             ?: fontsRecentToOld.value.firstOrNull { it.isEmojiCapableFont() }?.id
             ?: fontsRecentToOld.value.firstOrNull()?.id
         commitChange { doc ->
@@ -3722,7 +3705,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // =========================================================================
-    // SMART OBJECT DETECTION + DYNAMIC ONNX BACKGROUND REMOVAL
+    // IMPORTED ONNX BACKGROUND REMOVAL (1 GB - 5 GB+ SAFE)
     // =========================================================================
 
     fun onTopRemoveTabClicked() {
@@ -3737,7 +3720,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _isEditingFillMedia.value = false
         _activeOutlineDetailMode.value = null
         _activeToolDrawer.value = ToolDrawerTab.REMOVE
-        removeBackgroundFromSelectedObject(autoDetect = true, overrideModelId = null)
+        removeBackgroundFromSelectedObject(overrideModelId = null)
     }
 
     fun selectBgRemovalModel(modelId: String) {
@@ -3749,7 +3732,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cycleBgModelNormalization(modelId: String) {
         val current = bgModelRepository.models.value.firstOrNull { it.id == modelId } ?: return
-        if (current.isBuiltIn || current.role == BgModelRole.DETECTOR) return
         val next = current.normalization.next()
         viewModelScope.launch {
             bgModelRepository.updateNormalization(modelId, next)
@@ -3763,9 +3745,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (removed) {
                 val remaining = bgModelRepository.models.value
                 if (_selectedBgModelId.value == modelId) {
-                    val segRemaining = remaining.filter { it.role == BgModelRole.SEGMENTATION }
-                    _selectedBgModelId.value = segRemaining.firstOrNull { it.id == "builtin:MODNET" }?.id
-                        ?: segRemaining.firstOrNull()?.id
+                    _selectedBgModelId.value = remaining.firstOrNull()?.id
                 }
                 if (_appliedBgModelId.value == modelId) {
                     _appliedBgModelId.value = null
@@ -3782,15 +3762,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _bgRemovalStatusText.value = "Importing & inspecting ONNX files..."
             try {
                 val result = bgModelRepository.importFromUris(uris)
-                val segImported = result.imported.filter { it.role == BgModelRole.SEGMENTATION }
-                if (segImported.isNotEmpty()) {
+                val importedModels = result.imported
+                if (importedModels.isNotEmpty()) {
                     if (_selectedBgModelId.value == null) {
-                        _selectedBgModelId.value = segImported.first().id
-                        settingsRepository.setSelectedBgRemovalModelId(segImported.first().id)
+                        _selectedBgModelId.value = importedModels.first().id
+                        settingsRepository.setSelectedBgRemovalModelId(importedModels.first().id)
                     }
-                    val namesPreview = segImported.take(3).joinToString(", ") { it.displayName }
-                    val suffix = if (segImported.size > 3) " +${segImported.size - 3} more" else ""
-                    val msg = "Loaded ${segImported.size} ONNX model(s): $namesPreview$suffix"
+                    val namesPreview = importedModels.take(3).joinToString(", ") { it.displayName }
+                    val suffix = if (importedModels.size > 3) " +${importedModels.size - 3} more" else ""
+                    val msg = "Loaded ${importedModels.size} ONNX model(s): $namesPreview$suffix"
                     _bgRemovalStatusText.value = msg
                     _statusBanner.value = msg
                 } else {
@@ -3809,30 +3789,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyOrProcessSelectedBgModel() {
-        val allModels = bgModelRepository.models.value
-        val segModels = allModels.filter { it.role == BgModelRole.SEGMENTATION }
+        val available = bgModelRepository.models.value
         val chosenId = _selectedBgModelId.value
-        val chosen = segModels.firstOrNull { it.id == chosenId }
-            ?: allModels.firstOrNull { it.id == chosenId }
-
-        if (chosen?.role == BgModelRole.DETECTOR) {
-            val msg = "${chosen.displayName} is an object detector. Select a remover .onnx model to process."
+        val targetModel = available.firstOrNull { it.id == chosenId } ?: available.firstOrNull()
+        if (targetModel == null && backgroundRemover is OnnxBackgroundRemover) {
+            val msg = "No .onnx remover model loaded. Tap Import to add .zip or .onnx."
             _bgRemovalStatusText.value = msg
             _statusBanner.value = msg
             return
         }
-        val targetSeg = chosen ?: segModels.firstOrNull()
-        if (targetSeg == null && backgroundRemover is OnnxBackgroundRemover) {
-            val msg = "No remover .onnx model loaded. Tap Import to add .zip or .onnx."
-            _bgRemovalStatusText.value = msg
-            _statusBanner.value = msg
-            return
-        }
-        removeBackgroundFromSelectedObject(autoDetect = false, overrideModelId = targetSeg?.id)
+        removeBackgroundFromSelectedObject(overrideModelId = targetModel?.id)
     }
 
     fun removeBackgroundFromSelectedObject(
-        autoDetect: Boolean = true,
         overrideModelId: String? = null
     ) {
         if (_isRemovingBackground.value && overrideModelId == null) return
@@ -3857,9 +3826,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val allModels = bgModelRepository.models.value
-        val segModels = allModels.filter { it.role == BgModelRole.SEGMENTATION }
-
-        if (segModels.isEmpty() && backgroundRemover is OnnxBackgroundRemover) {
+        if (allModels.isEmpty() && backgroundRemover is OnnxBackgroundRemover) {
             val msg = "No .onnx remover model loaded. Tap Import to add .zip or .onnx."
             _bgRemovalStatusText.value = msg
             _statusBanner.value = msg
@@ -3872,7 +3839,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val sourceUri = targetLayer.originalBeforeBgRemoveUri ?: targetLayer.uriString
 
         val job = viewModelScope.launch {
-            val thisJob = coroutineContext[Job]
             _isRemovingBackground.value = true
             _statusBanner.value = "Removing background..."
             try {
@@ -3887,56 +3853,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     var usedModel: OnnxModelMetadata? = null
                     var qualityScore: Float? = null
                     try {
-                        var detectionResult: SubjectDetectionResult? = null
-                        val chosenModel = if (autoDetect && overrideModelId == null) {
-                            _bgRemovalStatusText.value = "Detecting object..."
-                            val detection = (backgroundRemover as? OnnxBackgroundRemover)?.detectSubject(
-                                sourceBitmap,
-                                null
-                            ) ?: DynamicOnnxEngine.detectSubjectHeuristic(sourceBitmap)
-                            _bgDetectionResult.value = detection
-                            lastDetectedSourceUri = sourceUri
-                            detectionResult = detection
-
-                            val routed = DynamicOnnxEngine.pickBestSegmentationModel(detection.category, segModels)
-                            if (routed != null) {
-                                _selectedBgModelId.value = routed.id
-                                _runningBgModelId.value = routed.id
-                                _bgRemovalStatusText.value = "Detected: ${detection.label} → ${routed.displayName}"
-                            } else {
-                                _bgRemovalStatusText.value = "Detected: ${detection.label}"
-                            }
-                            routed
-                        } else {
-                            val cachedDet = if (lastDetectedSourceUri == sourceUri) _bgDetectionResult.value else null
-                            detectionResult = cachedDet ?: run {
-                                _bgRemovalStatusText.value = "Analyzing subject..."
-                                val det = (backgroundRemover as? OnnxBackgroundRemover)?.detectSubject(
-                                    sourceBitmap,
-                                    null
-                                ) ?: DynamicOnnxEngine.detectSubjectHeuristic(sourceBitmap)
-                                _bgDetectionResult.value = det
-                                lastDetectedSourceUri = sourceUri
-                                det
-                            }
-                            val manual = segModels.firstOrNull { it.id == (overrideModelId ?: _selectedBgModelId.value) }
-                                ?: segModels.firstOrNull()
-                            if (manual != null) {
-                                _selectedBgModelId.value = manual.id
-                                _runningBgModelId.value = manual.id
-                                _bgRemovalStatusText.value = "Processing with ${manual.displayName}..."
-                            }
-                            manual
+                        val chosenModel = allModels.firstOrNull { it.id == (overrideModelId ?: _selectedBgModelId.value) }
+                            ?: allModels.firstOrNull()
+                        if (chosenModel != null) {
+                            _selectedBgModelId.value = chosenModel.id
+                            _runningBgModelId.value = chosenModel.id
+                            _bgRemovalStatusText.value = "Processing with ${chosenModel.displayName}..."
                         }
 
                         usedModel = chosenModel
                         val remover = backgroundRemover
                         if (chosenModel != null && remover is OnnxBackgroundRemover) {
-                            val (pred, score) = remover.predictForegroundMatteWithQuality(sourceBitmap, chosenModel, detectionResult)
+                            val (pred, score) = remover.predictForegroundMatteWithQuality(sourceBitmap, chosenModel)
                             qualityScore = score
                             cutoutBitmap = MatteCompositor.applyRefinedAlphaMaskToOriginal(sourceBitmap, pred)
                         } else {
-                            val matte = remover.predictForegroundMatte(sourceBitmap, BgRemovalModel.MODNET)
+                            val fallbackMeta = chosenModel ?: OnnxModelMetadata(
+                                id = "imported:custom.onnx",
+                                displayName = "Custom ONNX",
+                                fileName = "custom.onnx"
+                            )
+                            val matte = remover.predictForegroundMatte(sourceBitmap, fallbackMeta)
                             cutoutBitmap = MatteCompositor.applySoftAlphaMaskToOriginal(sourceBitmap, matte)
                         }
                     } finally {
@@ -3977,9 +3914,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
 
-                _appliedBgModelId.value = usedModel?.id ?: "builtin:MODNET"
+                _appliedBgModelId.value = usedModel?.id
                 _lastBgQualityScore.value = qualityScore
-                val usedName = usedModel?.displayName ?: "MODNet"
+                val usedName = usedModel?.displayName ?: "ONNX"
                 _bgRemovalStatusText.value = "Active: $usedName"
                 _statusBanner.value = "Background removed (${meta.width}×${meta.height}) • $usedName"
             } catch (ce: CancellationException) {

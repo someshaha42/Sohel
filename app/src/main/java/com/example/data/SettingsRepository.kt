@@ -9,7 +9,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.fonts.FontRepository
 import com.example.model.EmojiSourceMode
 import com.example.model.ExportImageFormat
 import com.example.model.ExportResolutionPreset
@@ -22,8 +21,8 @@ data class AppSettings(
     val isDarkTheme: Boolean = true,
     val keepLocalMediaCopy: Boolean = true,
     val unlimitedLayers: Boolean = true,
-    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.APPLICATION,
-    val appEmojiFontId: String? = FontRepository.DEFAULT_APP_EMOJI_FONT_ID,
+    val emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+    val appEmojiFontId: String? = null,
     val exportFormat: ExportImageFormat = ExportImageFormat.PNG,
     val exportResolutionPreset: ExportResolutionPreset = ExportResolutionPreset.RES_5K,
     val exportCustomWidth: Int = 1080,
@@ -35,7 +34,7 @@ data class AppSettings(
     val creatorViewColorArgb: Long = 0xFF00FF00L,
     val favoritePresetIds: Set<String> = emptySet(),
     val recentPresetIds: List<String> = emptyList(),
-    val selectedBgRemovalModelId: String = "MODNET"
+    val selectedBgRemovalModelId: String = ""
 )
 
 class SettingsRepository(private val context: Context) {
@@ -61,8 +60,8 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val mode = runCatching {
-            EmojiSourceMode.valueOf(prefs[Keys.EMOJI_SOURCE_MODE] ?: EmojiSourceMode.APPLICATION.name)
-        }.getOrDefault(EmojiSourceMode.APPLICATION)
+            EmojiSourceMode.valueOf(prefs[Keys.EMOJI_SOURCE_MODE] ?: EmojiSourceMode.SYSTEM.name)
+        }.getOrDefault(EmojiSourceMode.SYSTEM)
         val expFormat = runCatching {
             ExportImageFormat.valueOf(prefs[Keys.EXPORT_FORMAT] ?: ExportImageFormat.PNG.name)
         }.getOrDefault(ExportImageFormat.PNG)
@@ -86,11 +85,17 @@ class SettingsRepository(private val context: Context) {
         val storedEmojiFontId = prefs[Keys.APP_EMOJI_FONT_ID]
         val resolvedAppEmojiFontId = if (
             storedEmojiFontId.isNullOrBlank() ||
-            storedEmojiFontId == "bundled:iOS 26.4 EMOJIS.ttf"
+            storedEmojiFontId.startsWith("bundled:")
         ) {
-            FontRepository.DEFAULT_APP_EMOJI_FONT_ID
+            null
         } else {
             storedEmojiFontId
+        }
+        val storedBgModelId = prefs[Keys.SELECTED_BG_MODEL_ID].orEmpty()
+        val resolvedBgModelId = if (storedBgModelId == "MODNET" || storedBgModelId.startsWith("builtin:")) {
+            ""
+        } else {
+            storedBgModelId
         }
 
         AppSettings(
@@ -110,7 +115,7 @@ class SettingsRepository(private val context: Context) {
             creatorViewColorArgb = prefs[Keys.CREATOR_VIEW_COLOR_ARGB] ?: 0xFF00FF00L,
             favoritePresetIds = favPresets,
             recentPresetIds = recentPresets,
-            selectedBgRemovalModelId = prefs[Keys.SELECTED_BG_MODEL_ID] ?: "MODNET"
+            selectedBgRemovalModelId = resolvedBgModelId
         )
     }
 
@@ -160,6 +165,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EMOJI_SOURCE_MODE] = mode.name
             if (appEmojiFontId != null) {
                 prefs[Keys.APP_EMOJI_FONT_ID] = appEmojiFontId
+            } else {
+                prefs.remove(Keys.APP_EMOJI_FONT_ID)
             }
         }
     }

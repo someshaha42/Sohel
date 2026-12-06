@@ -267,7 +267,6 @@ fun EditorScreen(
     val selectedBgModelId by viewModel.selectedBgModelId.collectAsStateWithLifecycle()
     val runningBgModelId by viewModel.runningBgModelId.collectAsStateWithLifecycle()
     val appliedBgModelId by viewModel.appliedBgModelId.collectAsStateWithLifecycle()
-    val bgDetectionResult by viewModel.bgDetectionResult.collectAsStateWithLifecycle()
     val bgRemovalStatusText by viewModel.bgRemovalStatusText.collectAsStateWithLifecycle()
     val isImportingBgModels by viewModel.isImportingBgModels.collectAsStateWithLifecycle()
     val lastBgQualityScore by viewModel.lastBgQualityScore.collectAsStateWithLifecycle()
@@ -460,7 +459,7 @@ fun EditorScreen(
                     ToolDrawerTab.POSITION -> (availH * 0.34f).coerceIn(206.dp, 252.dp)
                     ToolDrawerTab.FORMAT -> (availH * 0.24f).coerceIn(148.dp, 180.dp)
                     ToolDrawerTab.OUTLINE -> (availH * 0.39f).coerceIn(232.dp, 300.dp)
-                    ToolDrawerTab.REMOVE -> (availH * 0.38f).coerceIn(220.dp, 310.dp)
+                    ToolDrawerTab.REMOVE -> (availH * 0.42f).coerceIn(244.dp, 320.dp)
                     else -> (availH * 0.25f).coerceIn(156.dp, 192.dp)
                 }.coerceAtMost(maxSafeDrawerHeight)
 
@@ -830,7 +829,6 @@ fun EditorScreen(
                                     isRemoving = isRemovingBackground,
                                     isImporting = isImportingBgModels,
                                     hasSelectedImage = selectedLayer is ImageLayer,
-                                    detectionResult = bgDetectionResult,
                                     statusText = bgRemovalStatusText,
                                     qualityScore = lastBgQualityScore,
                                     onImportClick = onImportBgModelsClick,

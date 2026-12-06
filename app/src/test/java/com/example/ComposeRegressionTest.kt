@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -142,13 +144,24 @@ class ComposeRegressionTest {
         val repo = FontRepository(context, renderEngine)
         runBlocking { repo.initialize() }
 
-        val roboto = repo.fonts.value.first { it.fileName == "Roboto.ttf" }
-        val manyFonts = listOf(roboto) + (1..1000).map { idx ->
-            roboto.copy(
+        val sampleFont = com.example.fonts.FontMetadata(
+            id = "imported:sample_hash",
+            displayName = "Designer Font 0",
+            fileName = "DesignerFont0.ttf",
+            source = FontSource.IMPORTED,
+            format = com.example.fonts.FontFormat.TTF,
+            classification = com.example.fonts.FontClassification.STANDARD_TEXT,
+            colorTableType = com.example.fonts.ColorTableType.NONE,
+            glyphCount = 120,
+            sha256Hash = "sample_hash",
+            fileSizeBytes = 1024L,
+            storagePath = ""
+        )
+        val manyFonts = listOf(sampleFont) + (1..1000).map { idx ->
+            sampleFont.copy(
                 id = "large_font_$idx",
                 displayName = "Designer Font $idx",
-                fileName = "DesignerFont$idx.ttf",
-                source = FontSource.BUNDLED
+                fileName = "DesignerFont$idx.ttf"
             )
         }
         renderEngine.registerFonts(manyFonts)
@@ -157,7 +170,7 @@ class ComposeRegressionTest {
             PixelForgeTheme {
                 FontLibrarySheet(
                     fonts = manyFonts,
-                    selectedFontId = roboto.id,
+                    selectedFontId = FontRepository.SYSTEM_DEFAULT_FONT_ID,
                     renderEngine = renderEngine,
                     importProgress = FontImportProgress(),
                     importHistory = emptyList(),
@@ -175,7 +188,8 @@ class ComposeRegressionTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Fonts (1001)").assertIsDisplayed()
-        composeRule.onNodeWithTag("font_card_Roboto.ttf").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_card_system_default").assertIsDisplayed()
+        composeRule.onNodeWithTag("font_card_DesignerFont0.ttf").assertIsDisplayed()
 
         // Open inspect dialog -> verify continuous vector zoom slider + preview canvas render
         composeRule.onAllNodesWithContentDescription("Inspect")[0].performClick()
@@ -1181,6 +1195,17 @@ class ComposeRegressionTest {
         vm.createNewProject()
         vm.addTextLayer("FONT & OUTLINE")
 
+        val customFont1 = java.io.File(context.cacheDir, "TestPreviewOne_${System.nanoTime()}.ttf").apply {
+            writeBytes(buildMinimalTestTtfBytes(seed = 1))
+        }
+        val customFont2 = java.io.File(context.cacheDir, "TestPreviewTwo_${System.nanoTime()}.ttf").apply {
+            writeBytes(buildMinimalTestTtfBytes(seed = 2))
+        }
+        runBlocking {
+            vm.fontRepository.importFontUris(listOf(Uri.fromFile(customFont1), Uri.fromFile(customFont2)))
+            vm.fontRepository.clearImportProgressMessage()
+        }
+
         composeRule.setContent {
             PixelForgeTheme {
                 EditorScreen(
@@ -1227,10 +1252,12 @@ class ComposeRegressionTest {
             canvasDuringFont.bottom >= canvasAtRest.bottom
         )
 
-        // At least 2 font items visible at once
+        // At least 2 imported font items visible with preview-only text
         val fontItems = vm.fontsRecentToOld.value
-        assertTrue("Expected at least 2 bundled fonts", fontItems.size >= 2)
+        assertTrue("Expected at least 2 imported fonts", fontItems.size >= 2)
+        composeRule.onNodeWithTag("editor_font_list").performScrollToNode(hasTestTag("editor_font_item_${fontItems[0].fileName}"))
         composeRule.onNodeWithTag("editor_font_item_${fontItems[0].fileName}").assertIsDisplayed()
+        composeRule.onNodeWithTag("editor_font_list").performScrollToNode(hasTestTag("editor_font_item_${fontItems[1].fileName}"))
         composeRule.onNodeWithTag("editor_font_item_${fontItems[1].fileName}").assertIsDisplayed()
 
         // Font company/display names are hidden; only preview text renders
@@ -1243,6 +1270,9 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.FONT, vm.activeToolDrawer.value)
         assertTrue(composeRule.onNodeWithTag("tool_drawer_container").getBoundsInRoot().height < 48.dp)
+
+        customFont1.delete()
+        customFont2.delete()
     }
 
     @Test
@@ -2086,7 +2116,9 @@ class ComposeRegressionTest {
         // Open Layer Mode -> tap first layer (which opens its option popup) -> press Back ONCE
         composeRule.onNodeWithTag("top_layers_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("drawer_layer_row_$firstId").performClick()
+        composeRule.onNodeWithTag("drawer_layer_row_$firstId").performTouchInput {
+            click(Offset(width * 0.16f, height * 0.5f))
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_layer_options_popup_$firstId").assertExists()
 
@@ -2101,7 +2133,9 @@ class ComposeRegressionTest {
         // Open Layer Mode again -> tap second layer -> single outside tap exits & keeps secondId selected
         composeRule.onNodeWithTag("top_layers_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("drawer_layer_row_$secondId").performClick()
+        composeRule.onNodeWithTag("drawer_layer_row_$secondId").performTouchInput {
+            click(Offset(width * 0.16f, height * 0.5f))
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("layers_drawer_outside_scrim").performTouchInput {
             click(Offset(width * 0.08f, height * 0.45f))
@@ -2498,6 +2532,13 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
 
         // Apply Color, Font, Spacing, and Outline via ViewModel (backed by UI panel actions)
+        val groupCustomFont = java.io.File(context.cacheDir, "GroupAltFont_${System.nanoTime()}.ttf").apply {
+            writeBytes(buildMinimalTestTtfBytes())
+        }
+        runBlocking {
+            vm.fontRepository.importFontUris(listOf(Uri.fromFile(groupCustomFont)))
+            vm.fontRepository.clearImportProgressMessage()
+        }
         val altFontId = vm.fonts.value.last().id
         composeRule.runOnUiThread {
             vm.applyFontGloballyAndToSelection(altFontId)
@@ -2522,6 +2563,28 @@ class ComposeRegressionTest {
         }
         assertEquals("ONE", children[0].text)
         assertEquals("TWO", children[1].text)
+        groupCustomFont.delete()
+    }
+
+    private fun buildMinimalTestTtfBytes(seed: Int = 1): ByteArray {
+        val tags = listOf("head", "maxp", "glyf", "cmap")
+        val numTables = tags.size
+        val headerSize = 12 + numTables * 16
+        val buf = java.nio.ByteBuffer.allocate(headerSize + numTables * 16).order(java.nio.ByteOrder.BIG_ENDIAN)
+        buf.putInt(0x00010000)
+        buf.putShort(numTables.toShort())
+        buf.putShort(16)
+        buf.putShort(0)
+        buf.putShort(0)
+        var offset = headerSize
+        for (tag in tags) {
+            buf.put(tag.padEnd(4, ' ').substring(0, 4).toByteArray(Charsets.US_ASCII))
+            buf.putInt(seed)
+            buf.putInt(offset)
+            buf.putInt(16)
+            offset += 16
+        }
+        return buf.array()
     }
 
     @Test

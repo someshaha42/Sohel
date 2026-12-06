@@ -77,22 +77,17 @@ class PixelForgeEngineTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun bundledFontsLoadDynamicallyAndDefaultRobotoIsProtected() {
+    fun zeroBundledFontsExistAndSystemDefaultIsSelected() {
         runBlocking {
             val renderEngine = FontRenderEngine(context)
             val repo = FontRepository(context, renderEngine)
             repo.initialize()
 
-            val loaded = repo.fonts.value
-            assertTrue("Expected bundled fonts from assets/Fonts/", loaded.size >= 10)
-            val roboto = loaded.firstOrNull { it.displayName.contains("Roboto", ignoreCase = true) }
-            assertNotNull("Roboto must be bundled as mandatory default font", roboto)
-            assertTrue(roboto!!.isDefaultMandatory)
-            assertFalse("Mandatory default font must never be deletable", repo.deleteImportedFont(roboto.id))
-
-            val lobster = loaded.firstOrNull { it.displayName.contains("Lobster", ignoreCase = true) }
-            assertNotNull("Distinct display font Lobster must be loaded", lobster)
-            assertNotEquals(renderEngine.getTypeface(roboto.id), renderEngine.getTypeface(lobster!!.id))
+            assertTrue("assets/Fonts must be empty", context.assets.list("Fonts").orEmpty().isEmpty())
+            assertTrue("No bundled fonts should be registered by default", repo.fonts.value.isEmpty())
+            assertEquals(FontRepository.SYSTEM_DEFAULT_FONT_ID, repo.selectedFontId.value)
+            assertFalse("System default font cannot be deleted", repo.deleteImportedFont(FontRepository.SYSTEM_DEFAULT_FONT_ID))
+            assertNotNull(renderEngine.getTypeface(FontRepository.SYSTEM_DEFAULT_FONT_ID))
         }
     }
 
@@ -201,11 +196,11 @@ class PixelForgeEngineTest {
         runBlocking {
             val extractor = FontArchiveExtractor(context)
             val zipFile = File(context.cacheDir, "test_fonts_bundle.zip")
-            val robotoBytes = context.assets.open("Fonts/Roboto.ttf").use { it.readBytes() }
+            val validFontBytes = buildMinimalSfnt(listOf("head", "maxp", "glyf", "cmap"))
 
             ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
-                zos.putNextEntry(ZipEntry("nested/folder/ValidRoboto.ttf"))
-                zos.write(robotoBytes)
+                zos.putNextEntry(ZipEntry("nested/folder/ValidCustom.ttf"))
+                zos.write(validFontBytes)
                 zos.closeEntry()
 
                 zos.putNextEntry(ZipEntry("nested/readme.txt"))
@@ -313,7 +308,7 @@ class PixelForgeEngineTest {
 
             val spanSystem = renderEngine.buildStyledSpannable(
                 text = sample,
-                layerFontId = "bundled:Roboto.ttf",
+                layerFontId = FontRepository.SYSTEM_DEFAULT_FONT_ID,
                 emojiSourceMode = EmojiSourceMode.SYSTEM
             )
             val spans = spanSystem.getSpans(0, sample.length, Any::class.java)
@@ -685,7 +680,7 @@ class PixelForgeEngineTest {
             val repo = FontRepository(context, renderEngine)
             repo.initialize()
 
-            val originalTtfBytes = context.assets.open("Fonts/PlayfairDisplay.ttf").use { it.readBytes() } +
+            val originalTtfBytes = buildMinimalSfnt(listOf("head", "maxp", "glyf", "cmap", "name")) +
                 byteArrayOf(0, 0, 0, 1)
             val ttfTemp = File(context.cacheDir, "ImportCheck_${System.nanoTime()}.ttf")
             ttfTemp.writeBytes(originalTtfBytes)
@@ -737,12 +732,23 @@ class PixelForgeEngineTest {
             val repo = FontRepository(context, renderEngine)
             repo.initialize()
 
-            val base = repo.fonts.value.first { it.fileName == "Roboto.ttf" }
+            val base = com.example.fonts.FontMetadata(
+                id = "imported:base",
+                displayName = "BaseFont",
+                fileName = "BaseFont.ttf",
+                source = com.example.fonts.FontSource.IMPORTED,
+                format = com.example.fonts.FontFormat.TTF,
+                classification = com.example.fonts.FontClassification.STANDARD_TEXT,
+                colorTableType = com.example.fonts.ColorTableType.NONE,
+                glyphCount = 42,
+                sha256Hash = "base_hash",
+                fileSizeBytes = 1024L,
+                storagePath = ""
+            )
             val synthetic = (1..1200).map { idx ->
                 base.copy(
                     id = "synthetic_font_$idx",
-                    displayName = "Synthetic Font $idx",
-                    source = com.example.fonts.FontSource.BUNDLED
+                    displayName = "Synthetic Font $idx"
                 )
             }
             renderEngine.registerFonts(synthetic)
@@ -2547,6 +2553,7 @@ class PixelForgeEngineTest {
     fun tinyShrunkObjectsScaleBelow5PercentAndMoveFlushToAllCanvasWallsAndCorners() {
         runBlocking {
             val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             vm.createNewProject()
             val vpW = 400f
             val vpH = 800f
@@ -2601,6 +2608,7 @@ class PixelForgeEngineTest {
             val repo = ProjectRepository(context, db.projectDao())
             repo.saveDocument(docWithImg, null)
             assertTrue(vm.openProjectFromHistory(docWithImg.id))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
             vm.transformLayerTransient(imgLayer.id, deltaXNorm = 2.0f, deltaYNorm = -2.0f, scaleFactor = 1f, rotationDelta = 0f)
             vm.endTransformTransaction()
@@ -2610,6 +2618,7 @@ class PixelForgeEngineTest {
 
             repo.deleteProject(docWithImg.id)
             imgFile.delete()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         }
     }
 

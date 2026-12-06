@@ -230,8 +230,8 @@ fun FontBrowserToolPanel(
     fonts: List<FontMetadata>,
     fontsRecentToOld: List<FontMetadata>,
     selectedFontId: String,
-    emojiSourceMode: EmojiSourceMode = EmojiSourceMode.APPLICATION,
-    appEmojiFontId: String? = com.example.fonts.FontRepository.DEFAULT_APP_EMOJI_FONT_ID,
+    emojiSourceMode: EmojiSourceMode = EmojiSourceMode.SYSTEM,
+    appEmojiFontId: String? = null,
     renderEngine: FontRenderEngine,
     onSelectFont: (String) -> Unit,
     onSelectEmojiSourceMode: (EmojiSourceMode) -> Unit = {},
@@ -540,14 +540,81 @@ fun FontBrowserToolPanel(
                 }
             }
         } else {
-            // Preview-only vertical font list: renders specimen preview cleanly so multiple fonts fit simultaneously
+            // Preview-only vertical font list: System Default + imported fonts
+            val isSystemSelected = activeFontId == com.example.fonts.FontRepository.SYSTEM_DEFAULT_FONT_ID ||
+                fontsRecentToOld.none { it.id == activeFontId }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .weight(1f)
+                    .testTag("editor_font_list"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp)
             ) {
+                item(key = "system_default_font", contentType = "font_row") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neumorphicRaised(
+                                cornerRadius = 14.dp,
+                                surfaceOverride = if (isSystemSelected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                                selectedBorderColor = if (isSystemSelected) styleColors.minimalistPrimary else null,
+                                borderWidth = if (isSystemSelected) 1.5.dp else 1.dp
+                            )
+                            .clickable { onSelectFont(com.example.fonts.FontRepository.SYSTEM_DEFAULT_FONT_ID) }
+                            .testTag("editor_font_item_system")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "System Default (Android)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = styleColors.ink
+                                )
+                                Text(
+                                    text = "Aa Bb Cc 123",
+                                    fontSize = 15.sp,
+                                    color = previewColor,
+                                    maxLines = 1
+                                )
+                            }
+                            if (isSystemSelected) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = styleColors.ink,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (fontsRecentToOld.isEmpty()) {
+                    item(key = "empty_fonts_hint", contentType = "hint") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neumorphicRecessed(cornerRadius = 12.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = "No imported fonts yet. Tap Import above to add font files or archives (.ttf, .otf, .ttc, .woff, .zip, etc.).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 items(
                     items = fontsRecentToOld,
                     key = { it.id },

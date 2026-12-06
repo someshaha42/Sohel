@@ -253,6 +253,74 @@ fun FontLibrarySheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
+                if (activeFilter == FontFilterCategory.ALL) {
+                    val isSystemSelected = selectedFontId == com.example.fonts.FontRepository.SYSTEM_DEFAULT_FONT_ID ||
+                        fonts.none { it.id == selectedFontId }
+                    item(key = "system_default_card", contentType = "font_card") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neumorphicRaised(
+                                    cornerRadius = 16.dp,
+                                    surfaceOverride = if (isSystemSelected) styleColors.minimalistPrimary.copy(alpha = 0.16f) else styleColors.neuSurface,
+                                    selectedBorderColor = if (isSystemSelected) styleColors.minimalistPrimary else null,
+                                    borderWidth = if (isSystemSelected) 1.5.dp else 1.dp
+                                )
+                                .clickable {
+                                    onSelectFont(com.example.fonts.FontRepository.SYSTEM_DEFAULT_FONT_ID)
+                                    onDismiss()
+                                }
+                                .testTag("font_card_system_default")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "System Default (Android)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Aa Bb Cc 123",
+                                        fontSize = 20.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (isSystemSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = styleColors.ink,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (filteredFonts.isEmpty()) {
+                    item(key = "empty_font_library_hint") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neumorphicRecessed(cornerRadius = 14.dp)
+                                .padding(14.dp)
+                        ) {
+                            Text(
+                                text = "No imported fonts yet. Tap Import above to load .ttf, .otf, .ttc, .woff, or font archives (.zip, .rar, .7z, .tar).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 items(
                     items = filteredFonts,
                     key = { it.id },

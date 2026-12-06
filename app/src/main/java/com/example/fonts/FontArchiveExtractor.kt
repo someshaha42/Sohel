@@ -34,9 +34,7 @@ data class ArchiveExtractionOutcome(
 class FontArchiveExtractor(private val context: Context) {
 
     companion object {
-        private const val MAX_ENTRIES = 500
-        private const val MAX_SINGLE_FILE_BYTES = 50L * 1024L * 1024L // 50 MB
-        private const val MAX_TOTAL_BYTES = 150L * 1024L * 1024L // 150 MB
+        private const val MAX_ENTRIES = 2000
         private val SUPPORTED_FONT_EXTS = setOf("ttf", "otf", "ttc", "otc", "woff", "woff2")
     }
 
@@ -63,7 +61,6 @@ class FontArchiveExtractor(private val context: Context) {
         val lower = archiveName.lowercase()
         val canonicalRoot = tempRoot.canonicalPath
         var entryCount = 0
-        var totalExtractedBytes = 0L
         var skippedNonFonts = 0
 
         fun safeCreateFile(entryName: String): File {
@@ -78,20 +75,11 @@ class FontArchiveExtractor(private val context: Context) {
 
         fun copyBounded(input: InputStream, outFile: File): Boolean {
             outFile.parentFile?.mkdirs()
-            val buffer = ByteArray(16 * 1024)
-            var fileBytes = 0L
+            val buffer = ByteArray(64 * 1024)
             FileOutputStream(outFile).use { fos ->
                 while (true) {
                     val read = input.read(buffer)
                     if (read <= 0) break
-                    fileBytes += read
-                    totalExtractedBytes += read
-                    if (fileBytes > MAX_SINGLE_FILE_BYTES) {
-                        throw IllegalStateException("Entry exceeds 50 MB single-file security limit.")
-                    }
-                    if (totalExtractedBytes > MAX_TOTAL_BYTES) {
-                        throw IllegalStateException("Archive exceeds 150 MB decompression limit (possible archive bomb).")
-                    }
                     fos.write(buffer, 0, read)
                 }
             }

@@ -262,9 +262,6 @@
   <!-- Hidden Photo File Input -->
   <input type="file" id="photoInput" accept="image/*" style="display:none;">
 
-  <!-- Audio Element for Shutter Feedback -->
-  <audio id="shutterAudio" src="./assets/media/shutter_click.mp3" preload="auto"></audio>
-
   <!-- Top Bar -->
   <header class="topbar">
     <div class="topbar-row">
@@ -484,7 +481,6 @@
     const photoInput = document.getElementById('photoInput');
     const textInput = document.getElementById('textInput');
     const swatchContainer = document.getElementById('swatchContainer');
-    const shutterAudio = document.getElementById('shutterAudio');
     const previewCanvas = document.getElementById('previewCanvas');
     const exportModal = document.getElementById('exportModal');
 
@@ -631,7 +627,6 @@
         reader.onload = (ev) => {
           state.photoSrc = ev.target?.result;
           updateTransform();
-          playAudio();
         };
         reader.readAsDataURL(file);
       }
@@ -646,13 +641,6 @@
       state.scale3D = 1;
       updateTransform();
     };
-
-    function playAudio() {
-      try {
-        shutterAudio.currentTime = 0;
-        shutterAudio.play().catch(() => {});
-      } catch (err) {}
-    }
 
     // Export Modal & Canvas 2D
     document.getElementById('btnOpenExport').onclick = () => {
@@ -749,7 +737,6 @@
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        playAudio();
         alert(`Downloaded ${state.exportFormat.toUpperCase()} (${dim}×${dim}px) successfully!`);
         closeExportModal();
       }, mime, 0.95);

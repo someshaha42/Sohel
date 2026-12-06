@@ -3,23 +3,24 @@ package com.example
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.bgremove.BackgroundRemover
-import com.example.bgremove.BgRemovalModel
 import com.example.bgremove.MatteCompositor
 import com.example.bgremove.MattePrediction
+import com.example.bgremove.OnnxModelMetadata
 import com.example.model.ImageLayer
 import com.example.model.TextLayer
 import com.example.ui.StudioViewModel
 import com.example.ui.screens.EditorScreen
 import com.example.ui.theme.PixelForgeTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -50,7 +51,6 @@ class RemoveAndWebFeatureTest {
             }
         }
 
-        // Matte at 40x30: left half background (0.0), center feather (0.5), right half foreground (1.0)
         val mW = 40
         val mH = 30
         val alpha = FloatArray(mW * mH) { idx ->
@@ -79,26 +79,20 @@ class RemoveAndWebFeatureTest {
     }
 
     @Test
-    fun modNetPreprocessorProducesExpectedShapesAndAlignedDimensions() {
-        val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.rgb(128, 255, 0))
-        }
-        val (modBuf, modW, modH) = MatteCompositor.preprocessModNet(bmp)
-        assertEquals(512, modW)
-        assertEquals(0, modH % 32)
-        assertTrue(modH in 256..320)
-        assertEquals(3 * modW * modH, modBuf.limit())
-        bmp.recycle()
+    fun alignedDimensionsCalculationAlignsToMultipleOf32() {
+        val (w, h) = MatteCompositor.computeAlignedDimensions(640, 360, maxEdge = 512)
+        assertEquals(512, w)
+        assertEquals(0, h % 32)
+        assertTrue(h in 256..320)
     }
 
     @Test
-    fun modNetModelExistsInAssetsAndU2NetIsRemoved() {
+    fun noBuiltInOnnxModelsExistInAssets() {
         val assetList = context.assets.list("models")?.toSet().orEmpty()
-        assertFalse("u2netp.onnx must be removed from assets/models", "u2netp.onnx" in assetList)
-        if ("modnet_photographic_portrait_matting.onnx" in assetList) {
-            val modSize = context.assets.open("models/modnet_photographic_portrait_matting.onnx").use { it.readBytes().size }
-            assertTrue("modnet expected ~25 MB, got $modSize", modSize > 20_000_000)
-        }
+        assertFalse("u2netp.onnx must not be bundled", "u2netp.onnx" in assetList)
+        assertFalse("yolov8n.onnx must not be bundled", "yolov8n.onnx" in assetList)
+        assertFalse("modnet_photographic_portrait_matting.onnx must not be bundled", "modnet_photographic_portrait_matting.onnx" in assetList)
+        assertTrue("assets/models must have no .onnx files", assetList.none { it.endsWith(".onnx", ignoreCase = true) })
     }
 
     @Test
@@ -118,7 +112,6 @@ class RemoveAndWebFeatureTest {
         }
         composeRule.waitForIdle()
 
-        // Verify REMOVE tool is displayed in top bar and WEB tab is completely absent
         composeRule.onNodeWithTag("top_tool_remove").assertIsDisplayed()
         composeRule.onNodeWithTag("top_tool_web").assertDoesNotExist()
         composeRule.onNodeWithTag("web_search_tool_panel").assertDoesNotExist()
@@ -126,19 +119,25 @@ class RemoveAndWebFeatureTest {
     }
 
     @Test
-    fun directBackgroundRemovalOnSelectedCanvasObjectOperatesImmediatelyWithoutPickers() {
+    fun directBackgroundRemovalOnSelectedCanvasObjectOperatesWithImportedModel(): Unit = runBlocking {
         val vm = StudioViewModel(ApplicationProvider.getApplicationContext())
         vm.createNewProject()
 
-        var capturedModelUsed: BgRemovalModel? = null
+        val customOnnx = File(context.cacheDir, "custom_remover_${System.nanoTime()}.onnx").apply {
+            writeBytes(ByteArray(256) { 0x2A })
+        }
+        vm.bgModelRepository.importFromUris(listOf(Uri.fromFile(customOnnx)))
+        val importedId = vm.bgModelRepository.models.value.first().id
+        vm.selectBgRemovalModel(importedId)
+
+        var capturedModelUsed: OnnxModelMetadata? = null
         vm.backgroundRemover = object : BackgroundRemover {
-            override suspend fun predictForegroundMatte(sourceBitmap: Bitmap, model: BgRemovalModel): MattePrediction {
+            override suspend fun predictForegroundMatte(sourceBitmap: Bitmap, model: OnnxModelMetadata): MattePrediction {
                 capturedModelUsed = model
                 return MattePrediction(alpha = FloatArray(16) { 0.9f }, width = 4, height = 4)
             }
         }
 
-        // Create a local sample image layer
         val tmpDir = File(context.cacheDir, "remove_direct_test").apply { mkdirs() }
         val photoFile = File(tmpDir, "canvas_obj.png")
         val srcBmp = Bitmap.createBitmap(120, 90, Bitmap.Config.ARGB_8888).apply {
@@ -173,13 +172,11 @@ class RemoveAndWebFeatureTest {
         }
         composeRule.waitForIdle()
 
-        // 1. When no object is selected, clicking REMOVE prompts to select an image first
         composeRule.onNodeWithTag("top_tool_remove").performClick()
         composeRule.waitForIdle()
         assertEquals("Please select an image on the canvas first", vm.statusBanner.value)
         composeRule.onNodeWithTag("remove_tool_panel").assertDoesNotExist()
 
-        // 2. When a text layer is selected, informs the user to select an image
         val textLayer = TextLayer(text = "Hello")
         vm.commitChangeDirectForTest { doc ->
             doc.copy(
@@ -193,8 +190,6 @@ class RemoveAndWebFeatureTest {
         composeRule.waitForIdle()
         assertEquals("Selected object is not an image. Please select an image layer.", vm.statusBanner.value)
 
-        // 3. When the image layer is selected, clicking REMOVE immediately performs background removal on canvas object!
-        // No pickers, no confirmation dialog, no separate removal screen!
         vm.selectLayer(initialImageLayer.id)
         composeRule.waitForIdle()
         assertEquals(initialImageLayer.id, vm.document.value.selectedLayerId)
@@ -206,21 +201,23 @@ class RemoveAndWebFeatureTest {
         }
         composeRule.waitForIdle()
 
-        assertEquals(BgRemovalModel.MODNET, capturedModelUsed)
-        // Verify no separate removal screen was opened
+        assertEquals(importedId, capturedModelUsed?.id)
         composeRule.onNodeWithTag("remove_tool_panel").assertDoesNotExist()
 
-        // The image layer on canvas was updated in-place with background removed
         val updatedLayer = vm.document.value.layers.first { it.id == initialImageLayer.id } as ImageLayer
         assertTrue(updatedLayer.uriString != initialImageLayer.uriString)
         assertEquals(120, updatedLayer.originalWidth)
         assertTrue(vm.statusBanner.value?.startsWith("Background removed") == true)
 
-        // Undo restores the original layer uri
         assertTrue(vm.canUndo.value)
         vm.undo()
         val reverted = vm.document.value.layers.first { it.id == initialImageLayer.id } as ImageLayer
         assertEquals(initialImageLayer.uriString, reverted.uriString)
+
+        vm.bgModelRepository.deleteImportedModel(importedId)
+        customOnnx.delete()
+        tmpDir.deleteRecursively()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     }
 
     private fun StudioViewModel.commitChangeDirectForTest(transform: (com.example.model.ProjectDocument) -> com.example.model.ProjectDocument) {

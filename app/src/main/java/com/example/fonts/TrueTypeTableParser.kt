@@ -1,9 +1,11 @@
 package com.example.fonts
 
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -24,15 +26,34 @@ data class ParsedFontInspection(
     val warnings: List<String>,
     val sha256: String,
     val unwrappedSfntBytes: ByteArray? = null,
+    val unwrappedSfntFile: File? = null,
     val errorReason: String? = null
 )
 
 object TrueTypeTableParser {
 
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
+    private const val MAX_METADATA_TABLE_BYTES = 8 * 1024 * 1024
 
     fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digestToHex(digest)
+    }
+
+    fun sha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        BufferedInputStream(FileInputStream(file), 64 * 1024).use { inp ->
+            while (true) {
+                val n = inp.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return digestToHex(md.digest())
+    }
+
+    private fun digestToHex(digest: ByteArray): String {
         val out = CharArray(digest.size * 2)
         for (i in digest.indices) {
             val v = digest[i].toInt() and 0xFF
@@ -40,6 +61,377 @@ object TrueTypeTableParser {
             out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
         }
         return String(out)
+    }
+
+    /**
+     * Streaming file-based font parser using RandomAccessFile.
+     * Reads only SFNT/TTC/WOFF headers and small metadata tables (`head`, `maxp`, `name`, `cmap`, `CBLC`, `sbix` header),
+     * avoiding loading multi-hundred-MB or 1 GB+ glyph/bitmap payloads (`glyf`, `CBDT`, `sbix`) into JVM heap.
+     */
+    fun inspectFile(
+        file: File,
+        fallbackName: String,
+        unwrappedTargetFile: File? = null,
+        precomputedSha256: String? = null
+    ): ParsedFontInspection {
+        val sha256 = precomputedSha256 ?: runCatching { sha256Hex(file) }.getOrDefault("")
+        val fileLen = file.length()
+        if (!file.exists() || fileLen < 16L) {
+            return invalid(fallbackName, sha256, "File too small to be a valid font ($fileLen bytes).")
+        }
+
+        val warnings = mutableListOf<String>()
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val header16 = ByteArray(16)
+                raf.seek(0L)
+                raf.readFully(header16)
+                val magic = readTag(header16, 0)
+                val extFormat = guessFormatByMagicAndExt(magic, fallbackName)
+
+                when (magic) {
+                    "wOFF" -> {
+                        val dest = unwrappedTargetFile
+                            ?: File.createTempFile("woff_unwrap_", ".ttf", file.parentFile)
+                        val unwrappedOk = runCatching { unwrapWoff1ToFile(raf, fileLen, dest) }.getOrDefault(false)
+                        if (!unwrappedOk) {
+                            runCatching { dest.delete() }
+                            return invalid(fallbackName, sha256, "Corrupted or unsupported WOFF1 font container.")
+                        }
+                        val sfntInspection = RandomAccessFile(dest, "r").use { sfntRaf ->
+                            inspectSfntFromRaf(
+                                raf = sfntRaf,
+                                fileLen = dest.length(),
+                                sfntOffset = 0L,
+                                format = FontFormat.WOFF,
+                                fallbackName = fallbackName,
+                                sha256 = sha256,
+                                warnings = warnings,
+                                unwrappedSfntFile = if (unwrappedTargetFile != null) dest else null
+                            )
+                        }
+                        if (unwrappedTargetFile == null) {
+                            runCatching { dest.delete() }
+                        }
+                        return sfntInspection
+                    }
+                    "wOF2" -> {
+                        return ParsedFontInspection(
+                            isValid = false,
+                            displayName = cleanFallbackName(fallbackName),
+                            format = FontFormat.WOFF2,
+                            tableTags = emptyList(),
+                            glyphCount = 0,
+                            unicodeCoverageCount = 0,
+                            hasEmojiCoverage = false,
+                            colorTableType = ColorTableType.NONE,
+                            bitmapStrikePpem = emptyList(),
+                            classification = FontClassification.UNSUPPORTED,
+                            warnings = listOf("WOFF2 uses transformed Brotli sfnt streams; please convert to TTF/OTF/WOFF1 for native Skia rendering."),
+                            sha256 = sha256,
+                            errorReason = "WOFF2 table reconstruction is not supported natively on Android."
+                        )
+                    }
+                    "ttcf" -> {
+                        val numFonts = readUInt32(header16, 8)
+                        val firstOffset = readUInt32(header16, 12)
+                        if (numFonts <= 0L || firstOffset < 0L || firstOffset + 12L > fileLen) {
+                            return invalid(fallbackName, sha256, "Invalid TrueType Collection (TTC/OTC) header.")
+                        }
+                        return inspectSfntFromRaf(
+                            raf = raf,
+                            fileLen = fileLen,
+                            sfntOffset = firstOffset,
+                            format = extFormat,
+                            fallbackName = fallbackName,
+                            sha256 = sha256,
+                            warnings = warnings,
+                            unwrappedSfntFile = null
+                        )
+                    }
+                    else -> {
+                        val sfntTag = readUInt32(header16, 0)
+                        val isSfnt = sfntTag == 0x00010000L || magic == "OTTO" || magic == "true" || magic == "typ1" || extFormat == FontFormat.WOFF
+                        if (!isSfnt) {
+                            return invalid(fallbackName, sha256, "Unrecognized font header signature ($magic).")
+                        }
+                        return inspectSfntFromRaf(
+                            raf = raf,
+                            fileLen = fileLen,
+                            sfntOffset = 0L,
+                            format = extFormat,
+                            fallbackName = fallbackName,
+                            sha256 = sha256,
+                            warnings = warnings,
+                            unwrappedSfntFile = null
+                        )
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            invalid(fallbackName, sha256, "Unable to inspect font: ${t.localizedMessage ?: t::class.java.simpleName}")
+        }
+    }
+
+    private fun inspectSfntFromRaf(
+        raf: RandomAccessFile,
+        fileLen: Long,
+        sfntOffset: Long,
+        format: FontFormat,
+        fallbackName: String,
+        sha256: String,
+        warnings: MutableList<String>,
+        unwrappedSfntFile: File?
+    ): ParsedFontInspection {
+        if (sfntOffset + 12L > fileLen) {
+            return invalid(fallbackName, sha256, "Truncated SFNT header.")
+        }
+        val sfntHeader = ByteArray(12)
+        raf.seek(sfntOffset)
+        raf.readFully(sfntHeader)
+        val numTables = readUInt16(sfntHeader, 4)
+        if (numTables <= 0 || numTables > 200 || sfntOffset + 12L + numTables * 16L > fileLen) {
+            return invalid(fallbackName, sha256, "Invalid SFNT table directory ($numTables tables).")
+        }
+
+        val dirBytes = ByteArray(numTables * 16)
+        raf.readFully(dirBytes)
+
+        val tables = LinkedHashMap<String, Pair<Long, Long>>()
+        for (i in 0 until numTables) {
+            val recOffset = i * 16
+            val tag = readTag(dirBytes, recOffset)
+            val offset = readUInt32(dirBytes, recOffset + 8)
+            val length = readUInt32(dirBytes, recOffset + 12)
+            if (offset >= 0L && length >= 0L && offset + length <= fileLen) {
+                tables[tag] = offset to length
+            }
+        }
+
+        val tableTags = tables.keys.toList()
+        if (!tables.containsKey("head") || !tables.containsKey("maxp")) {
+            warnings.add("Missing standard head/maxp tables; font compatibility may be limited.")
+        }
+
+        fun readTableSlice(tag: String, maxBytes: Int = MAX_METADATA_TABLE_BYTES): ByteArray? {
+            val (off, len) = tables[tag] ?: return null
+            if (len <= 0L) return null
+            val toRead = minOf(len, maxBytes.toLong()).toInt()
+            val arr = ByteArray(toRead)
+            raf.seek(off)
+            raf.readFully(arr)
+            return arr
+        }
+
+        val glyphCount = readTableSlice("maxp", 32)?.let { maxp ->
+            if (maxp.size >= 6) readUInt16(maxp, 4) else 0
+        } ?: 0
+
+        val familyName = readTableSlice("name")?.let { nameBytes ->
+            parseNameTableFamily(nameBytes, 0, nameBytes.size)
+        }?.takeIf { it.isNotBlank() } ?: cleanFallbackName(fallbackName)
+
+        val (unicodeCount, hasEmojiRange) = readTableSlice("cmap")?.let { cmapBytes ->
+            parseCmapCoverage(cmapBytes, 0, cmapBytes.size)
+        } ?: (0 to false)
+
+        val hasColr = tables.containsKey("COLR") && tables.containsKey("CPAL")
+        val hasCbdt = tables.containsKey("CBDT") && tables.containsKey("CBLC")
+        val hasSbix = tables.containsKey("sbix")
+        val hasSvg = tables.containsKey("SVG ")
+
+        val colorTableType = when {
+            hasColr -> ColorTableType.COLR_CPAL
+            hasCbdt -> ColorTableType.CBDT_CBLC
+            hasSbix -> ColorTableType.SBIX
+            hasSvg -> ColorTableType.SVG_IN_OT
+            else -> ColorTableType.NONE
+        }
+
+        val strikes = mutableListOf<Int>()
+        if (hasCbdt) {
+            readTableSlice("CBLC", 64 * 1024)?.let { cblcBytes ->
+                strikes.addAll(parseCblcStrikes(cblcBytes, 0, cblcBytes.size))
+            }
+        }
+        if (hasSbix) {
+            tables["sbix"]?.let { (sbixOff, sbixLen) ->
+                strikes.addAll(parseSbixStrikesFromRaf(raf, sbixOff, sbixLen))
+            }
+            warnings.add("Apple sbix bitmap emoji table detected; rendering uses highest available bitmap strike on Android.")
+        }
+        if (hasSvg) {
+            warnings.add("SVG-in-OpenType table detected; Android Skia renders fallback glyphs if SVG table isn't rasterized natively.")
+        }
+        if (fileLen > 25L * 1024L * 1024L) {
+            warnings.add("Large font file (${fileLen / (1024L * 1024L)} MB); cached glyph rendering keeps memory bounded.")
+        }
+
+        val lowerName = familyName.lowercase()
+        val isEmojiNamed = lowerName.contains("emoji") || lowerName.contains("apple color")
+        val classification = when {
+            colorTableType != ColorTableType.NONE && unicodeCount > 1200 && !isEmojiNamed ->
+                FontClassification.MIXED_TEXT_COLOR_EMOJI
+            colorTableType != ColorTableType.NONE ->
+                FontClassification.COLOR_EMOJI
+            hasEmojiRange && isEmojiNamed ->
+                FontClassification.COLOR_EMOJI
+            hasEmojiRange && unicodeCount >= 16 ->
+                FontClassification.SYMBOL_UNICODE
+            lowerName.contains("symbol") || lowerName.contains("icon") || lowerName.contains("dingbat") ->
+                FontClassification.SYMBOL_UNICODE
+            else -> FontClassification.STANDARD_TEXT
+        }
+
+        val resolvedFormat = when {
+            format != FontFormat.UNKNOWN -> format
+            tables.containsKey("CFF ") || tables.containsKey("CFF2") -> FontFormat.OTF
+            else -> FontFormat.TTF
+        }
+
+        return ParsedFontInspection(
+            isValid = true,
+            displayName = familyName,
+            format = resolvedFormat,
+            tableTags = tableTags,
+            glyphCount = glyphCount,
+            unicodeCoverageCount = unicodeCount,
+            hasEmojiCoverage = hasEmojiRange || colorTableType != ColorTableType.NONE,
+            colorTableType = colorTableType,
+            bitmapStrikePpem = strikes.distinct().sorted(),
+            classification = classification,
+            warnings = warnings,
+            sha256 = sha256,
+            unwrappedSfntFile = unwrappedSfntFile
+        )
+    }
+
+    private fun parseSbixStrikesFromRaf(raf: RandomAccessFile, offset: Long, length: Long): List<Int> {
+        if (length < 8L) return emptyList()
+        val header = ByteArray(8)
+        raf.seek(offset)
+        raf.readFully(header)
+        val numStrikes = readUInt32(header, 4).toInt().coerceIn(0, 32)
+        if (8L + numStrikes * 4L > length) return emptyList()
+        val ptrTable = ByteArray(numStrikes * 4)
+        raf.readFully(ptrTable)
+        val ppems = mutableListOf<Int>()
+        val strikeBuf = ByteArray(4)
+        for (i in 0 until numStrikes) {
+            val relOff = readUInt32(ptrTable, i * 4)
+            if (relOff + 4L <= length) {
+                raf.seek(offset + relOff)
+                raf.readFully(strikeBuf)
+                val ppem = readUInt16(strikeBuf, 0)
+                if (ppem > 0) ppems.add(ppem)
+            }
+        }
+        return ppems
+    }
+
+    /**
+     * Streams a WOFF1 container into an unwrapped SFNT file without holding uncompressed tables in RAM.
+     */
+    private fun unwrapWoff1ToFile(raf: RandomAccessFile, fileLen: Long, destFile: File): Boolean {
+        if (fileLen < 44L) return false
+        val woffHeader = ByteArray(44)
+        raf.seek(0L)
+        raf.readFully(woffHeader)
+        val flavor = readUInt32(woffHeader, 4)
+        val numTables = readUInt16(woffHeader, 12)
+        if (numTables <= 0 || numTables > 200 || 44L + numTables * 20L > fileLen) return false
+
+        data class WoffRec(
+            val tag: ByteArray,
+            val offset: Long,
+            val compLen: Long,
+            val origLen: Long,
+            val checksum: Int
+        )
+
+        val dirBytes = ByteArray(numTables * 20)
+        raf.readFully(dirBytes)
+        val records = ArrayList<WoffRec>(numTables)
+        for (i in 0 until numTables) {
+            val base = i * 20
+            val tag = dirBytes.copyOfRange(base, base + 4)
+            val offset = readUInt32(dirBytes, base + 4)
+            val compLen = readUInt32(dirBytes, base + 8)
+            val origLen = readUInt32(dirBytes, base + 12)
+            val checksum = readUInt32(dirBytes, base + 16).toInt()
+            if (offset < 0L || compLen < 0L || origLen < 0L || offset + compLen > fileLen) return false
+            records.add(WoffRec(tag, offset, compLen, origLen, checksum))
+        }
+
+        destFile.parentFile?.mkdirs()
+        FileOutputStream(destFile).use { out ->
+            val header = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN)
+            header.putInt(flavor.toInt())
+            header.putShort(numTables.toShort())
+            val maxPow2 = Integer.highestOneBit(numTables)
+            val searchRange = maxPow2 * 16
+            val entrySelector = Integer.numberOfTrailingZeros(maxPow2)
+            val rangeShift = numTables * 16 - searchRange
+            header.putShort(searchRange.toShort())
+            header.putShort(entrySelector.toShort())
+            header.putShort(rangeShift.toShort())
+            out.write(header.array())
+
+            var currentOffset = 12L + numTables * 16L
+            for (rec in records) {
+                val dir = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
+                dir.put(rec.tag)
+                dir.putInt(rec.checksum)
+                dir.putInt(currentOffset.toInt())
+                dir.putInt(rec.origLen.toInt())
+                out.write(dir.array())
+                val paddedLen = (rec.origLen + 3L) and -4L
+                currentOffset += paddedLen
+            }
+
+            val inBuf = ByteArray(64 * 1024)
+            val outBuf = ByteArray(64 * 1024)
+            for (rec in records) {
+                raf.seek(rec.offset)
+                if (rec.compLen == rec.origLen) {
+                    var remaining = rec.origLen
+                    while (remaining > 0L) {
+                        val toRead = minOf(remaining, inBuf.size.toLong()).toInt()
+                        raf.readFully(inBuf, 0, toRead)
+                        out.write(inBuf, 0, toRead)
+                        remaining -= toRead
+                    }
+                } else {
+                    val inflater = Inflater()
+                    try {
+                        var compRemaining = rec.compLen
+                        var totalDecompressed = 0L
+                        while (!inflater.finished()) {
+                            if (inflater.needsInput()) {
+                                if (compRemaining <= 0L) break
+                                val toRead = minOf(compRemaining, inBuf.size.toLong()).toInt()
+                                raf.readFully(inBuf, 0, toRead)
+                                inflater.setInput(inBuf, 0, toRead)
+                                compRemaining -= toRead
+                            }
+                            val n = inflater.inflate(outBuf)
+                            if (n > 0) {
+                                out.write(outBuf, 0, n)
+                                totalDecompressed += n
+                            } else if (inflater.needsDictionary() || inflater.finished()) {
+                                break
+                            }
+                        }
+                        if (totalDecompressed != rec.origLen) return false
+                    } finally {
+                        inflater.end()
+                    }
+                }
+                val pad = ((4L - (rec.origLen % 4L)) % 4L).toInt()
+                repeat(pad) { out.write(0) }
+            }
+        }
+        return true
     }
 
     fun inspectBytes(bytes: ByteArray, fallbackName: String): ParsedFontInspection {
@@ -50,7 +442,7 @@ object TrueTypeTableParser {
 
         val magic = readTag(bytes, 0)
         val extFormat = guessFormatByMagicAndExt(magic, fallbackName)
-        var warnings = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
         var sfntBytes: ByteArray = bytes
 
         when (magic) {
@@ -227,10 +619,6 @@ object TrueTypeTableParser {
         return readUInt32(bytes, 12).toInt()
     }
 
-    /**
-     * Unwraps WOFF1 (RFC 1952 zlib compressed tables) into a clean TTF/OTF SFNT byte array
-     * so Android's Typeface / Skia / HarfBuzz / FreeType pipeline renders it at full vector resolution!
-     */
     private fun unwrapWoff1(woff: ByteArray): ByteArray? {
         if (woff.size < 44) return null
         val flavor = readUInt32(woff, 4)
@@ -258,7 +646,7 @@ object TrueTypeTableParser {
             records.add(WoffRec(tag, offset, compLen, origLen, checksum))
         }
 
-        val out = ByteArrayOutputStream()
+        val out = java.io.ByteArrayOutputStream()
         val header = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN)
         header.putInt(flavor.toInt())
         header.putShort(numTables.toShort())

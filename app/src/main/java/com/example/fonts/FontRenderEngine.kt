@@ -189,18 +189,18 @@ class FontRenderEngine(private val context: Context) {
 
     private fun loadTypefaceInternal(meta: FontMetadata?): Typeface {
         if (meta == null) return Typeface.DEFAULT
-        return runCatching {
+        return try {
             when (meta.source) {
-                FontSource.BUNDLED -> {
-                    Typeface.createFromAsset(context.assets, meta.storagePath)
-                }
+                FontSource.BUNDLED -> Typeface.DEFAULT
                 FontSource.IMPORTED -> {
                     val path = meta.renderablePath ?: meta.storagePath
                     val file = File(path)
                     if (file.exists()) Typeface.createFromFile(file) else Typeface.DEFAULT
                 }
             }
-        }.getOrElse { Typeface.DEFAULT }
+        } catch (_: Throwable) {
+            Typeface.DEFAULT
+        }
     }
 
     private data class TextInkMetrics(
