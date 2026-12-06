@@ -37,6 +37,7 @@ import com.example.data.LayerTransformMatrix
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
+import com.example.data.HslColorProcessor
 import com.example.data.MediaStorageManager
 import com.example.data.ProjectDatabase
 import com.example.data.ProjectEntity
@@ -168,7 +169,8 @@ enum class EyedropperTarget {
     OUTLINE_3D_COLOR,
     OUTLINE_3D_GRADIENT_END,
     OUTLINE_3D_RIM,
-    OUTLINE_SHADOW_COLOR
+    OUTLINE_SHADOW_COLOR,
+    ADJUST_HSL_COLOR
 }
 
 /**
@@ -313,6 +315,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _eyedropperTarget = MutableStateFlow(EyedropperTarget.NONE)
     val eyedropperTarget: StateFlow<EyedropperTarget> = _eyedropperTarget.asStateFlow()
+
+    private val _adjustHslPickedColorArgb = MutableStateFlow<Int?>(null)
+    val adjustHslPickedColorArgb: StateFlow<Int?> = _adjustHslPickedColorArgb.asStateFlow()
+
+    fun setAdjustHslPickedColor(argbInt: Int) {
+        _adjustHslPickedColorArgb.value = argbInt or Color.BLACK
+    }
 
     val isEyedropperActive: StateFlow<Boolean> = _eyedropperTarget
         .map { it != EyedropperTarget.NONE }
@@ -769,6 +778,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     updateSelectedLayerEffectStyle({ eff -> eff.copy(accent = updateAccentColor(eff.accent)) })
                 }
+            }
+            EyedropperTarget.ADJUST_HSL_COLOR -> {
+                _adjustHslPickedColorArgb.value = opaqueLong.toInt()
             }
             EyedropperTarget.NONE -> Unit
         }
@@ -4045,7 +4057,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun createFreshDrawCanvasBitmap(): Bitmap {
         val ratio = currentViewportAspectRatio()
-        val maxEdge = 1800
+        val (vpW, vpH) = _canvasViewportSizePx.value
+        val maxEdge = maxOf(
+            2800,
+            (maxOf(vpW, vpH) * DrawEngine.OVERSCAN_FACTOR).roundToInt()
+        ).coerceAtMost(3200)
         val (w, h) = if (ratio >= 1f) {
             maxEdge to (maxEdge / ratio).roundToInt().coerceIn(256, maxEdge)
         } else {
@@ -5034,12 +5050,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val padW = nomW * EraserEngine.MASK_PAD_RATIO
         val padH = nomH * EraserEngine.MASK_PAD_RATIO
         val renderScale = (840f / maxOf(padW, padH).coerceAtLeast(1f)).coerceIn(0.25f, 3.0f)
-        val outW = (padW * renderScale).roundToInt().coerceIn(64, 1080)
-        val outH = (padH * renderScale).roundToInt().coerceIn(64, 1080)
+        val outW = (padW * renderScale).roundToInt().coerceIn(16, 1080)
+        val outH = (padH * renderScale).roundToInt().coerceIn(16, 1080)
+        val actualRenderScale = minOf(outW.toFloat() / padW.coerceAtLeast(1f), outH.toFloat() / padH.coerceAtLeast(1f))
         val outBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBmp)
         canvas.translate(outW * 0.5f, outH * 0.5f)
-        canvas.scale(renderScale, renderScale)
+        canvas.scale(actualRenderScale, actualRenderScale)
 
         fun drawImageUnmaskedOrMasked(
             imgLayer: ImageLayer,
@@ -5090,6 +5107,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 pc.drawBitmap(bmp, srcRect, prepDst, paint)
             }
+            HslColorProcessor.applyHslAdjustmentsIfNeeded(prepared, imgLayer.adjustments)
             if (imgLayer.adjustments.vignette > 0.01f) {
                 val radius = maxOf(prepDst.width(), prepDst.height()) * 0.72f
                 val edgeAlpha = (imgLayer.adjustments.vignette.coerceIn(0f, 1f) * 0.8f * 255f).roundToInt().coerceIn(0, 255)
@@ -5286,15 +5304,250 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             is TextLayer -> drawTextUnmaskedOrMasked(layer, 255, applyEraseMask = false)
             is GroupLayer -> {
                 val padRatio = 2.2f
-                val tw = (nomW * padRatio).roundToInt().coerceIn(48, 1200)
-                val th = (nomH * padRatio).roundToInt().coerceIn(48, 1200)
+                val gScale = minOf(1f, 1200f / (maxOf(nomW, nomH) * padRatio).coerceAtLeast(1f)).coerceAtLeast(0.1f)
+                val tw = (nomW * padRatio * gScale).roundToInt().coerceIn(24, 1200)
+                val th = (nomH * padRatio * gScale).roundToInt().coerceIn(24, 1200)
+                val gcScale = minOf(
+                    tw.toFloat() / (nomW * padRatio).coerceAtLeast(1f),
+                    th.toFloat() / (nomH * padRatio).coerceAtLeast(1f)
+                ).coerceAtLeast(0.05f)
                 val rawGroup = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
                 val gc = Canvas(rawGroup)
                 gc.translate(tw * 0.5f, th * 0.5f)
-                val gScale = tw.toFloat() / (nomW * padRatio)
-                gc.scale(gScale, gScale)
-                fun drawIntoGroupCanvas(targetCanvas: Canvas, node: EditorLayer) {
+                gc.scale(gcScale, gcScale)
+
+                fun drawImageIntoTarget(targetCanvas: Canvas, imgLayer: ImageLayer, alphaInt: Int) {
+                    val bmp = resolveBitmap(imgLayer.uriString) ?: return
+                    val cropNorm = imgLayer.crop.normalized()
+                    val srcW = ((cropNorm.right - cropNorm.left) * bmp.width).roundToInt().coerceAtLeast(1)
+                    val srcH = ((cropNorm.bottom - cropNorm.top) * bmp.height).roundToInt().coerceAtLeast(1)
+                    val imgRatio = srcW.toFloat() / srcH.toFloat()
+                    val drawW = if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio
+                    val drawH = if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f
+
+                    val srcRect = android.graphics.Rect(
+                        (cropNorm.left * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0)),
+                        (cropNorm.top * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0)),
+                        (cropNorm.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
+                        (cropNorm.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
+                    )
+                    val prepMax = 900
+                    val pScale = minOf(1f, prepMax.toFloat() / maxOf(srcW, srcH).coerceAtLeast(1))
+                    val pw = (srcW * pScale).roundToInt().coerceIn(16, prepMax)
+                    val ph = (srcH * pScale).roundToInt().coerceIn(16, prepMax)
+                    val prepared = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                    val pc = Canvas(prepared)
+                    val prepDst = RectF(0f, 0f, pw.toFloat(), ph.toFloat())
+                    if (imgLayer.cropShape == com.example.model.ImageCropShape.CIRCLE) {
+                        val oval = android.graphics.Path().apply { addOval(prepDst, android.graphics.Path.Direction.CW) }
+                        pc.clipPath(oval)
+                    }
+                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+                        if (!imgLayer.adjustments.isIdentity()) {
+                            colorFilter = android.graphics.ColorMatrixColorFilter(
+                                MediaStorageManager.buildColorMatrix(imgLayer.adjustments)
+                            )
+                        }
+                    }
+                    if (imgLayer.tintColorArgb != null) {
+                        val save = pc.saveLayer(prepDst, null)
+                        pc.drawBitmap(bmp, srcRect, prepDst, paint)
+                        val tintPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = imgLayer.tintColorArgb.toInt()
+                            xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                        }
+                        pc.drawRect(prepDst, tintPaint)
+                        pc.restoreToCount(save)
+                    } else {
+                        pc.drawBitmap(bmp, srcRect, prepDst, paint)
+                    }
+                    HslColorProcessor.applyHslAdjustmentsIfNeeded(prepared, imgLayer.adjustments)
+                    if (imgLayer.adjustments.vignette > 0.01f) {
+                        val radius = maxOf(prepDst.width(), prepDst.height()) * 0.72f
+                        val edgeAlpha = (imgLayer.adjustments.vignette.coerceIn(0f, 1f) * 0.8f * 255f).roundToInt().coerceIn(0, 255)
+                        val vigPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = android.graphics.RadialGradient(
+                                prepDst.centerX(),
+                                prepDst.centerY(),
+                                radius,
+                                intArrayOf(Color.TRANSPARENT, Color.argb(edgeAlpha / 3, 0, 0, 0), Color.argb(edgeAlpha, 0, 0, 0)),
+                                floatArrayOf(0.45f, 0.76f, 1f),
+                                android.graphics.Shader.TileMode.CLAMP
+                            )
+                        }
+                        pc.drawRect(prepDst, vigPaint)
+                    }
+
+                    val fillMediaBmp = resolveBitmap(imgLayer.fillStyle.fillMediaUri)
+                    val effectScale = (900f / maxOf(drawW, drawH).coerceAtLeast(1f)).coerceIn(0.6f, 2.5f)
+                    val eff = LayerEffectsHelper.applyFillAndOuterEffects(
+                        sourceBmp = prepared,
+                        fillStyle = imgLayer.fillStyle,
+                        fillMediaBmp = fillMediaBmp,
+                        effectStyle = imgLayer.effectStyle,
+                        applyOuterStrokeAndShadow = true,
+                        effectScale = effectScale
+                    )
+                    if (eff.bitmap !== prepared) prepared.recycle()
+                    val cPrX = (eff.bitmap.width.toFloat() / pw.toFloat()).coerceAtLeast(1f)
+                    val cPrY = (eff.bitmap.height.toFloat() / ph.toFloat()).coerceAtLeast(1f)
+                    val finalImg = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                        sourceBmp = eff.bitmap,
+                        eraseMaskBmp = resolveBitmap(imgLayer.eraseMaskUri),
+                        padRatioX = cPrX,
+                        padRatioY = cPrY,
+                        recycleSourceOnReplace = true
+                    )
+
+                    targetCanvas.save()
+                    targetCanvas.translate(-drawW * 0.5f, -drawH * 0.5f)
+                    if (!imgLayer.effectiveLiveCrop.isFull()) {
+                        val bounds = LayerTransformMatrix.computeMeshBoundingBox(drawW, drawH, imgLayer.transform3D)
+                        LayerEffectsHelper.clipLiveCropRect(targetCanvas, imgLayer.effectiveLiveCrop, bounds)
+                    }
+                    LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                        canvas = targetCanvas,
+                        bmp = finalImg,
+                        boxW = drawW,
+                        boxH = drawH,
+                        transform3D = imgLayer.transform3D,
+                        blendMode = imgLayer.blendMode,
+                        alphaInt = alphaInt,
+                        padRatioX = cPrX,
+                        padRatioY = cPrY
+                    )
+                    targetCanvas.restore()
+                    finalImg.recycle()
+                }
+
+                fun drawTextIntoTarget(targetCanvas: Canvas, textLayer: TextLayer, alphaInt: Int) {
+                    if (textLayer.text.isEmpty()) return
+                    val effPx = textLayer.fontSizeSp * density
+                    val maxBoxW = (vpW * 0.92f).coerceAtLeast(64f)
+                    val exactWrapPx = textLayer.wrapWidthNorm?.let { (it * vpW).coerceIn(24f, maxBoxW) }
+                    val measured = fontRenderEngine.measureTextLayerBounds(
+                        layer = textLayer.copy(opacity = 1f),
+                        effectiveFontSizePx = effPx,
+                        maxWidthPx = maxBoxW,
+                        emojiSourceMode = doc.emojiSourceMode,
+                        appEmojiFontId = doc.appEmojiFontId,
+                        exactWrapWidthPx = exactWrapPx
+                    )
+                    val boxW = measured.widthPx.coerceAtLeast(48f)
+                    val boxH = measured.heightPx.coerceAtLeast(48f)
+                    val texScale = minOf(1.5f, 960f / maxOf(boxW, boxH).coerceAtLeast(1f)).coerceAtLeast(0.5f)
+                    val fillMediaBmp = resolveBitmap(textLayer.fillStyle.fillMediaUri)
+                    val finalTxt: Bitmap
+                    val prX: Float
+                    val prY: Float
+                    if (!textLayer.effectiveLiveCrop.isFull()) {
+                        val croppedRes = LayerEffectsHelper.renderCroppedTextWithOuterEffects(
+                            layer = textLayer,
+                            fontRenderEngine = fontRenderEngine,
+                            effectiveFontSizePx = effPx,
+                            maxWidthPx = maxBoxW,
+                            exactWrapWidthPx = exactWrapPx,
+                            emojiSourceMode = doc.emojiSourceMode,
+                            appEmojiFontId = doc.appEmojiFontId,
+                            boxWpx = boxW,
+                            boxHpx = boxH,
+                            texScale = texScale,
+                            fillMediaBmp = fillMediaBmp,
+                            eraseMaskBmp = resolveBitmap(textLayer.eraseMaskUri),
+                            applyEraseMask = true,
+                            maxPrepDim = 1200,
+                            maxOutputDim = 2048,
+                            liveCrop = textLayer.effectiveLiveCrop
+                        )
+                        finalTxt = croppedRes.bitmap
+                        prX = croppedRes.padRatioX
+                        prY = croppedRes.padRatioY
+                    } else {
+                        val cTw = (boxW * texScale).roundToInt().coerceIn(24, 1200)
+                        val cTh = (boxH * texScale).roundToInt().coerceIn(24, 1200)
+                        val glowBleed = if (textLayer.glowEnabled) {
+                            (((textLayer.glowSpread * 0.25f) + (textLayer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
+                                .roundToInt().coerceIn(0, 220)
+                        } else 0
+                        val accentBleed = run {
+                            val active = textLayer.accent.effectiveEnabledEffects()
+                            if (active.isEmpty()) 0 else {
+                                var maxRawBleed = 0f
+                                for (effectMode in active) {
+                                    val rawBleed = when (effectMode) {
+                                        LayerAccentMode.OUTLINE,
+                                        LayerAccentMode.REVERSE_OUTLINE -> textLayer.accent.outlineWidth * 1.7f + 8f
+                                        LayerAccentMode.BACKGROUND,
+                                        LayerAccentMode.REVERSE_BACKGROUND -> textLayer.accent.bgPadding.coerceAtLeast(0f) * 1.7f + 10f
+                                        LayerAccentMode.THREE_D ->
+                                            textLayer.accent.threeDDepth.coerceAtLeast(0f) + textLayer.accent.threeDBlur.coerceAtLeast(0f) * 1.5f + textLayer.accent.threeDRimWidth * 2f + 12f
+                                        LayerAccentMode.SHADOW ->
+                                            textLayer.accent.shadowThickness.coerceIn(0f, 40f) + textLayer.accent.shadowDistance.coerceIn(0f, 60f) * 1.2f + 10f
+                                        LayerAccentMode.NONE -> 0f
+                                    }
+                                    maxRawBleed = maxOf(maxRawBleed, rawBleed)
+                                }
+                                (maxRawBleed * (effPx / 36f) * texScale).roundToInt().coerceIn(0, 480)
+                            }
+                        }
+                        val totalBleed = maxOf(glowBleed, accentBleed)
+                        val fullTw = (cTw + totalBleed * 2).coerceAtMost(2048)
+                        val fullTh = (cTh + totalBleed * 2).coerceAtMost(2048)
+                        val rawTxtBmp = Bitmap.createBitmap(fullTw, fullTh, Bitmap.Config.ARGB_8888)
+                        val tc = Canvas(rawTxtBmp)
+                        tc.translate(fullTw * 0.5f, fullTh * 0.5f)
+                        fontRenderEngine.drawTextLayerOnCanvas(
+                            canvas = tc,
+                            layer = textLayer.copy(opacity = 1f),
+                            effectiveFontSizePx = effPx * texScale,
+                            maxWidthPx = maxBoxW * texScale,
+                            emojiSourceMode = doc.emojiSourceMode,
+                            appEmojiFontId = doc.appEmojiFontId,
+                            exactWrapWidthPx = exactWrapPx?.let { it * texScale },
+                            fillStyle = textLayer.fillStyle,
+                            fillMediaBmp = fillMediaBmp
+                        )
+                        val effTxt = LayerEffectsHelper.applyFillAndOuterEffects(
+                            sourceBmp = rawTxtBmp,
+                            fillStyle = textLayer.fillStyle,
+                            fillMediaBmp = fillMediaBmp,
+                            effectStyle = textLayer.effectStyle,
+                            applyOuterStrokeAndShadow = false,
+                            effectScale = texScale,
+                            applyFill = false
+                        )
+                        if (effTxt.bitmap !== rawTxtBmp) rawTxtBmp.recycle()
+                        prX = (effTxt.bitmap.width.toFloat() / cTw.toFloat()).coerceAtLeast(1f)
+                        prY = (effTxt.bitmap.height.toFloat() / cTh.toFloat()).coerceAtLeast(1f)
+                        finalTxt = LayerEffectsHelper.applyEraseMaskToPaddedBitmap(
+                            sourceBmp = effTxt.bitmap,
+                            eraseMaskBmp = resolveBitmap(textLayer.eraseMaskUri),
+                            padRatioX = prX,
+                            padRatioY = prY,
+                            recycleSourceOnReplace = true
+                        )
+                    }
+                    targetCanvas.save()
+                    targetCanvas.translate(-boxW * 0.5f, -boxH * 0.5f)
+                    LayerEffectsHelper.drawBitmapWithEffectsAndWarp(
+                        canvas = targetCanvas,
+                        bmp = finalTxt,
+                        boxW = boxW,
+                        boxH = boxH,
+                        transform3D = textLayer.transform3D,
+                        blendMode = textLayer.blendMode,
+                        alphaInt = alphaInt,
+                        padRatioX = prX,
+                        padRatioY = prY
+                    )
+                    targetCanvas.restore()
+                    finalTxt.recycle()
+                }
+
+                fun drawIntoGroupCanvas(targetCanvas: Canvas, node: EditorLayer, parentOpacity: Float = 1f) {
                     if (!node.visible) return
+                    val effOpacity = (node.opacity * parentOpacity).coerceIn(0f, 1f)
+                    val childAlpha = (effOpacity * 255f).roundToInt().coerceIn(0, 255)
                     targetCanvas.save()
                     targetCanvas.translate(node.offsetXNorm * vpW, node.offsetYNorm * vpH)
                     targetCanvas.rotate(node.rotationDeg)
@@ -5302,41 +5555,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         node.scale * node.stretchX * if (node.flipHorizontal) -1f else 1f,
                         node.scale * node.stretchY * if (node.flipVertical) -1f else 1f
                     )
-                    val childAlpha = (node.opacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
                     when (node) {
-                        is ImageLayer -> {
-                            val bmp = resolveBitmap(node.uriString)
-                            if (bmp != null) {
-                                val cropNorm = node.crop.normalized()
-                                val srcW = ((cropNorm.right - cropNorm.left) * bmp.width).roundToInt().coerceAtLeast(1)
-                                val srcH = ((cropNorm.bottom - cropNorm.top) * bmp.height).roundToInt().coerceAtLeast(1)
-                                val r = srcW.toFloat() / srcH.toFloat()
-                                val dw = if (r >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * r
-                                val dh = if (r >= 1f) baseUnitPx * 0.85f / r else baseUnitPx * 0.85f
-                                val sr = android.graphics.Rect(
-                                    (cropNorm.left * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0)),
-                                    (cropNorm.top * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0)),
-                                    (cropNorm.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
-                                    (cropNorm.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
-                                )
-                                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
-                                    alpha = childAlpha
-                                    if (!node.adjustments.isIdentity()) {
-                                        colorFilter = android.graphics.ColorMatrixColorFilter(
-                                            MediaStorageManager.buildColorMatrix(node.adjustments)
-                                        )
-                                    }
-                                }
-                                targetCanvas.drawBitmap(bmp, sr, RectF(-dw * 0.5f, -dh * 0.5f, dw * 0.5f, dh * 0.5f), p)
-                            }
-                        }
-                        is TextLayer -> {
-                            drawTextUnmaskedOrMasked(node, childAlpha, applyEraseMask = true)
-                        }
-                        is GroupLayer -> node.children.forEach { drawIntoGroupCanvas(targetCanvas, it) }
+                        is ImageLayer -> drawImageIntoTarget(targetCanvas, node, childAlpha)
+                        is TextLayer -> drawTextIntoTarget(targetCanvas, node, childAlpha)
+                        is GroupLayer -> node.children.forEach { drawIntoGroupCanvas(targetCanvas, it, effOpacity) }
                     }
                     targetCanvas.restore()
                 }
+
                 layer.children.forEach { drawIntoGroupCanvas(gc, it) }
                 val fillMediaBmp = resolveBitmap(layer.fillStyle.fillMediaUri)
                 val eff = LayerEffectsHelper.applyFillAndOuterEffects(
@@ -5345,11 +5571,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     fillMediaBmp = fillMediaBmp,
                     effectStyle = layer.effectStyle,
                     applyOuterStrokeAndShadow = true,
-                    effectScale = 1f
+                    effectScale = gcScale
                 )
                 if (eff.bitmap !== rawGroup) rawGroup.recycle()
-                val prX = padRatio * (eff.bitmap.width.toFloat() / tw.toFloat())
-                val prY = padRatio * (eff.bitmap.height.toFloat() / th.toFloat())
+                val prX = (eff.bitmap.width.toFloat() / (nomW * gcScale).coerceAtLeast(1f)).coerceAtLeast(1f)
+                val prY = (eff.bitmap.height.toFloat() / (nomH * gcScale).coerceAtLeast(1f)).coerceAtLeast(1f)
                 canvas.save()
                 canvas.translate(-nomW * 0.5f, -nomH * 0.5f)
                 if (!layer.effectiveLiveCrop.isFull()) {

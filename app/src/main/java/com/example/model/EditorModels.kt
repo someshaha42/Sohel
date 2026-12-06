@@ -200,6 +200,13 @@ object TextCaseTransformer {
 }
 
 @Serializable
+data class HslTargetAdjustment(
+    val targetHueDeg: Float,
+    val hueShiftDeg: Float = 0f,
+    val saturationShift: Float = 0f
+)
+
+@Serializable
 data class ImageAdjustments(
     val exposure: Float = 0f,     // -1f..1f
     val contrast: Float = 0f,     // -1f..1f
@@ -209,8 +216,13 @@ data class ImageAdjustments(
     val sharpness: Float = 0f,    // 0f..1f
     val vignette: Float = 0f,     // 0f..1f
     val brightness: Float = 0f,   // -1f..1f
-    val warmth: Float = 0f        // -1f..1f
+    val warmth: Float = 0f,       // -1f..1f
+    val hslAdjustments: List<HslTargetAdjustment> = emptyList()
 ) {
+    fun hasHslTargets(): Boolean = hslAdjustments.any {
+        kotlin.math.abs(it.hueShiftDeg) > 0.01f || kotlin.math.abs(it.saturationShift) > 0.01f
+    }
+
     fun isIdentity(): Boolean {
         return exposure == 0f &&
             contrast == 0f &&
@@ -220,7 +232,8 @@ data class ImageAdjustments(
             sharpness == 0f &&
             vignette == 0f &&
             brightness == 0f &&
-            warmth == 0f
+            warmth == 0f &&
+            !hasHslTargets()
     }
 }
 

@@ -923,7 +923,7 @@ class KotlinExportEngine(private val context: Context) {
                         layer.effectStyle.hasEffects() ||
                         !layer.eraseMaskUri.isNullOrBlank()
 
-                    val rasterCacheKey = "img|$layerCachePrefix|${destW.roundToInt()}x${destH.roundToInt()}|${layer.eraseMaskUri ?: ""}"
+                    val rasterCacheKey = "img|$layerCachePrefix|${destW.roundToInt()}x${destH.roundToInt()}|${layer.eraseMaskUri ?: ""}|${layer.adjustments.hslAdjustments.hashCode()}"
                     val preparedSrcPair = assetCache.getOrBuildPreparedOffscreen("${rasterCacheKey}|src") {
                         val isHighResExport = max(worldW, worldH) >= 3200f
                         val enhanced = if (isHighResExport) {
@@ -940,8 +940,12 @@ class KotlinExportEngine(private val context: Context) {
                         } else {
                             rawBmp
                         }
+                        val (hslAdjusted, wasCopied) = HslColorProcessor.applyHslAdjustmentsCopyIfNeeded(chosen, layer.adjustments)
+                        if (wasCopied && chosen !== rawBmp && !chosen.isRecycled) {
+                            chosen.recycle()
+                        }
                         val cropFlag = if (enhanced != null) 1f else 0f
-                        chosen to (cropFlag to 0f)
+                        hslAdjusted to (cropFlag to 0f)
                     }
                     val bmp = preparedSrcPair.first
                     val isPreCropped = preparedSrcPair.second.first > 0.5f

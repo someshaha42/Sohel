@@ -443,14 +443,23 @@ class MediaStorageManager(private val context: Context) {
                     val bmp: Bitmap
                     val srcRect: android.graphics.Rect
                     if (enhancedPair != null) {
+                        HslColorProcessor.applyHslAdjustmentsIfNeeded(enhancedPair, layer.adjustments)
                         bmp = enhancedPair
                         srcRect = android.graphics.Rect(0, 0, bmp.width, bmp.height)
                     } else {
-                        bmp = if (layer.adjustments.sharpness > 0.01f) {
+                        val sharpenedBmp = if (layer.adjustments.sharpness > 0.01f) {
                             applySharpenBitmap(rawBmp, layer.adjustments.sharpness)
                         } else {
                             rawBmp
                         }
+                        val (hslAdjusted, wasCopied) = HslColorProcessor.applyHslAdjustmentsCopyIfNeeded(
+                            sharpenedBmp,
+                            layer.adjustments
+                        )
+                        if (wasCopied && sharpenedBmp !== rawBmp && !sharpenedBmp.isRecycled) {
+                            sharpenedBmp.recycle()
+                        }
+                        bmp = hslAdjusted
                         srcRect = android.graphics.Rect(
                             (cropNormInit.left * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0)),
                             (cropNormInit.top * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0)),

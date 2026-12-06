@@ -1035,7 +1035,15 @@ object LayerEffectsHelper {
                             val th = tight.heightPx.coerceIn(4f, bh)
                             val insetX = ((bw - tw) * 0.5f / bw).coerceIn(0f, 0.49f)
                             val insetY = ((bh - th) * 0.5f / bh).coerceIn(0f, 0.49f)
-                            val tightNorm = RectF(insetX, insetY, 1f - insetX, 1f - insetY)
+                            val hasOuterEffects = child.effectStyle.hasEffects() ||
+                                child.glowEnabled ||
+                                child.strokeWidth > 0.1f ||
+                                child.bgPillEnabled
+                            val tightNorm = if (hasOuterEffects) {
+                                RectF(insetX * 0.35f, insetY * 0.35f, 1f - insetX * 0.35f, 1f - insetY * 0.35f)
+                            } else {
+                                RectF(insetX, insetY, 1f - insetX, 1f - insetY)
+                            }
                             val effCrop = child.effectiveLiveCrop
                             val effNorm = if (effCrop.isFull()) {
                                 tightNorm
