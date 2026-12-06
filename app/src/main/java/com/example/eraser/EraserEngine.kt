@@ -51,8 +51,8 @@ object EraserEngine {
 
     fun createOpaqueMaskBitmap(width: Int, height: Int): Bitmap {
         return Bitmap.createBitmap(
-            width.coerceIn(32, 1600),
-            height.coerceIn(32, 1600),
+            width.coerceIn(32, 2600),
+            height.coerceIn(32, 2600),
             Bitmap.Config.ARGB_8888
         ).apply {
             eraseColor(Color.WHITE)
@@ -61,8 +61,8 @@ object EraserEngine {
 
     fun createBlankCoverageBitmap(width: Int, height: Int): Bitmap {
         return Bitmap.createBitmap(
-            width.coerceIn(32, 1600),
-            height.coerceIn(32, 1600),
+            width.coerceIn(32, 2600),
+            height.coerceIn(32, 2600),
             Bitmap.Config.ARGB_8888
         ).apply {
             eraseColor(Color.TRANSPARENT)

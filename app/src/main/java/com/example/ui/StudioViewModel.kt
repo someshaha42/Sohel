@@ -319,8 +319,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _adjustHslPickedColorArgb = MutableStateFlow<Int?>(null)
     val adjustHslPickedColorArgb: StateFlow<Int?> = _adjustHslPickedColorArgb.asStateFlow()
 
-    fun setAdjustHslPickedColor(argbInt: Int) {
-        _adjustHslPickedColorArgb.value = argbInt or Color.BLACK
+    fun setAdjustHslPickedColor(argbInt: Int?) {
+        _adjustHslPickedColorArgb.value = argbInt?.let { it or Color.BLACK }
     }
 
     val isEyedropperActive: StateFlow<Boolean> = _eyedropperTarget
@@ -4524,14 +4524,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val cropSrcW = ((cropNorm.right - cropNorm.left) * sourceBmp.width).roundToInt().coerceAtLeast(1)
         val cropSrcH = ((cropNorm.bottom - cropNorm.top) * sourceBmp.height).roundToInt().coerceAtLeast(1)
         val imgRatio = cropSrcW.toFloat() / cropSrcH.toFloat()
-        val nomW = (if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio).coerceAtLeast(24f)
-        val nomH = (if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f).coerceAtLeast(24f)
+        val nomW = ((if (imgRatio >= 1f) baseUnitPx * 0.85f else baseUnitPx * 0.85f * imgRatio) * selected.stretchX.coerceIn(0.15f, 4f)).coerceAtLeast(24f)
+        val nomH = ((if (imgRatio >= 1f) baseUnitPx * 0.85f / imgRatio else baseUnitPx * 0.85f) * selected.stretchY.coerceIn(0.15f, 4f)).coerceAtLeast(24f)
 
         val padW = nomW * EraserEngine.MASK_PAD_RATIO
         val padH = nomH * EraserEngine.MASK_PAD_RATIO
-        val renderScale = (840f / maxOf(padW, padH).coerceAtLeast(1f)).coerceIn(0.25f, 3.0f)
-        val outW = (padW * renderScale).roundToInt().coerceIn(64, 1080)
-        val outH = (padH * renderScale).roundToInt().coerceIn(64, 1080)
+        val renderScale = (1800f / maxOf(padW, padH).coerceAtLeast(1f)).coerceIn(0.4f, 4.0f)
+        val outW = (padW * renderScale).roundToInt().coerceIn(64, 2200)
+        val outH = (padH * renderScale).roundToInt().coerceIn(64, 2200)
 
         val innerW = outW / EraserEngine.MASK_PAD_RATIO
         val innerH = outH / EraserEngine.MASK_PAD_RATIO
@@ -4991,7 +4991,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         fun resolveBitmap(uri: String?): Bitmap? {
             if (uri.isNullOrBlank()) return null
             return cachedBitmaps[uri]?.takeIf { !it.isRecycled }
-                ?: if (uri.startsWith("/")) BitmapFactory.decodeFile(uri) else null
+                ?: resolveBitmapSync(uri)
         }
 
         val (nomW, nomH) = when (layer) {
@@ -5047,16 +5047,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val padW = nomW * EraserEngine.MASK_PAD_RATIO
-        val padH = nomH * EraserEngine.MASK_PAD_RATIO
-        val renderScale = (840f / maxOf(padW, padH).coerceAtLeast(1f)).coerceIn(0.25f, 3.0f)
-        val outW = (padW * renderScale).roundToInt().coerceIn(16, 1080)
-        val outH = (padH * renderScale).roundToInt().coerceIn(16, 1080)
+        val effStretchX = layer.stretchX.coerceIn(0.15f, 4f)
+        val effStretchY = layer.stretchY.coerceIn(0.15f, 4f)
+        val dispNomW = (nomW * effStretchX).coerceAtLeast(24f)
+        val dispNomH = (nomH * effStretchY).coerceAtLeast(24f)
+        val padW = dispNomW * EraserEngine.MASK_PAD_RATIO
+        val padH = dispNomH * EraserEngine.MASK_PAD_RATIO
+        val renderScale = (1800f / maxOf(padW, padH).coerceAtLeast(1f)).coerceIn(0.35f, 4.0f)
+        val outW = (padW * renderScale).roundToInt().coerceIn(32, 2200)
+        val outH = (padH * renderScale).roundToInt().coerceIn(32, 2200)
         val actualRenderScale = minOf(outW.toFloat() / padW.coerceAtLeast(1f), outH.toFloat() / padH.coerceAtLeast(1f))
         val outBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBmp)
         canvas.translate(outW * 0.5f, outH * 0.5f)
-        canvas.scale(actualRenderScale, actualRenderScale)
+        canvas.scale(actualRenderScale * effStretchX, actualRenderScale * effStretchY)
 
         fun drawImageUnmaskedOrMasked(
             imgLayer: ImageLayer,
@@ -5077,7 +5081,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 (cropNorm.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
                 (cropNorm.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
             )
-            val prepMax = 900
+            val prepMax = 1800
             val pScale = minOf(1f, prepMax.toFloat() / maxOf(srcW, srcH).coerceAtLeast(1))
             val pw = (srcW * pScale).roundToInt().coerceIn(16, prepMax)
             val ph = (srcH * pScale).roundToInt().coerceIn(16, prepMax)
@@ -5187,7 +5191,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             )
             val boxW = measured.widthPx.coerceAtLeast(48f)
             val boxH = measured.heightPx.coerceAtLeast(48f)
-            val texScale = minOf(1.5f, 960f / maxOf(boxW, boxH).coerceAtLeast(1f)).coerceAtLeast(0.5f)
+            val texScale = minOf(2.4f, 1600f / maxOf(boxW, boxH).coerceAtLeast(1f)).coerceAtLeast(0.5f)
             val fillMediaBmp = resolveBitmap(textLayer.fillStyle.fillMediaUri)
             val finalTxt: Bitmap
             val prX: Float
@@ -5207,16 +5211,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     fillMediaBmp = fillMediaBmp,
                     eraseMaskBmp = if (applyEraseMask) resolveBitmap(textLayer.eraseMaskUri) else null,
                     applyEraseMask = applyEraseMask,
-                    maxPrepDim = 1200,
-                    maxOutputDim = 2048,
+                    maxPrepDim = 1800,
+                    maxOutputDim = 2400,
                     liveCrop = textLayer.effectiveLiveCrop
                 )
                 finalTxt = croppedRes.bitmap
                 prX = croppedRes.padRatioX
                 prY = croppedRes.padRatioY
             } else {
-                val tw = (boxW * texScale).roundToInt().coerceIn(24, 1200)
-                val th = (boxH * texScale).roundToInt().coerceIn(24, 1200)
+                val tw = (boxW * texScale).roundToInt().coerceIn(24, 1800)
+                val th = (boxH * texScale).roundToInt().coerceIn(24, 1800)
                 val glowBleed = if (textLayer.glowEnabled) {
                     (((textLayer.glowSpread * 0.25f) + (textLayer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
                         .roundToInt().coerceIn(0, 220)
@@ -5304,9 +5308,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             is TextLayer -> drawTextUnmaskedOrMasked(layer, 255, applyEraseMask = false)
             is GroupLayer -> {
                 val padRatio = 2.2f
-                val gScale = minOf(1f, 1200f / (maxOf(nomW, nomH) * padRatio).coerceAtLeast(1f)).coerceAtLeast(0.1f)
-                val tw = (nomW * padRatio * gScale).roundToInt().coerceIn(24, 1200)
-                val th = (nomH * padRatio * gScale).roundToInt().coerceIn(24, 1200)
+                val gScale = minOf(2.0f, 2200f / (maxOf(nomW, nomH) * padRatio).coerceAtLeast(1f)).coerceAtLeast(0.15f)
+                val tw = (nomW * padRatio * gScale).roundToInt().coerceIn(24, 2200)
+                val th = (nomH * padRatio * gScale).roundToInt().coerceIn(24, 2200)
                 val gcScale = minOf(
                     tw.toFloat() / (nomW * padRatio).coerceAtLeast(1f),
                     th.toFloat() / (nomH * padRatio).coerceAtLeast(1f)
@@ -5331,7 +5335,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         (cropNorm.right * bmp.width).roundToInt().coerceIn(1, bmp.width.coerceAtLeast(1)),
                         (cropNorm.bottom * bmp.height).roundToInt().coerceIn(1, bmp.height.coerceAtLeast(1))
                     )
-                    val prepMax = 900
+                    val prepMax = 1800
                     val pScale = minOf(1f, prepMax.toFloat() / maxOf(srcW, srcH).coerceAtLeast(1))
                     val pw = (srcW * pScale).roundToInt().coerceIn(16, prepMax)
                     val ph = (srcH * pScale).roundToInt().coerceIn(16, prepMax)
@@ -5435,7 +5439,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     val boxW = measured.widthPx.coerceAtLeast(48f)
                     val boxH = measured.heightPx.coerceAtLeast(48f)
-                    val texScale = minOf(1.5f, 960f / maxOf(boxW, boxH).coerceAtLeast(1f)).coerceAtLeast(0.5f)
+                    val texScale = minOf(2.4f, 1600f / maxOf(boxW, boxH).coerceAtLeast(1f)).coerceAtLeast(0.5f)
                     val fillMediaBmp = resolveBitmap(textLayer.fillStyle.fillMediaUri)
                     val finalTxt: Bitmap
                     val prX: Float
@@ -5455,16 +5459,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             fillMediaBmp = fillMediaBmp,
                             eraseMaskBmp = resolveBitmap(textLayer.eraseMaskUri),
                             applyEraseMask = true,
-                            maxPrepDim = 1200,
-                            maxOutputDim = 2048,
+                            maxPrepDim = 1800,
+                            maxOutputDim = 2400,
                             liveCrop = textLayer.effectiveLiveCrop
                         )
                         finalTxt = croppedRes.bitmap
                         prX = croppedRes.padRatioX
                         prY = croppedRes.padRatioY
                     } else {
-                        val cTw = (boxW * texScale).roundToInt().coerceIn(24, 1200)
-                        val cTh = (boxH * texScale).roundToInt().coerceIn(24, 1200)
+                        val cTw = (boxW * texScale).roundToInt().coerceIn(24, 1800)
+                        val cTh = (boxH * texScale).roundToInt().coerceIn(24, 1800)
                         val glowBleed = if (textLayer.glowEnabled) {
                             (((textLayer.glowSpread * 0.25f) + (textLayer.glowSize * 0.75f) + 6f) * (effPx / 36f) * texScale * 1.4f)
                                 .roundToInt().coerceIn(0, 220)

@@ -157,7 +157,7 @@ object DrawEngine {
             totalLen += hypot(scaledPts[i].x - scaledPts[i - 1].x, scaledPts[i].y - scaledPts[i - 1].y)
         }
 
-        if (totalLen < 1.5f) {
+        if (totalLen < 1.5f * pointScale.coerceAtLeast(0.1f)) {
             paint.style = Paint.Style.FILL
             canvas.drawCircle(scaledPts[0].x, scaledPts[0].y, effectiveWidth * 0.5f, paint)
             return
@@ -173,8 +173,9 @@ object DrawEngine {
         renderTaperedCurve(
             canvas = canvas,
             pts = scaledPts,
-            totalLen = totalLen,
             baseWidth = effectiveWidth,
+            widthScale = widthScale,
+            pointScale = pointScale,
             baseAlphaInt = alphaInt,
             paintColor = paintColor,
             preset = preset
@@ -184,22 +185,25 @@ object DrawEngine {
     private fun renderTaperedCurve(
         canvas: Canvas,
         pts: List<StrokePoint>,
-        totalLen: Float,
         baseWidth: Float,
+        widthScale: Float,
+        pointScale: Float,
         baseAlphaInt: Int,
         paintColor: Int,
         preset: DrawBrushPreset
     ) {
+        val safeWScale = widthScale.coerceAtLeast(0.15f)
+        val safePScale = pointScale.coerceAtLeast(0.1f)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paintColor
             style = Paint.Style.FILL
-            if (preset.edgeSoftness > 0.01f && baseWidth >= 3f) {
-                val blurRad = (baseWidth * preset.edgeSoftness * 0.42f).coerceIn(1f, 32f)
+            if (preset.edgeSoftness > 0.01f && baseWidth >= 1.5f * safePScale) {
+                val blurRad = (baseWidth * preset.edgeSoftness * 0.42f).coerceIn(0.6f, 48f * safeWScale)
                 maskFilter = BlurMaskFilter(blurRad, BlurMaskFilter.Blur.NORMAL)
             }
         }
 
-        val densePoints = sampleSmoothPolyline(pts, stepPx = max(0.8f, baseWidth * 0.14f))
+        val densePoints = sampleSmoothPolyline(pts, stepPx = max(0.35f * safePScale, baseWidth * 0.14f))
         if (densePoints.size < 2) {
             canvas.drawCircle(pts[0].x, pts[0].y, baseWidth * 0.4f, fillPaint)
             return
@@ -211,9 +215,9 @@ object DrawEngine {
             acc += hypot(densePoints[i].first - densePoints[i - 1].first, densePoints[i].second - densePoints[i - 1].second)
             cumDist[i] = acc
         }
-        val actualLen = acc.coerceAtLeast(1f)
-        val taperHeadLen = min(actualLen * 0.22f, max(baseWidth * 1.4f, 18f))
-        val taperTailLen = min(actualLen * 0.24f, max(baseWidth * 1.6f, 22f))
+        val actualLen = acc.coerceAtLeast(0.5f)
+        val taperHeadLen = min(actualLen * 0.22f, max(baseWidth * 1.4f, 18f * safeWScale))
+        val taperTailLen = min(actualLen * 0.24f, max(baseWidth * 1.6f, 22f * safeWScale))
         val rBase = Color.red(paintColor)
         val gBase = Color.green(paintColor)
         val bBase = Color.blue(paintColor)
@@ -235,7 +239,7 @@ object DrawEngine {
                 val aFactor = (0.18f + 0.82f * taper).coerceIn(0.05f, 1f)
                 fillPaint.color = Color.argb((baseAlphaInt * aFactor).roundToInt().coerceIn(1, 255), rBase, gBase, bBase)
             }
-            val radius = (baseWidth * 0.5f * wFactor).coerceAtLeast(0.45f)
+            val radius = (baseWidth * 0.5f * wFactor).coerceAtLeast(0.25f)
             canvas.drawCircle(densePoints[i].first, densePoints[i].second, radius, fillPaint)
         }
     }

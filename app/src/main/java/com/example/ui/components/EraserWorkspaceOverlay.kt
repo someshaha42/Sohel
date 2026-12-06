@@ -120,13 +120,17 @@ fun EraserWorkspaceOverlay(
         Bitmap.createBitmap(tw.coerceAtLeast(1), th.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     }
 
+    val filteredPaint = remember {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+    }
+
     val compositedReady = remember(targetBitmap, maskBitmap, state.previewRevision) {
         val tgt = targetBitmap
         val msk = maskBitmap
         if (tgt != null && !tgt.isRecycled && !maskedPreviewBuffer.isRecycled) {
             val c = AndroidCanvas(maskedPreviewBuffer)
             c.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            c.drawBitmap(tgt, 0f, 0f, null)
+            c.drawBitmap(tgt, 0f, 0f, filteredPaint)
             if (msk != null && !msk.isRecycled) {
                 val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG).apply {
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
@@ -311,7 +315,7 @@ fun EraserWorkspaceOverlay(
                         dispW * 0.5f,
                         dispH * 0.5f
                     )
-                    nc.drawBitmap(maskedPreviewBuffer, null, dst, null)
+                    nc.drawBitmap(maskedPreviewBuffer, null, dst, filteredPaint)
                     nc.restore()
                 }
             }

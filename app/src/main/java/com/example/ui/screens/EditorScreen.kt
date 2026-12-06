@@ -686,6 +686,7 @@ fun EditorScreen(
                                 isZoomMode = isZoomMode,
                                 isCropMode = activeToolDrawer == ToolDrawerTab.CROP,
                                 isStretchMode = activeToolDrawer == ToolDrawerTab.STRETCH,
+                                isPositionMode = activeToolDrawer == ToolDrawerTab.POSITION,
                                 isEditingFillMedia = isEditingFillMedia,
                                 isCreatorViewActive = isCreatorViewActive,
                                 creatorViewMaskColorArgb = settings.creatorViewColorArgb,
@@ -987,11 +988,15 @@ fun EditorScreen(
                                         }
                                         ToolDrawerTab.TEXT -> Unit
                                         ToolDrawerTab.ADJUST -> {
+                                            val adjustHslPickedColorArgb by viewModel.adjustHslPickedColorArgb.collectAsStateWithLifecycle()
                                             AdjustToolPanel(
                                                 selectedImageLayer = selectedImageLayer,
                                                 onUpdateAdjustments = { viewModel.updateSelectedImageAdjustments(it) },
                                                 onResetAdjustments = { viewModel.resetSelectedImageAdjustments() },
-                                                onEndTransaction = { viewModel.endTransformTransaction() }
+                                                onEndTransaction = { viewModel.endTransformTransaction() },
+                                                pickedHslColorArgb = adjustHslPickedColorArgb,
+                                                onSelectHslPickedColor = { viewModel.setAdjustHslPickedColor(it) },
+                                                onLaunchHslEyedropper = { viewModel.startEyedropper(EyedropperTarget.ADJUST_HSL_COLOR) }
                                             )
                                         }
                                         ToolDrawerTab.ROTATE -> {
@@ -1046,12 +1051,11 @@ fun EditorScreen(
                                             StretchToolPanel(
                                                 selectedLayer = selectedLayer,
                                                 stretchLocked = transformLocks.stretchLocked,
-                                                onSetStretchTransient = { sx, sy ->
-                                                    viewModel.updateSelectedLayerStretchTransient(sx, sy)
-                                                },
-                                                onEndTransaction = { viewModel.endTransformTransaction() },
-                                                onReset = { viewModel.resetSelectedLayerStretch() },
-                                                onDone = { viewModel.closeToolDrawer() }
+                                                canUndo = canUndo,
+                                                canRedo = canRedo,
+                                                onUndo = { viewModel.undo() },
+                                                onRedo = { viewModel.redo() },
+                                                onReset = { viewModel.resetSelectedLayerStretch() }
                                             )
                                         }
                                         ToolDrawerTab.LINE_SPACING,

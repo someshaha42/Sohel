@@ -43,6 +43,8 @@ import com.example.fonts.FontRepository
 import com.example.fonts.FontSource
 import com.example.model.CanvasDimensions
 import com.example.model.GroupLayer
+import com.example.model.HslTargetAdjustment
+import com.example.model.ImageAdjustments
 import com.example.model.ImageCropRect
 import com.example.model.ImageCropShape
 import com.example.model.ImageLayer
@@ -55,6 +57,7 @@ import com.example.model.ThreeDStyleType
 import com.example.data.SavedMediaItem
 import com.example.ui.ExportFeedbackState
 import com.example.ui.ExportPreviewState
+import com.example.ui.EyedropperTarget
 import com.example.ui.PendingImportPhoto
 import com.example.ui.StudioViewModel
 import com.example.ui.ToolDrawerTab
@@ -69,7 +72,9 @@ import com.example.ui.theme.StudioStyleTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -2617,8 +2622,12 @@ class ComposeRegressionTest {
         composeRule.waitForIdle()
         assertEquals(ToolDrawerTab.STRETCH, vm.activeToolDrawer.value)
         composeRule.onNodeWithTag("stretch_tool_panel").assertIsDisplayed()
-        composeRule.onNodeWithTag("stretch_width_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("stretch_height_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_undo_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_redo_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_reset_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch_width_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("stretch_height_slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("stretch_done_button").assertDoesNotExist()
         composeRule.onNodeWithTag("stretch_handles_overlay_$textId").assertIsDisplayed()
         composeRule.onNodeWithTag("stretch_edge_right").assertIsDisplayed()
         composeRule.onNodeWithTag("stretch_corner_br").assertIsDisplayed()
@@ -2823,6 +2832,138 @@ class ComposeRegressionTest {
         assertEquals(androidx.compose.ui.graphics.Color.Black, capturedInk)
         composeRule.onNodeWithTag("bottom_tool_color").assertIsDisplayed()
         composeRule.onNodeWithTag("bottom_tool_outline").assertIsDisplayed()
+    }
+
+    @Test
+    fun positionTabShowsFourCornerHandlesAndRevertsOnExit() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        val textId = vm.addTextLayer("CORNERS")!!
+        composeRule.runOnUiThread {
+            vm.transformLayerTransient(textId, deltaXNorm = 0f, deltaYNorm = -0.28f, scaleFactor = 1f, rotationDelta = 0f)
+            vm.endTransformTransaction()
+        }
+
+        composeRule.setContent {
+            PixelForgeTheme(darkTheme = true) {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Normal selection mode should NOT show Position 4-corner handles
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
+        composeRule.onNodeWithTag("position_corner_handles_overlay_$textId").assertDoesNotExist()
+
+        // Open Position tab -> 4-corner handles appear
+        composeRule.runOnUiThread { vm.openToolDrawer(ToolDrawerTab.POSITION) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("position_corner_handles_overlay_$textId").assertIsDisplayed()
+        composeRule.onNodeWithTag("position_corner_delete").assertIsDisplayed()
+        composeRule.onNodeWithTag("position_corner_rotate").assertIsDisplayed()
+        composeRule.onNodeWithTag("position_corner_flip").assertIsDisplayed()
+        composeRule.onNodeWithTag("position_corner_zoom").assertIsDisplayed()
+
+        // Tapping bottom-left Flip handle horizontally flips the layer
+        composeRule.onNodeWithTag("position_corner_flip").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            "Bottom-left Flip corner handle must toggle flipHorizontal",
+            (StudioViewModel.findLayerRecursive(vm.document.value.layers, textId) as TextLayer).flipHorizontal
+        )
+
+        // Exiting Position tab reverts cleanly back to normal selection outline
+        composeRule.runOnUiThread { vm.closeToolDrawer() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("position_corner_handles_overlay_$textId").assertDoesNotExist()
+        composeRule.onNodeWithTag("selection_bounding_box_$textId").assertIsDisplayed()
+
+        // Re-opening Position and tapping Top-Left Cross deletes the object
+        composeRule.runOnUiThread { vm.openToolDrawer(ToolDrawerTab.POSITION) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("position_corner_delete").performClick()
+        composeRule.waitForIdle()
+        assertNull(
+            "Top-left Cross handle must delete the selected layer",
+            StudioViewModel.findLayerRecursive(vm.document.value.layers, textId)
+        )
+    }
+
+    @Test
+    fun adjustTabRemovesBrightnessAndExposesRealHslColorPlate() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val imgFile = java.io.File(ctx.cacheDir, "adjust_hsl_${System.nanoTime()}.png")
+        Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).also { bmp ->
+            bmp.eraseColor(android.graphics.Color.rgb(220, 40, 40))
+            java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+
+        val vm = StudioViewModel(ctx)
+        vm.createNewProject()
+        vm.addImagesFromPicker(listOf(Uri.fromFile(imgFile)))
+
+        composeRule.setContent {
+            PixelForgeTheme(darkTheme = true) {
+                EditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {},
+                    onPickPhotosDirect = {},
+                    onOpenFontLibrary = {}
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            vm.document.value.layers.any { it is ImageLayer }
+        }
+
+        composeRule.runOnUiThread { vm.openToolDrawer(ToolDrawerTab.ADJUST) }
+        composeRule.waitForIdle()
+
+        // Brightness option must be completely removed on page 1 and page 2
+        composeRule.onNodeWithTag("adjust_param_brightness").assertDoesNotExist()
+        composeRule.onNodeWithTag("adjust_page_dot_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("adjust_param_brightness").assertDoesNotExist()
+
+        // Click HSL param on page 2
+        composeRule.onNodeWithTag("adjust_param_hsl").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("adjust_hsl_color_plate").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("adjust_hsl_eyedropper_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("adjust_hsl_hue_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("adjust_hsl_saturation_slider").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("adjust_hsl_eyedropper_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(EyedropperTarget.ADJUST_HSL_COLOR, vm.eyedropperTarget.value)
+
+        composeRule.runOnUiThread {
+            vm.applyEyedropperColor(android.graphics.Color.rgb(20, 140, 230))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("adjust_hsl_picked_swatch").performScrollTo().assertIsDisplayed()
+
+        // Verify HslColorProcessor modifies targeted pixels cleanly
+        val testBmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        testBmp.eraseColor(android.graphics.Color.rgb(230, 30, 30))
+        val beforePx = testBmp.getPixel(8, 8)
+        com.example.data.HslColorProcessor.applyHslAdjustmentsIfNeeded(
+            testBmp,
+            ImageAdjustments(hslAdjustments = listOf(HslTargetAdjustment(targetHueDeg = 0f, hueShiftDeg = 120f, saturationShift = 0.2f)))
+        )
+        val afterPx = testBmp.getPixel(8, 8)
+        assertNotEquals(beforePx, afterPx)
+        testBmp.recycle()
+        imgFile.delete()
     }
 }
 

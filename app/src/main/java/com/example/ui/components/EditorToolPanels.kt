@@ -45,6 +45,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MergeType
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -151,6 +154,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
+import com.example.data.HslColorProcessor
 import com.example.data.MediaStorageManager
 import com.example.data.ProjectEntity
 import com.example.fonts.FontClassification
@@ -158,6 +162,7 @@ import com.example.fonts.FontMetadata
 import com.example.fonts.FontRenderEngine
 import com.example.model.CanvasDimensions
 import com.example.model.EditorLayer
+import com.example.model.HslTargetAdjustment
 import com.example.model.EmojiSourceMode
 import com.example.model.ExportCropMode
 import com.example.model.ExportImageFormat
@@ -1612,11 +1617,32 @@ private enum class AdjustParam(val label: String, val min: Float, val max: Float
     CONTRAST("Contrast", -1f, 1f),
     SATURATION("Saturation", -1f, 1f),
     HUE("Hue", -180f, 180f),
-    VIBRANCE("HSL", -1f, 1f),
+    HSL("HSL", -1f, 1f),
     SHARPNESS("Sharpness", 0f, 1f),
     VIGNETTE("Vignette", 0f, 1f),
-    BRIGHTNESS("Brightness", -1f, 1f),
     WARMTH("Warmth", -1f, 1f)
+}
+
+private data class HslPlateSwatch(
+    val name: String,
+    val hueDeg: Float,
+    val previewColor: Color
+)
+
+private val DEFAULT_HSL_PLATE_SWATCHES = listOf(
+    HslPlateSwatch("Red", 0f, Color(0xFFE53935)),
+    HslPlateSwatch("Orange", 30f, Color(0xFFFB8C00)),
+    HslPlateSwatch("Yellow", 60f, Color(0xFFFDD835)),
+    HslPlateSwatch("Green", 120f, Color(0xFF43A047)),
+    HslPlateSwatch("Cyan", 180f, Color(0xFF00ACC1)),
+    HslPlateSwatch("Blue", 240f, Color(0xFF1E88E5)),
+    HslPlateSwatch("Purple", 275f, Color(0xFF8E24AA)),
+    HslPlateSwatch("Magenta", 315f, Color(0xFFD81B60))
+)
+
+private fun angularHueDiffDeg(a: Float, b: Float): Float {
+    val raw = kotlin.math.abs(((a - b) % 360f + 540f) % 360f - 180f)
+    return raw.coerceIn(0f, 180f)
 }
 
 @Composable
@@ -1625,9 +1651,20 @@ fun AdjustToolPanel(
     onUpdateAdjustments: ((ImageAdjustments) -> ImageAdjustments) -> Unit,
     onResetAdjustments: () -> Unit,
     onEndTransaction: () -> Unit = {},
-    onPickPhoto: (() -> Unit)? = null
+    onPickPhoto: (() -> Unit)? = null,
+    pickedHslColorArgb: Int? = null,
+    onSelectHslPickedColor: (Int?) -> Unit = {},
+    onLaunchHslEyedropper: () -> Unit = {}
 ) {
     var activeParam by remember { mutableStateOf(AdjustParam.EXPOSURE) }
+    var selectedHslHueDeg by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(pickedHslColorArgb) {
+        if (pickedHslColorArgb != null) {
+            selectedHslHueDeg = HslColorProcessor.extractHueDegrees(pickedHslColorArgb)
+            activeParam = AdjustParam.HSL
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1671,10 +1708,9 @@ fun AdjustToolPanel(
                 AdjustParam.CONTRAST -> adj.contrast
                 AdjustParam.SATURATION -> adj.saturation
                 AdjustParam.HUE -> adj.hue
-                AdjustParam.VIBRANCE -> adj.vibrance
+                AdjustParam.HSL -> 0f
                 AdjustParam.SHARPNESS -> adj.sharpness
                 AdjustParam.VIGNETTE -> adj.vignette
-                AdjustParam.BRIGHTNESS -> adj.brightness
                 AdjustParam.WARMTH -> adj.warmth
             }
 
@@ -1751,7 +1787,9 @@ fun AdjustToolPanel(
                 ) {
                     HorizontalPager(
                         state = adjustPagerState,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adjust_param_pager")
                     ) { pageIdx ->
                         val realPage = ((pageIdx % realPageCount) + realPageCount) % realPageCount
                         val pageParams = adjustPages[realPage]
@@ -1820,60 +1858,231 @@ fun AdjustToolPanel(
                                             adjustPagerState.animateScrollToPage(adjustPagerState.currentPage + delta)
                                         }
                                     }
+                                    .testTag("adjust_page_dot_$dotIdx")
                             )
                         }
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val formatted = when (activeParam) {
-                    AdjustParam.HUE -> "${currentVal.roundToInt()}°"
-                    else -> "${(currentVal * 100).roundToInt()}"
+            if (activeParam == AdjustParam.HSL) {
+                val activeTarget = adj.hslAdjustments.firstOrNull {
+                    angularHueDiffDeg(it.targetHueDeg, selectedHslHueDeg) < 4f
                 }
-                Text(
-                    text = "${activeParam.label}: $formatted",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                TextButton(
-                    onClick = onResetAdjustments,
-                    colors = studioTextButtonColors()
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset")
-                }
-            }
+                val activeHueShift = activeTarget?.hueShiftDeg ?: 0f
+                val activeSatShift = activeTarget?.saturationShift ?: 0f
 
-            InfiniteSlider(
-                value = currentVal,
-                onValueChange = { v ->
+                fun updateActiveHslTarget(newHueShift: Float, newSatShift: Float) {
                     onUpdateAdjustments { prev ->
-                        when (activeParam) {
-                            AdjustParam.EXPOSURE -> prev.copy(exposure = v)
-                            AdjustParam.CONTRAST -> prev.copy(contrast = v)
-                            AdjustParam.SATURATION -> prev.copy(saturation = v)
-                            AdjustParam.HUE -> prev.copy(hue = v)
-                            AdjustParam.VIBRANCE -> prev.copy(vibrance = v)
-                            AdjustParam.SHARPNESS -> prev.copy(sharpness = v)
-                            AdjustParam.VIGNETTE -> prev.copy(vignette = v)
-                            AdjustParam.BRIGHTNESS -> prev.copy(brightness = v)
-                            AdjustParam.WARMTH -> prev.copy(warmth = v)
+                        val others = prev.hslAdjustments.filterNot {
+                            angularHueDiffDeg(it.targetHueDeg, selectedHslHueDeg) < 4f
+                        }
+                        val nextList = if (
+                            kotlin.math.abs(newHueShift) <= 0.01f &&
+                            kotlin.math.abs(newSatShift) <= 0.01f
+                        ) {
+                            others
+                        } else {
+                            others + HslTargetAdjustment(
+                                targetHueDeg = ((selectedHslHueDeg % 360f) + 360f) % 360f,
+                                hueShiftDeg = newHueShift,
+                                saturationShift = newSatShift
+                            )
+                        }
+                        prev.copy(hslAdjustments = nextList)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "HSL Target • ${selectedHslHueDeg.roundToInt()}°",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("adjust_hsl_header")
+                    )
+                    TextButton(
+                        onClick = {
+                            onSelectHslPickedColor(null)
+                            onResetAdjustments()
+                        },
+                        colors = studioTextButtonColors()
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reset", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset")
+                    }
+                }
+
+                // Horizontal Color Plate + Canvas Color Picker
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("adjust_hsl_color_plate"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onLaunchHslEyedropper,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = studioOutlinedButtonColors(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("adjust_hsl_eyedropper_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Colorize,
+                            contentDescription = "Pick color from image",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pick", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    pickedHslColorArgb?.let { pickedArgb ->
+                        val pickedHue = HslColorProcessor.extractHueDegrees(pickedArgb)
+                        val isPickedSelected = angularHueDiffDeg(selectedHslHueDeg, pickedHue) < 2f
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { selectedHslHueDeg = pickedHue }
+                                .testTag("adjust_hsl_picked_swatch"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(pickedArgb))
+                                    .border(
+                                        width = if (isPickedSelected) 2.5.dp else 1.2.dp,
+                                        color = if (isPickedSelected) styleColors.minimalistPrimary else Color.White.copy(alpha = 0.8f),
+                                        shape = CircleShape
+                                    )
+                            )
                         }
                     }
-                },
-                onValueChangeFinished = onEndTransaction,
-                label = activeParam.label,
-                minValue = activeParam.min,
-                maxValue = activeParam.max,
-                sensitivityPerFullSwipe = (activeParam.max - activeParam.min),
-                modifier = Modifier.testTag("adjust_slider")
-            )
+
+                    DEFAULT_HSL_PLATE_SWATCHES.forEach { swatch ->
+                        val isSelected = pickedHslColorArgb == null &&
+                            angularHueDiffDeg(selectedHslHueDeg, swatch.hueDeg) < 2f
+                        val hasEdited = adj.hslAdjustments.any {
+                            angularHueDiffDeg(it.targetHueDeg, swatch.hueDeg) < 4f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable {
+                                    onSelectHslPickedColor(null)
+                                    selectedHslHueDeg = swatch.hueDeg
+                                }
+                                .testTag("adjust_hsl_swatch_${swatch.name.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch.previewColor)
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 1.2.dp,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.55f),
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                if (hasEdited) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                InfiniteSlider(
+                    value = activeHueShift,
+                    onValueChange = { newHue ->
+                        updateActiveHslTarget(newHue, activeSatShift)
+                    },
+                    onValueChangeFinished = onEndTransaction,
+                    label = "Hue (${activeHueShift.roundToInt()}°)",
+                    minValue = -180f,
+                    maxValue = 180f,
+                    sensitivityPerFullSwipe = 360f,
+                    modifier = Modifier.testTag("adjust_hsl_hue_slider")
+                )
+
+                InfiniteSlider(
+                    value = activeSatShift,
+                    onValueChange = { newSat ->
+                        updateActiveHslTarget(activeHueShift, newSat)
+                    },
+                    onValueChangeFinished = onEndTransaction,
+                    label = "Saturation (${(activeSatShift * 100f).roundToInt()}%)",
+                    minValue = -1f,
+                    maxValue = 1f,
+                    sensitivityPerFullSwipe = 2f,
+                    modifier = Modifier.testTag("adjust_hsl_saturation_slider")
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val formatted = when (activeParam) {
+                        AdjustParam.HUE -> "${currentVal.roundToInt()}°"
+                        else -> "${(currentVal * 100).roundToInt()}"
+                    }
+                    Text(
+                        text = "${activeParam.label}: $formatted",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(
+                        onClick = onResetAdjustments,
+                        colors = studioTextButtonColors()
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reset", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset")
+                    }
+                }
+
+                InfiniteSlider(
+                    value = currentVal,
+                    onValueChange = { v ->
+                        onUpdateAdjustments { prev ->
+                            when (activeParam) {
+                                AdjustParam.EXPOSURE -> prev.copy(exposure = v)
+                                AdjustParam.CONTRAST -> prev.copy(contrast = v)
+                                AdjustParam.SATURATION -> prev.copy(saturation = v)
+                                AdjustParam.HUE -> prev.copy(hue = v)
+                                AdjustParam.HSL -> prev
+                                AdjustParam.SHARPNESS -> prev.copy(sharpness = v)
+                                AdjustParam.VIGNETTE -> prev.copy(vignette = v)
+                                AdjustParam.WARMTH -> prev.copy(warmth = v)
+                            }
+                        }
+                    },
+                    onValueChangeFinished = onEndTransaction,
+                    label = activeParam.label,
+                    minValue = activeParam.min,
+                    maxValue = activeParam.max,
+                    sensitivityPerFullSwipe = (activeParam.max - activeParam.min),
+                    modifier = Modifier.testTag("adjust_slider")
+                )
+            }
         }
     }
 }
@@ -3748,115 +3957,86 @@ private fun PositionAlignCircleButton(
 
 @Composable
 fun StretchToolPanel(
-    selectedLayer: EditorLayer?,
-    stretchLocked: Boolean,
-    onSetStretchTransient: (stretchX: Float, stretchY: Float) -> Unit,
-    onEndTransaction: () -> Unit,
-    onReset: () -> Unit,
-    onDone: () -> Unit
+    selectedLayer: EditorLayer? = null,
+    stretchLocked: Boolean = false,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
+    onReset: () -> Unit = {}
 ) {
     val sx = selectedLayer?.stretchX ?: 1f
     val sy = selectedLayer?.stretchY ?: 1f
-    val widthPct = (sx * 100f).roundToInt()
-    val heightPct = (sy * 100f).roundToInt()
     val enabled = selectedLayer != null && !selectedLayer.locked && !stretchLocked
+    val hasStretchChanged = enabled &&
+        (kotlin.math.abs(sx - 1f) > 0.005f || kotlin.math.abs(sy - 1f) > 0.005f)
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("stretch_tool_panel"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        OutlinedButton(
+            onClick = onUndo,
+            enabled = canUndo,
+            shape = RoundedCornerShape(999.dp),
+            colors = studioOutlinedButtonColors(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("stretch_undo_button")
         ) {
-            Column {
-                Text(
-                    text = "Stretch Object",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (enabled) "Drag canvas edges or corners • W $widthPct% × H $heightPct%" else "Locked layer",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("stretch_dimensions_readout")
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onReset,
-                    enabled = enabled && (kotlin.math.abs(sx - 1f) > 0.005f || kotlin.math.abs(sy - 1f) > 0.005f),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = studioOutlinedButtonColors(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("stretch_reset_button")
-                ) {
-                    Icon(Icons.Rounded.Replay, contentDescription = "Reset Stretch", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset", fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = onDone,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MinimalistRoyalBlue, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("stretch_done_button")
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = "Done", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Done", fontWeight = FontWeight.Bold)
-                }
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Undo,
+                contentDescription = "Undo Stretch",
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("Undo", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        OutlinedButton(
+            onClick = onRedo,
+            enabled = canRedo,
+            shape = RoundedCornerShape(999.dp),
+            colors = studioOutlinedButtonColors(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("stretch_redo_button")
         ) {
-            Text(
-                text = "Width $widthPct%",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.width(86.dp)
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Redo,
+                contentDescription = "Redo Stretch",
+                modifier = Modifier.size(18.dp)
             )
-            Slider(
-                value = sx.coerceIn(0.15f, 4f),
-                onValueChange = { onSetStretchTransient(it, sy) },
-                onValueChangeFinished = onEndTransaction,
-                valueRange = 0.15f..4f,
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("stretch_width_slider")
-            )
+            Spacer(Modifier.width(6.dp))
+            Text("Redo", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        OutlinedButton(
+            onClick = onReset,
+            enabled = hasStretchChanged,
+            shape = RoundedCornerShape(999.dp),
+            colors = studioOutlinedButtonColors(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("stretch_reset_button")
         ) {
-            Text(
-                text = "Height $heightPct%",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.width(86.dp)
+            Icon(
+                imageVector = Icons.Rounded.Replay,
+                contentDescription = "Reset Stretch",
+                modifier = Modifier.size(18.dp)
             )
-            Slider(
-                value = sy.coerceIn(0.15f, 4f),
-                onValueChange = { onSetStretchTransient(sx, it) },
-                onValueChangeFinished = onEndTransaction,
-                valueRange = 0.15f..4f,
-                enabled = enabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("stretch_height_slider")
-            )
+            Spacer(Modifier.width(6.dp))
+            Text("Reset", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }
     }
 }
