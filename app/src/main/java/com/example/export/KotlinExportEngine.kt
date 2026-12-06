@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
 import com.example.compat.NativePixelEngine
+import com.example.data.HslColorProcessor
 import com.example.data.LayerEffectsHelper
 import com.example.data.LayerTransformMatrix
 import com.example.data.MediaStorageManager
